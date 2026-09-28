@@ -1,0 +1,12 @@
+build/
+dist/
+__pycache__/
+*.pyc
+memstick/
+.auth/
+authBlob.json
+authBlob.json.tmp
+credentials.json
+redirect.txt
+spotipsp.log
+config.json

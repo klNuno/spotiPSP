@@ -1,0 +1,30 @@
+name: Build
+on: [push, pull_request]
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Connect queue memory handling
+        run: sh tests/player_state.sh
+      - name: Check priority command order
+        run: sh tests/net_worker.sh
+      - name: Install pinned PSPDEV
+        shell: bash
+        run: |
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/pspdev.tar.gz" \
+            https://github.com/pspdev/pspdev/releases/download/v20260901/pspdev-debian-latest.tar.gz
+          echo "90303df823b790b302868e8fd9930cba6f325a5904a662a05d6b4d8d0490004a  $RUNNER_TEMP/pspdev.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/pspdev.tar.gz" -C "$RUNNER_TEMP"
+          echo "PSPDEV=$RUNNER_TEMP/pspdev" >> "$GITHUB_ENV"
+      - name: Build release and package
+        run: |
+          sh tools/build.sh release
+          python3 tools/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spotiPSP
+          path: |
+            dist/spotiPSP.zip
+            dist/spotiPSP.sha256

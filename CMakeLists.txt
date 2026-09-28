@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.16)
+project(spotiPSP C CXX)
+set(CMAKE_CXX_STANDARD 17)
+add_compile_options(-O2 -G0 -ffunction-sections -fdata-sections)
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
+add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-include> $<$<COMPILE_LANGUAGE:CXX>:cstdint>)
+add_compile_definitions(BELL_USE_MBEDTLS USE_DEFAULT_STDLIB=1 PB_ENABLE_MALLOC PB_FIELD_32BIT)
+include_directories(include vendor vendor/cspot/include vendor/cspot/generated
+  vendor/cspot/bell/include vendor/cspot/bell/include/platform
+  vendor/cspot/bell/tremor vendor/cspot/bell/cJSON vendor/cspot/bell/nanopb)
+file(GLOB CSPOT vendor/cspot/src/*.cpp vendor/cspot/generated/protobuf/*.c)
+list(FILTER CSPOT EXCLUDE REGEX "ZeroconfAuthenticator.cpp$")
+file(GLOB BELL vendor/cspot/bell/src/*.cpp vendor/cspot/bell/src/*.c
+  vendor/cspot/bell/tremor/*.c vendor/cspot/bell/nanopb/*.c)
+list(FILTER BELL EXCLUDE REGEX "(CryptoOpenSSL|HTTPClient|HTTPStream|HTTPServer|MpegDashDemuxer|DecoderGlobals|ivorbisfile_example)\\.(cpp|c)$")
+add_library(cspot STATIC ${CSPOT} ${BELL} vendor/cspot/bell/cJSON/cJSON.c
+  vendor/cspot/bell/src/platform/linux/WrappedSemaphore.cpp
+  vendor/cspot/bell/src/platform/linux/MDNSService.cpp)
+target_compile_options(cspot PRIVATE -includearpa/inet.h)
+target_include_directories(cspot BEFORE PRIVATE vendor/cspot/include)
+file(GLOB APP CONFIGURE_DEPENDS src/*.cpp)
+add_executable(spotipsp ${APP})
+option(SPOTIPSP_DEVKIT "Enable local diagnostic command files" OFF)
+if(SPOTIPSP_DEVKIT)
+  target_compile_definitions(spotipsp PRIVATE SPOTIPSP_DEVKIT)
+  target_compile_definitions(cspot PRIVATE SPOTIPSP_DEVKIT)
+endif()
+target_link_options(spotipsp PRIVATE -Wl,--gc-sections)
+target_link_libraries(spotipsp cspot curl mbedtls mbedx509 mbedcrypto z m
+  pspgu pspge pspdisplay pspctrl pspaudio psppower pspnet_apctl
+  pspnet pspdebug)
+create_pbp_file(TARGET spotipsp TITLE spotiPSP MEMSIZE 1 BUILD_PRX)
+add_custom_command(TARGET spotipsp POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets)
+add_executable(probe tests/probe.cpp src/Utils.cpp)
+target_link_libraries(probe curl mbedtls mbedx509 mbedcrypto z m pspdebug pspge pspdisplay
+  pspctrl psppower pspnet_apctl pspnet)
+create_pbp_file(TARGET probe TITLE "spotiPSP network probe" MEMSIZE 1 OUTPUT_DIR ${CMAKE_BINARY_DIR}/probe-package BUILD_PRX)

@@ -1,0 +1,47 @@
+#include <PlayerState.h>
+#include <BellLogger.h>
+#include <cassert>
+#include <fstream>
+#include <iterator>
+#include <cstdio>
+std::shared_ptr<ConfigJSON> configMan;
+char deviceId[]="test-device";
+class QuietLogger:public bell::AbstractLogger{
+public:
+ void debug(std::string,int,std::string,const char*,...)override{}
+ void info(std::string,int,std::string,const char*,...)override{}
+ void error(std::string,int,std::string,const char*,...)override{}
+};
+static std::vector<uint8_t> read(const char *path){std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
+int main(int argc,char **argv){
+    bell::bellGlobalLogger=std::make_shared<QuietLogger>();
+    configMan=std::make_shared<ConfigJSON>("",nullptr);
+    auto clock=std::make_shared<TimeProvider>();
+    PlayerState state(clock);
+    if(argc==1){
+        // Connect transfer may omit context_uri and per-track uri/context.
+        state.remoteFrame.has_state=true;
+        auto &remote=state.remoteFrame.state;
+        remote.track_count=30;remote.track=static_cast<TrackRef*>(calloc(30,sizeof(TrackRef)));
+        for(unsigned i=0;i<30;i++)remote.track[i].gid=vectorToPbArray(std::vector<uint8_t>(16,i));
+        for(int i=0;i<100;i++){
+            state.updateTracks();
+            assert(state.innerFrame.state.context_uri!=nullptr);
+            assert(state.innerFrame.state.context_uri[0]=='\0');
+            assert(state.innerFrame.state.track_count==30);
+            assert(state.innerFrame.state.track[0].gid!=remote.track[0].gid);
+            assert(state.getCurrentTrack()->gid.size()==16);
+            assert(!state.encodeCurrentFrame(MessageType_kMessageTypeNotify).empty());
+        }
+    }
+    if(argc==3){
+        auto before=read(argv[1]),load=read(argv[2]);
+        pb_release(Frame_fields,&state.innerFrame);state.innerFrame={};
+        pbDecode(state.innerFrame,Frame_fields,before);pbDecode(state.remoteFrame,Frame_fields,load);
+        for(int i=0;i<100;i++){
+            state.updateTracks();auto current=state.getCurrentTrack();
+            auto encoded=state.encodeCurrentFrame(MessageType_kMessageTypeNotify);assert(!encoded.empty());
+        }
+    }
+    puts("PASS: player state replay");
+}

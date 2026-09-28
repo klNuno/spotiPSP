@@ -1,0 +1,99 @@
+#include "Utils.h"
+#include "Config.h"
+#include <curl/curl.h>
+#include <pthread.h>
+#include <pspnet.h>
+#include <pspnet_inet.h>
+#include <pspnet_apctl.h>
+#include <pspnet_resolver.h>
+#include <psputility.h>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+
+void logLine(const char *format, ...) {
+    static std::mutex lock;
+    std::lock_guard<std::mutex> g(lock);
+    FILE *f=fopen("spotipsp.log", "a");
+    if (!f) return;
+    fprintf(f, "%llu ", static_cast<unsigned long long>(nowMicros()/1000));
+    va_list args; va_start(args,format); vfprintf(f,format,args); va_end(args);
+    fputc('\n',f); fclose(f);
+}
+bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
+    pthread_attr_t attr; pthread_attr_init(&attr);
+    pthread_attr_setstacksize(&attr,stack);
+    pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
+    pthread_t t; int r=pthread_create(&t,&attr,fn,arg);
+    pthread_attr_destroy(&attr); return r==0;
+}
+bool init_network() {
+    sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
+    sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
+    int r=sceNetInit(512*1024,42,32*1024,42,32*1024);
+    logLine("net init=%08x",r);
+    sceNetInetInit(); sceNetResolverInit(); sceNetApctlInit(32*1024,48);
+    r=sceNetApctlConnect(1);
+    logLine("network profile 1 connect=%08x",r);
+    uint64_t begin=nowMicros();
+    while(nowMicros()-begin<30000000) {
+        int state=0; sceNetApctlGetState(&state);
+        if(state==4) { logLine("network connected"); return true; }
+        sceKernelDelayThread(100000);
+    }
+    logLine("network connection timed out"); return false;
+}
+void curl_apply_tls(void *handle) {
+    CURL *h=static_cast<CURL*>(handle);
+    curl_easy_setopt(h,CURLOPT_USERAGENT,USER_AGENT);
+    curl_easy_setopt(h,CURLOPT_CAINFO,TLS_CA_BUNDLE);
+    curl_easy_setopt(h,CURLOPT_CAPATH,nullptr);
+    curl_easy_setopt(h,CURLOPT_SSL_VERIFYPEER,1L);
+    curl_easy_setopt(h,CURLOPT_SSL_VERIFYHOST,2L);
+    curl_easy_setopt(h,CURLOPT_SSLVERSION,CURL_SSLVERSION_TLSv1_2);
+    curl_easy_setopt(h,CURLOPT_CONNECTTIMEOUT,12L);
+    curl_easy_setopt(h,CURLOPT_TIMEOUT,30L);
+    curl_easy_setopt(h,CURLOPT_NOSIGNAL,1L);
+}
+static size_t writeBody(char *data,size_t size,size_t count,void *ctx) {
+    auto &body=*static_cast<std::string*>(ctx); size_t n=size*count;
+    if(n>2*1024*1024 || body.size()+n>2*1024*1024) return 0;
+    body.append(data,n); return n;
+}
+int download(const char *url,uint8_t **out,const char *method,std::string body,Headers headers,long *status) {
+    *out=nullptr; if(status) *status=0;
+    CURL *h=curl_easy_init(); if(!h) return 0;
+    char error[CURL_ERROR_SIZE]={0};
+    curl_easy_setopt(h,CURLOPT_ERRORBUFFER,error);
+    curl_apply_tls(h); std::string reply;
+    curl_easy_setopt(h,CURLOPT_URL,url);
+    curl_easy_setopt(h,CURLOPT_CUSTOMREQUEST,method);
+    curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,writeBody);
+    curl_easy_setopt(h,CURLOPT_WRITEDATA,&reply);
+    if(body.size() || strcmp(method,"GET")) {
+        curl_easy_setopt(h,CURLOPT_POSTFIELDS,body.data());
+        curl_easy_setopt(h,CURLOPT_POSTFIELDSIZE,static_cast<long>(body.size()));
+    }
+    curl_slist *hl=nullptr;
+    for(auto &s:headers) hl=curl_slist_append(hl,s.c_str());
+    curl_easy_setopt(h,CURLOPT_HTTPHEADER,hl);
+    auto rc=curl_easy_perform(h); long code=0;
+    curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&code);
+    curl_slist_free_all(hl); curl_easy_cleanup(h);
+    if(rc!=CURLE_OK) {logLine("HTTP failed: %s (%s)",curl_easy_strerror(rc),error); return 0;}
+    if(status) *status=code;
+    if(code<200||code>=300)logLine("HTTP response status=%ld bytes=%u",code,unsigned(reply.size()));
+    *out=static_cast<uint8_t*>(malloc(reply.size()+1));
+    if(!*out) return 0;
+    memcpy(*out,reply.data(),reply.size()); (*out)[reply.size()]=0;
+    return reply.size();
+}
+int spclient_get(const char *url,const std::string &bearer,uint8_t **out,long *status,const char *accept,const std::string *body,const char *type) {
+    Headers h={"Authorization: Bearer "+bearer};
+    if(accept) h.push_back(std::string("Accept: ")+accept);
+    if(type) h.push_back(std::string("Content-Type: ")+type);
+    return download(url,out,body?"POST":"GET",body?*body:"",h,status);
+}
+int image_get(const char *url,uint8_t **out) { return download(url,out); }

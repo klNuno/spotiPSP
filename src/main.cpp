@@ -1,0 +1,172 @@
+#include "Platform.h"
+#include "Runtime.h"
+#include "Browser.h"
+#include "Draw.h"
+#include "Utils.h"
+#include "Config.h"
+#include <SpircController.h>
+#include <psppower.h>
+#include <pspctrl.h>
+#include <psputility.h>
+#include <cJSON.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <algorithm>
+#include <malloc.h>
+PSP_MODULE_INFO("spotiPSP",0,0,1);
+PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
+PSP_HEAP_SIZE_KB(32*1024);
+PSP_MAIN_THREAD_STACK_SIZE_KB(256);
+static Runtime runtime;
+static Browser browser(runtime);
+static Draw::Texture *cover=nullptr;
+static std::string coverUrl;
+static bool coverBusy=false;
+static int exitCallback(int,int,void*){sceKernelExitGame();return 0;}
+static void *exitThread(void*){int cb=sceKernelCreateCallback("Exit",exitCallback,nullptr);sceKernelRegisterExitCallback(cb);sceKernelSleepThreadCB();return nullptr;}
+static uint32_t white=0xffffffff,muted=0xffb3b3b3,green=0xff60d71e;
+static std::string clockText(int ms){char s[32];snprintf(s,sizeof(s),"%d:%02d",ms/60000,(ms/1000)%60);return s;}
+static void render(){
+    Draw::begin();
+    Draw::text(14,24,"spotiPSP",green);
+    Draw::text(103,24,browser.title,white,225);
+    Draw::text(366,24,std::to_string(runtime.bitrate.load())+" kbps",muted,100);
+    Draw::rect(14,33,452,1,0xff282828);
+    int state=runtime.status;
+    if(state<3){
+        const char *msg=state==0?"Connecting to Wi-Fi":state==1?"Signing in to Spotify":state==2?"Loading your account":state==-1?"Wi-Fi failed. Check network profile 1.":state==-2?"Copy authBlob.json into this app's folder.":"Sign-in failed. Check spotipsp.log.";
+        Draw::text(18,100,msg,white,440);
+        Draw::text(18,126,"PSP-2000 / 3000 / Go",muted);
+    }else{
+        int first=std::max(0,browser.selected-4);
+        for(int k=0;k<5&&first+k<int(browser.rows.size());k++){
+            int index=first+k;auto &row=browser.rows[index];float y=43+k*31;
+            if(index==browser.selected){Draw::rect(10,y-1,306,30,0xff282828);Draw::rect(10,y-1,3,30,green);}
+            Draw::text(20,y+13,row.name,row.kind==CatalogItem::TRACK?white:green,286);
+            if(!row.subtitle.empty())Draw::text(20,y+28,row.subtitle,muted,286);
+        }
+        if(browser.rows.empty())Draw::text(20,85,browser.busy?"Loading...":"No items",muted,295);
+        if(!browser.error.empty())Draw::text(20,196,browser.error,0xff8080ff,294);
+        Draw::rect(338,44,128,128,0xff181818);
+        if(cover)Draw::image(cover,338,44,128,128);else Draw::text(365,112,"Spotify",green,100);
+        auto remote=runtime.connect.snapshot();
+        bool other=remote.valid&&!remote.activeId.empty()&&remote.activeId!=DEVICE_ID;
+        Draw::text(338,188,other?remote.deviceName:"This PSP",other?green:muted,128);
+        const char *kinds[]={"Songs","Artists","Albums","Playlists"};
+        Draw::text(338,203,browser.busy?"Loading...":browser.isSearch?kinds[browser.searchKind]:std::to_string(browser.rows.size())+" items",muted,128);
+    }
+    auto song=runtime.model.snapshot();auto remote=runtime.connect.snapshot();
+    bool other=remote.valid&&!remote.activeId.empty()&&remote.activeId!=DEVICE_ID;
+    Draw::rect(0,210,480,62,0xff181818);
+    Draw::text(14,228,other?remote.title:song.name,white,330);
+    Draw::text(14,245,other?remote.artist:song.error.empty()?song.artist:song.error,song.error.empty()?muted:0xff8080ff,330);
+    int pos=other?int(remote.positionMs+(remote.playing?(nowMicros()-remote.receivedAtUs)/1000:0)):song.positionMs;
+    int duration=other?remote.durationMs:song.durationMs;
+    Draw::text(365,230,clockText(pos)+" / "+clockText(duration),muted,107);
+    Draw::rect(14,250,452,2,0xff383838);
+    if(duration>0)Draw::rect(14,250,452*std::min(1.f,float(pos)/duration),2,green);
+    Draw::text(14,267,"X Open   O Library   /\\ Search   START Play   L/R Skip",muted,455);
+    Draw::end();
+}
+static std::string keyboard(){
+    unsigned short desc[]={ 'S','e','a','r','c','h',0 },input[128]={0},output[128]={0};
+    SceUtilityOskData data{};data.language=PSP_UTILITY_OSK_LANGUAGE_DEFAULT;data.lines=1;data.unk_24=1;
+    data.inputtype=PSP_UTILITY_OSK_INPUTTYPE_ALL;data.desc=desc;data.intext=input;data.outtextlength=128;data.outtextlimit=120;data.outtext=output;
+    SceUtilityOskParams params{};params.base.size=sizeof(params);params.base.language=PSP_SYSTEMPARAM_LANGUAGE_ENGLISH;
+    params.base.buttonSwap=1;params.base.graphicsThread=17;params.base.accessThread=19;params.base.fontThread=18;params.base.soundThread=16;
+    params.datacount=1;params.data=&data;
+    if(sceUtilityOskInitStart(&params)<0)return "";
+    while(true){render();int s=sceUtilityOskGetStatus();if(s==PSP_UTILITY_DIALOG_VISIBLE)sceUtilityOskUpdate(1);else if(s==PSP_UTILITY_DIALOG_QUIT)sceUtilityOskShutdownStart();else if(s==PSP_UTILITY_DIALOG_NONE)break;}
+    std::string result;if(data.result==PSP_UTILITY_OSK_RESULT_CANCELLED)return result;
+    for(auto c:output){if(!c)break;if(c<128)result+=char(c);else if(c<2048){result+=char(0xc0|(c>>6));result+=char(0x80|(c&63));}else{result+=char(0xe0|(c>>12));result+=char(0x80|((c>>6)&63));result+=char(0x80|(c&63));}}
+    return result;
+}
+static void transport(const std::string &action,int value=-1){
+    auto s=runtime.connect.snapshot();
+    if(s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID){runtime.net.post([s,action,value]{runtime.connect.command(s.activeId,action=="toggle"?(s.playing?"pause":"resume"):action,value);},true);return;}
+    runtime.command([action,value](SpircController &p){if(action=="toggle")p.playToggle();else if(action=="pause")p.setPause(true);else if(action=="resume")p.setPause(false);else if(action=="skip_next")p.nextSong();else if(action=="skip_prev")p.prevSong();else if(action=="seek_to")p.seek(value);});
+}
+#ifdef SPOTIPSP_DEVKIT
+static int ack=0;
+static unsigned devButtons=0;
+void benchmark();
+void spotipsp_test_fail_keys(int count);
+static std::string js(cJSON *obj,const char *key){auto v=cJSON_GetObjectItem(obj,key);return cJSON_IsString(v)?v->valuestring:"";}
+static void devkit(){
+    FILE *f=fopen("command.json","rb");if(!f)return;char buf[4096]={0};fread(buf,1,sizeof(buf)-1,f);fclose(f);remove("command.json");
+    cJSON *obj=cJSON_Parse(buf);if(!obj)return;ack=cJSON_GetNumberValue(cJSON_GetObjectItem(obj,"id"));
+    auto action=js(obj,"action"),value=js(obj,"value");int index=cJSON_GetNumberValue(cJSON_GetObjectItem(obj,"index"));
+    if(action=="search")browser.search(value,index);
+    else if(action=="button")devButtons=static_cast<unsigned>(index);
+    else if(action=="bench")runtime.net.post([]{benchmark();});
+    else if(action=="keyfail")spotipsp_test_fail_keys(index);
+    else if(action=="library")browser.library();
+    else if(action=="open"){browser.selected=index;browser.activate();}
+    else if(action=="row"){browser.selected=std::max(0,std::min(index,int(browser.rows.size())-1));browser.metadata(browser.selected);}
+    else if(action=="play")browser.play(index);
+    else if(action=="uri")runtime.play({value},"",0);
+    else if(action=="localpause")runtime.command([](SpircController &p){p.setPause(true);});
+    else if(action=="quality")runtime.quality(index);
+    else if(action=="shot"){render();logLine("capture=%d",Draw::capture("screen.ppm"));}
+    else if(action=="here")runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);
+    else if(action=="transfer")runtime.net.post([value]{runtime.connect.transfer(value);},true);
+    else if(action=="fake"){ConnectState s;s.valid=true;s.activeId="test-device";s.deviceName="Test phone";s.title="Remote playback";s.artist="Connect test";s.playing=true;s.durationMs=180000;s.receivedAtUs=nowMicros();runtime.connect.inject(s);}
+    else if(action=="fakeoff")runtime.connect.release();
+    else transport(action,index);
+    cJSON_Delete(obj);
+}
+static void stateFile(){
+    cJSON *root=cJSON_CreateObject();auto s=runtime.model.snapshot();
+    cJSON_AddNumberToObject(root,"ack",ack);cJSON_AddNumberToObject(root,"status",runtime.status);cJSON_AddBoolToObject(root,"token",runtime.api.has_token());
+    cJSON_AddNumberToObject(root,"free",sceKernelTotalFreeMemSize());cJSON_AddNumberToObject(root,"bitrate",runtime.bitrate);
+    auto memory=mallinfo();cJSON_AddNumberToObject(root,"heap_used",memory.uordblks);cJSON_AddNumberToObject(root,"heap_free",memory.fordblks);
+    cJSON_AddStringToObject(root,"title",s.name.c_str());cJSON_AddStringToObject(root,"uri",s.uri.c_str());cJSON_AddNumberToObject(root,"position_ms",s.positionMs);
+    cJSON_AddBoolToObject(root,"paused",s.paused);cJSON_AddBoolToObject(root,"loading",s.loading);
+    cJSON_AddStringToObject(root,"playback_error",s.error.c_str());
+    cJSON_AddStringToObject(root,"page",browser.title.c_str());cJSON_AddBoolToObject(root,"busy",browser.busy);cJSON_AddStringToObject(root,"error",browser.error.c_str());
+    cJSON_AddNumberToObject(root,"selected",browser.selected);cJSON_AddNumberToObject(root,"rows",browser.rows.size());
+    auto list=cJSON_AddArrayToObject(root,"items");for(int i=0;i<std::min(50,int(browser.rows.size()));i++){auto row=cJSON_CreateObject();cJSON_AddStringToObject(row,"name",browser.rows[i].name.c_str());cJSON_AddStringToObject(row,"uri",browser.rows[i].uri.c_str());cJSON_AddItemToArray(list,row);}
+    if(runtime.audio){cJSON_AddNumberToObject(root,"pcm_bytes",runtime.audio->bytes);cJSON_AddNumberToObject(root,"blocks",runtime.audio->blocks);cJSON_AddNumberToObject(root,"underruns",runtime.audio->underruns);cJSON_AddNumberToObject(root,"nonzero_blocks",runtime.audio->nonzeroBlocks);}
+    cJSON_AddBoolToObject(root,"cover",cover!=nullptr);cJSON_AddItemToObject(root,"connect",cJSON_Parse(runtime.connect.debugJson().c_str()));
+    char *text=cJSON_PrintUnformatted(root);FILE *f=fopen("state.tmp","wb");if(f){fwrite(text,1,strlen(text),f);fclose(f);remove("state.json");rename("state.tmp","state.json");}free(text);cJSON_Delete(root);
+}
+#endif
+int main(){
+    start_pthread(exitThread,nullptr,32*1024);
+    remove("spotipsp.log");scePowerSetClockFrequency(333,333,166);sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+    Draw::init();runtime.start();bool libraryStarted=false;unsigned previous=0;uint64_t repeat=0,lastPoll=0,lastState=0;unsigned remoteVersion=0;
+    for(;;){
+        runtime.net.drainResults();if(runtime.status==3&&!libraryStarted){browser.library();libraryStarted=true;}
+        if(runtime.queueEnded.exchange(false))browser.continueQueue();
+        auto remote=runtime.connect.snapshot();auto s=runtime.model.snapshot();bool other=remote.valid&&!remote.activeId.empty()&&remote.activeId!=DEVICE_ID;
+        if(remote.version!=remoteVersion){remoteVersion=remote.version;if(other&&remote.playing&&!s.paused)runtime.command([](SpircController &p){p.yieldPlayback();});}
+        auto url=other?remote.imageUrl:s.imageUrl;
+        if(!url.empty()&&url!=coverUrl&&!coverBusy&&runtime.status==3){coverBusy=true;coverUrl=url;runtime.net.post([url]{uint8_t *data=nullptr;int n=image_get(url.c_str(),&data);std::vector<unsigned char> bytes;if(n>0)bytes.assign(data,data+n);free(data);runtime.net.deliver([bytes=std::move(bytes)]{Draw::free(cover);cover=Draw::image(bytes.data(),bytes.size());coverBusy=false;});});}
+        SceCtrlData pad{};sceCtrlReadBufferPositive(&pad,1);unsigned pressed=pad.Buttons&~previous;
+        if(pad.Buttons&(PSP_CTRL_UP|PSP_CTRL_DOWN)){if((previous&(PSP_CTRL_UP|PSP_CTRL_DOWN))==0)repeat=nowMicros()+350000;else if(nowMicros()>repeat){pressed|=pad.Buttons&(PSP_CTRL_UP|PSP_CTRL_DOWN);repeat=nowMicros()+90000;}}
+        previous=pad.Buttons;
+#ifdef SPOTIPSP_DEVKIT
+        pressed|=devButtons;devButtons=0;
+#endif
+        if(runtime.status==3){
+            int old=browser.selected;if(pressed&PSP_CTRL_DOWN)browser.selected=std::min(browser.selected+1,int(browser.rows.size())-1);if(pressed&PSP_CTRL_UP)browser.selected=std::max(0,browser.selected-1);
+            if(old!=browser.selected&&browser.selected>=0&&browser.selected<int(browser.rows.size())&&browser.rows[browser.selected].name.find("Track ")==0)browser.metadata(browser.selected);
+            if(pressed&PSP_CTRL_CROSS)browser.activate();
+            if(pressed&PSP_CTRL_CIRCLE)browser.library();
+            if(pressed&PSP_CTRL_TRIANGLE){auto q=keyboard();if(!q.empty())browser.search(q);}
+            if(pressed&PSP_CTRL_SQUARE){if(browser.isSearch)browser.search(browser.query,(browser.searchKind+1)%4);else runtime.quality(runtime.bitrate==96?160:96);}
+            int position=other?int(remote.positionMs+(remote.playing?(nowMicros()-remote.receivedAtUs)/1000:0)):s.positionMs;
+            if(pressed&PSP_CTRL_RIGHT){if(browser.isSearch)browser.search(browser.query,browser.searchKind,browser.page+30);else transport("seek_to",position+10000);}
+            if(pressed&PSP_CTRL_LEFT){if(browser.isSearch)browser.search(browser.query,browser.searchKind,std::max(0,browser.page-30));else transport("seek_to",std::max(0,position-10000));}
+            if(pressed&PSP_CTRL_START)transport("toggle");if(pressed&PSP_CTRL_RTRIGGER)transport("skip_next");if(pressed&PSP_CTRL_LTRIGGER)transport("skip_prev");
+            if(pressed&PSP_CTRL_SELECT)runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);
+        }
+        render();
+#ifdef SPOTIPSP_DEVKIT
+        if(nowMicros()-lastPoll>250000){lastPoll=nowMicros();devkit();}
+        if(nowMicros()-lastState>1000000){lastState=nowMicros();stateFile();}
+#endif
+        scePowerTick(0);
+    }
+}

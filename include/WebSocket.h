@@ -1,0 +1,16 @@
+#pragma once
+#include <curl/curl.h>
+#include <string>
+class WebSocket {
+    CURL *curl=nullptr;
+    std::string input,fragment;
+    bool fragmented=false;
+    bool write(const std::string &data);
+    bool sendFrame(unsigned opcode,const std::string &data);
+public:
+    ~WebSocket();
+    bool connect(const std::string &host,const std::string &path);
+    bool send(const std::string &data) {return sendFrame(1,data);}
+    // 1 = complete message, 0 = would block, -1 = disconnected/protocol error.
+    int receive(std::string &message);
+};
