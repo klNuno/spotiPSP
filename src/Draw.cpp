@@ -19,6 +19,11 @@ namespace Draw {
 static unsigned int list[128*1024] __attribute__((aligned(16)));
 static stbtt_bakedchar glyphs[224];
 static Texture font;
+#ifdef SPOTIPSP_DEVKIT
+static Profile frameProfile;
+static uint64_t frameStart;
+Profile profile() { return frameProfile; }
+#endif
 struct Vertex {float u,v;uint32_t color;float x,y,z;};
 void init() {
     sceGuInit(); sceGuStart(GU_DIRECT,list);
@@ -40,31 +45,60 @@ void init() {
     for(size_t i=0;i<alpha.size();i++) p[i]=0xffffff|(uint32_t(alpha[i])<<24);
     sceKernelDcacheWritebackAll();
 }
-void begin() {sceGuStart(GU_DIRECT,list);sceGuClearColor(0xff000000);sceGuClear(GU_COLOR_BUFFER_BIT);}
-void end() {sceGuFinish();sceGuSync(0,0);sceDisplayWaitVblankStart();sceGuSwapBuffers();}
-static void quad(Texture *t,float x,float y,float w,float h,float u0,float v0,float u1,float v1,uint32_t color) {
+void begin() {
+#ifdef SPOTIPSP_DEVKIT
+    frameProfile.calls=0;frameStart=sceKernelGetSystemTimeWide();
+#endif
+    sceGuStart(GU_DIRECT,list);sceGuClearColor(0xff000000);sceGuClear(GU_COLOR_BUFFER_BIT);
+}
+void end() {
+#ifdef SPOTIPSP_DEVKIT
+    frameProfile.cpuUs=sceKernelGetSystemTimeWide()-frameStart;
+#endif
+    sceGuFinish();sceGuSync(0,0);sceDisplayWaitVblankStart();sceGuSwapBuffers();
+}
+static void texture(Texture *t) {
     if(t&&t->pixels) {
         sceGuEnable(GU_TEXTURE_2D);sceGuTexMode(GU_PSM_8888,0,0,0);
         sceGuTexImage(0,t->stride,t->height,t->stride,t->pixels);
         sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGBA);sceGuTexFilter(GU_LINEAR,GU_LINEAR);
         sceGuTexWrap(GU_CLAMP,GU_CLAMP);
     } else sceGuDisable(GU_TEXTURE_2D);
+}
+static void quad(Texture *t,float x,float y,float w,float h,float u0,float v0,float u1,float v1,uint32_t color) {
+    texture(t);
     auto v=static_cast<Vertex*>(sceGuGetMemory(2*sizeof(Vertex)));
     v[0]={u0,v0,color,x,y,0};v[1]={u1,v1,color,x+w,y+h,0};
     sceGuDrawArray(GU_SPRITES,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,2,0,v);
+#ifdef SPOTIPSP_DEVKIT
+    frameProfile.calls++;
+#endif
 }
 void rect(float x,float y,float w,float h,uint32_t color) {quad(nullptr,x,y,w,h,0,0,0,0,color);}
 void text(float x,float y,const std::string &s,uint32_t color,float maxWidth) {
+    if(!font.pixels)return;
+    unsigned char codes[256];int count=0;
     float origin=x;const unsigned char *p=(const unsigned char*)s.c_str();
-    while(*p) {
+    while(*p&&count<int(sizeof(codes))) {
         unsigned c=*p++;
         if(c>=0xc0 && c<0xe0 && *p) {c=((c&31)<<6)|(*p++&63);}
         else if(c>=0xe0) {while((*p&0xc0)==0x80)++p;continue;}
         if(c<32||c>255) continue;
         if(x-origin+glyphs[c-32].xadvance>maxWidth) break;
-        stbtt_aligned_quad q;stbtt_GetBakedQuad(glyphs,512,256,c-32,&x,&y,&q,1);
-        quad(&font,q.x0,q.y0,q.x1-q.x0,q.y1-q.y0,q.s0*512,q.t0*256,q.s1*512,q.t1*256,color);
+        codes[count++]=c;x+=glyphs[c-32].xadvance;
     }
+    if(!count)return;
+    texture(&font);x=origin;
+    auto v=static_cast<Vertex*>(sceGuGetMemory(count*2*sizeof(Vertex)));
+    for(int i=0;i<count;i++){
+        stbtt_aligned_quad q;stbtt_GetBakedQuad(glyphs,512,256,codes[i]-32,&x,&y,&q,1);
+        v[i*2]={q.s0*512,q.t0*256,color,q.x0,q.y0,0};
+        v[i*2+1]={q.s1*512,q.t1*256,color,q.x1,q.y1,0};
+    }
+    sceGuDrawArray(GU_SPRITES,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,count*2,0,v);
+#ifdef SPOTIPSP_DEVKIT
+    frameProfile.calls++;
+#endif
 }
 Texture *image(const unsigned char *data,int size,int maxSide) {
     int w,h,n;

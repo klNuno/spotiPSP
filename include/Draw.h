@@ -12,4 +12,8 @@ Texture *image(const unsigned char *data,int size,int maxSide=128);
 void image(Texture *tex,float x,float y,float w,float h);
 void free(Texture *tex);
 bool capture(const char *path);
+#ifdef SPOTIPSP_DEVKIT
+struct Profile { unsigned calls=0; uint64_t cpuUs=0; };
+Profile profile();
+#endif
 }

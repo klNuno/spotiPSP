@@ -16,3 +16,7 @@ int image_get(const char *url, uint8_t **out);
 bool init_network();
 void logLine(const char *format, ...);
 void spotipsp_diagnostic(const char *stage);
+#ifdef SPOTIPSP_DEVKIT
+struct HttpProfile { uint64_t requests=0,connections=0,totalUs=0; };
+HttpProfile httpProfile();
+#endif

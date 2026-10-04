@@ -19,6 +19,7 @@ struct CatalogItem {
     std::string imageUrl;        // small cover or avatar, "" if none
     int durationMs = 0;          // tracks
     bool playable = true;        // tracks
+    bool metadataReady = false; // distinguishes placeholders from real names
     Link album;                  // tracks
     std::vector<Link> artists;   // tracks and albums
 };

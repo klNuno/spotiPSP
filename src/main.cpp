@@ -63,7 +63,7 @@ static void render(){
         Draw::end();return;
     }
     Draw::text(103,24,browser.title,white,225);
-    Draw::text(366,24,std::to_string(runtime.bitrate.load())+" kbps",muted,100);
+    Draw::text(355,24,browser.isLibrary?librarySortLabel(browser.librarySort):std::to_string(runtime.bitrate.load())+" kbps",muted,112);
     Draw::rect(14,33,452,1,0xff282828);
     {
         int first=std::max(0,browser.selected-4);
@@ -74,16 +74,16 @@ static void render(){
             if(!row.subtitle.empty())Draw::text(20,y+28,row.subtitle,muted,286);
         }
         if(browser.rows.empty())Draw::text(20,85,browser.busy?"Loading...":"No items",muted,295);
-        if(runtime.browsingOnly)Draw::text(20,196,"Diagnostic mode: browsing only.",muted,294);
+        if(!browser.error.empty())Draw::text(20,196,browser.error,0xff8080ff,294);
+        else if(runtime.browsingOnly)Draw::text(20,196,"Diagnostic mode: browsing only.",muted,294);
         else if(!runtime.credentialsSaved)Draw::text(20,196,"Account not saved. Check memory stick space.",0xff8080ff,294);
-        else if(!browser.error.empty())Draw::text(20,196,browser.error,0xff8080ff,294);
         Draw::rect(338,44,128,128,0xff181818);
         if(cover)Draw::image(cover,338,44,128,128);else Draw::text(365,112,"Spotify",green,100);
         auto remote=runtime.connect.snapshot();
         bool other=remote.valid&&!remote.activeId.empty()&&remote.activeId!=DEVICE_ID;
         Draw::text(338,188,other?remote.deviceName:"This PSP",other?green:muted,128);
         const char *kinds[]={"Songs","Artists","Albums","Playlists"};
-        Draw::text(338,203,browser.busy?"Loading...":browser.isSearch?kinds[browser.searchKind]:std::to_string(browser.rows.size())+" items",muted,128);
+        Draw::text(338,203,browser.busy?"Loading...":browser.metadataBusy?"Loading titles...":browser.isSearch?kinds[browser.searchKind]:std::to_string(browser.rows.size())+" items",muted,128);
     }
     auto song=runtime.model.snapshot();auto remote=runtime.connect.snapshot();
     bool other=remote.valid&&!remote.activeId.empty()&&remote.activeId!=DEVICE_ID;
@@ -95,7 +95,9 @@ static void render(){
     Draw::text(365,230,clockText(pos)+" / "+clockText(duration),muted,107);
     Draw::rect(14,250,452,2,0xff383838);
     if(duration>0)Draw::rect(14,250,452*std::min(1.f,float(pos)/duration),2,green);
-    Draw::text(14,267,runtime.browsingOnly?"X Open   O Library   /\\ Search   HOME Exit":"X Open   O Library   /\\ Search   START Play   L/R Skip",muted,455);
+    Draw::text(14,267,browser.isLibrary?"X Open   Square Sort   SELECT Refresh   /\\ Search":
+        browser.isSearch?"X Open/Play   O Library   Square Type   < > Page":
+        runtime.browsingOnly?"X Play   O Library   /\\ Search   HOME Exit":"X Play   O Library   START Pause   L/R Skip   Square Quality",muted,455);
     Draw::end();
 }
 static std::string keyboard(){
@@ -153,12 +155,18 @@ static void stateFile(){
     cJSON_AddStringToObject(root,"pairing_address",login.address.c_str());cJSON_AddBoolToObject(root,"pairing_discovery",login.discoverable);
     cJSON_AddBoolToObject(root,"credentials_saved",runtime.credentialsSaved);
     cJSON_AddBoolToObject(root,"browsing_only",runtime.browsingOnly);
+    auto drawProfile=Draw::profile();auto http=httpProfile();
+    cJSON_AddNumberToObject(root,"draw_calls",drawProfile.calls);cJSON_AddNumberToObject(root,"draw_cpu_us",drawProfile.cpuUs);
+    cJSON_AddNumberToObject(root,"http_requests",http.requests);cJSON_AddNumberToObject(root,"http_connections",http.connections);cJSON_AddNumberToObject(root,"http_total_us",http.totalUs);
     cJSON_AddNumberToObject(root,"free",sceKernelTotalFreeMemSize());cJSON_AddNumberToObject(root,"bitrate",runtime.bitrate);
     auto memory=mallinfo();cJSON_AddNumberToObject(root,"heap_used",memory.uordblks);cJSON_AddNumberToObject(root,"heap_free",memory.fordblks);
     cJSON_AddStringToObject(root,"title",s.name.c_str());cJSON_AddStringToObject(root,"uri",s.uri.c_str());cJSON_AddNumberToObject(root,"position_ms",s.positionMs);
     cJSON_AddBoolToObject(root,"paused",s.paused);cJSON_AddBoolToObject(root,"loading",s.loading);
     cJSON_AddStringToObject(root,"playback_error",s.error.c_str());
-    cJSON_AddStringToObject(root,"page",browser.title.c_str());cJSON_AddBoolToObject(root,"busy",browser.busy);cJSON_AddStringToObject(root,"error",browser.error.c_str());
+    cJSON_AddStringToObject(root,"page",browser.title.c_str());cJSON_AddBoolToObject(root,"busy",browser.busy||browser.metadataBusy);cJSON_AddStringToObject(root,"error",browser.error.c_str());
+    cJSON_AddBoolToObject(root,"list_busy",browser.busy);cJSON_AddBoolToObject(root,"metadata_busy",browser.metadataBusy);
+    cJSON_AddBoolToObject(root,"is_library",browser.isLibrary);cJSON_AddNumberToObject(root,"library_sort",int(browser.librarySort));
+    cJSON_AddNumberToObject(root,"browse_cache_bytes",browser.cache.bytes());
     cJSON_AddNumberToObject(root,"selected",browser.selected);cJSON_AddNumberToObject(root,"rows",browser.rows.size());
     auto list=cJSON_AddArrayToObject(root,"items");for(int i=0;i<std::min(50,int(browser.rows.size()));i++){auto row=cJSON_CreateObject();cJSON_AddStringToObject(row,"name",browser.rows[i].name.c_str());cJSON_AddStringToObject(row,"uri",browser.rows[i].uri.c_str());cJSON_AddItemToArray(list,row);}
     if(runtime.audio){cJSON_AddNumberToObject(root,"pcm_bytes",runtime.audio->bytes);cJSON_AddNumberToObject(root,"blocks",runtime.audio->blocks);cJSON_AddNumberToObject(root,"underruns",runtime.audio->underruns);cJSON_AddNumberToObject(root,"nonzero_blocks",runtime.audio->nonzeroBlocks);}
@@ -169,7 +177,24 @@ static void stateFile(){
 int main(){
     start_pthread(exitThread,nullptr,32*1024);
     remove("spotipsp.previous.log");rename("spotipsp.log","spotipsp.previous.log");scePowerSetClockFrequency(333,333,166);sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
-    Draw::init();runtime.start();bool libraryStarted=false;unsigned previous=0;uint64_t repeat=0,lastPoll=0,lastState=0;unsigned remoteVersion=0;
+    Draw::init();bool libraryStarted=false;
+#ifdef SPOTIPSP_DEVKIT
+    // Account-free controller captures; no network or audio worker is started.
+    if(FILE *demo=fopen("ui-demo.flag","rb")){
+        fclose(demo);runtime.status=3;runtime.credentialsSaved=true;
+        const char *names[]={"Liked Songs","Evening","Acoustic","Focus","Weekend"};
+        const char *folders[]={"","Daily","Genres","Daily",""};
+        for(int i=0;i<5;i++){
+            CatalogItem row;row.kind=CatalogItem::PLAYLIST;
+            row.uri=i?"spotify:playlist:demo"+std::to_string(i):"spotify:collection:tracks";
+            row.name=names[i];row.subtitle=folders[i];browser.libraryRows.push_back(std::move(row));
+        }
+        browser.isLibrary=true;browser.libraryFetched=nowMicros();browser.showLibrary();
+        browser.selected=1;libraryStarted=true;
+    }
+#endif
+    if(!libraryStarted)runtime.start();
+    unsigned previous=0;uint64_t repeat=0,lastPoll=0,lastState=0;unsigned remoteVersion=0;
     for(;;){
         runtime.net.drainResults();if(runtime.status==3&&!libraryStarted){browser.library();libraryStarted=true;}
         if(runtime.queueEnded.exchange(false))browser.continueQueue();
@@ -189,16 +214,16 @@ int main(){
             else if(pressed&PSP_CTRL_CIRCLE)runtime.login(LoginAction::Saved);
         }else if(runtime.status==3){
             int old=browser.selected;if(pressed&PSP_CTRL_DOWN)browser.selected=std::min(browser.selected+1,int(browser.rows.size())-1);if(pressed&PSP_CTRL_UP)browser.selected=std::max(0,browser.selected-1);
-            if(old!=browser.selected&&browser.selected>=0&&browser.selected<int(browser.rows.size())&&browser.rows[browser.selected].name.find("Track ")==0)browser.metadata(browser.selected);
+            if(old!=browser.selected)browser.metadata(browser.selected);
             if(pressed&PSP_CTRL_CROSS)browser.activate();
             if(pressed&PSP_CTRL_CIRCLE)browser.library();
             if(pressed&PSP_CTRL_TRIANGLE){auto q=keyboard();if(!q.empty())browser.search(q);}
-            if(pressed&PSP_CTRL_SQUARE){if(browser.isSearch)browser.search(browser.query,(browser.searchKind+1)%4);else runtime.quality(runtime.bitrate==96?160:96);}
+            if(pressed&PSP_CTRL_SQUARE){if(browser.isSearch)browser.search(browser.query,(browser.searchKind+1)%4);else if(browser.isLibrary)browser.cycleSort();else runtime.quality(runtime.bitrate==96?160:96);}
             int position=other?int(remote.positionMs+(remote.playing?(nowMicros()-remote.receivedAtUs)/1000:0)):s.positionMs;
             if(pressed&PSP_CTRL_RIGHT){if(browser.isSearch)browser.search(browser.query,browser.searchKind,browser.page+30);else transport("seek_to",position+10000);}
             if(pressed&PSP_CTRL_LEFT){if(browser.isSearch)browser.search(browser.query,browser.searchKind,std::max(0,browser.page-30));else transport("seek_to",std::max(0,position-10000));}
             if(pressed&PSP_CTRL_START)transport("toggle");if(pressed&PSP_CTRL_RTRIGGER)transport("skip_next");if(pressed&PSP_CTRL_LTRIGGER)transport("skip_prev");
-            if((pressed&PSP_CTRL_SELECT)&&!runtime.browsingOnly)runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);
+            if(pressed&PSP_CTRL_SELECT){if(browser.isLibrary)browser.library(true);else if(!runtime.browsingOnly)runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);}
         }
         render();
 #ifdef SPOTIPSP_DEVKIT

@@ -14,6 +14,11 @@
 #include <mutex>
 #include <ctime>
 #include <malloc.h>
+#include <atomic>
+#ifdef SPOTIPSP_DEVKIT
+static std::atomic<uint32_t> httpRequests{0},httpConnections{0},httpTime{0};
+HttpProfile httpProfile() { return {httpRequests.load(),httpConnections.load(),httpTime.load()}; }
+#endif
 
 void spotipsp_diagnostic(const char *stage) {
     auto heap = mallinfo();
@@ -100,9 +105,16 @@ static size_t writeBody(char *data,size_t size,size_t count,void *ctx) {
     if(n>2*1024*1024 || body.size()+n>2*1024*1024) return 0;
     body.append(data,n); return n;
 }
+// Each worker owns its easy handle; reset preserves TLS sessions and connections.
+struct HttpSession {
+    CURL *handle=curl_easy_init();
+    ~HttpSession(){if(handle)curl_easy_cleanup(handle);}
+};
 int download(const char *url,uint8_t **out,const char *method,std::string body,Headers headers,long *status) {
     *out=nullptr; if(status) *status=0;
-    CURL *h=curl_easy_init(); if(!h) return 0;
+    static thread_local HttpSession session;
+    CURL *h=session.handle; if(!h) return 0;
+    curl_easy_reset(h);curl_easy_setopt(h,CURLOPT_MAXCONNECTS,2L);
     char error[CURL_ERROR_SIZE]={0};
     curl_easy_setopt(h,CURLOPT_ERRORBUFFER,error);
     curl_apply_tls(h); std::string reply;
@@ -117,10 +129,18 @@ int download(const char *url,uint8_t **out,const char *method,std::string body,H
     curl_slist *hl=nullptr;
     for(auto &s:headers) hl=curl_slist_append(hl,s.c_str());
     curl_easy_setopt(h,CURLOPT_HTTPHEADER,hl);
+#ifdef SPOTIPSP_DEVKIT
+    uint64_t started=nowMicros();
+#endif
     auto rc=curl_easy_perform(h); long code=0;
+#ifdef SPOTIPSP_DEVKIT
+    long connections=0;curl_easy_getinfo(h,CURLINFO_NUM_CONNECTS,&connections);
+    httpRequests++;httpConnections+=connections;httpTime+=nowMicros()-started;
+#endif
     curl_record_result(h,rc,"HTTP");
     curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&code);
-    curl_slist_free_all(hl); curl_easy_cleanup(h);
+    // Drop stack pointers before their storage is freed, retaining the connection cache.
+    curl_easy_reset(h);curl_slist_free_all(hl);
     if(rc!=CURLE_OK) {logLine("HTTP failed: %s (%s)",curl_easy_strerror(rc),error); return 0;}
     if(status) *status=code;
     if(code<200||code>=300)logLine("HTTP response status=%ld bytes=%u",code,unsigned(reply.size()));

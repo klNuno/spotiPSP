@@ -7,14 +7,16 @@ Targets PSP-2000, PSP-3000 and PSP Go with custom firmware and a Spotify Premium
 ## Features
 
 - Local Ogg Vorbis playback at 96 or 160 kbps, using the integer Tremor decoder.
-- Liked Songs and playlists. Folder paths appear below playlist names.
+- Liked Songs and playlists, sorted by Spotify order, A-Z, Z-A or folder path. Sorting retains the selected playlist; the preferred order survives a restart.
 - Search for songs, artists, albums and playlists. Artist results open popular tracks; albums and playlists open their tracks.
 - Cover art, play/pause, previous/next and seeking.
 - Spotify Connect observation, remote transport and transfer to this PSP.
 - Sign in from Spotify on a phone on the same Wi-Fi, with saved-account reconnect.
 - HTTPS with certificate and hostname verification using the bundled CA store.
 
-The interface uses the PSP GPU directly at 480 by 272. Network calls run on workers. Metadata loads in groups of 50, playback queues in windows of 100, and the PCM ring occupies 256 KiB.
+The interface uses the PSP GPU directly at 480 by 272, with one draw call per text string. Network calls run on workers and reuse HTTPS connections. Metadata loads in groups of 12 without blocking list controls, playback queues in windows of 100, and the PCM ring occupies 256 KiB.
+
+Browsing keeps a session cache of up to three track lists within 512 KiB and up to 256 metadata entries within 128 KiB. Track lists expire after two minutes and metadata after five. Returning to the library reuses its two-minute snapshot; Select refreshes it and clears the browsing caches. Account data is not cached on disk.
 
 ## Install on PSP
 
@@ -33,11 +35,11 @@ Keep the `assets` folder beside `EBOOT.PBP`, including `cacert.pem`. The current
 | Cross | Open a list or play the selected track |
 | Circle | Return to the library |
 | Triangle | Search using the PSP keyboard |
-| Square | Change search category, or switch 96 / 160 kbps outside search |
+| Square | Cycle playlist sort in the library, change search category, or switch 96 / 160 kbps in a track list |
 | Left / Right | Previous / next search page, or seek 10 seconds outside search |
 | Start | Play / pause the active device |
 | L / R | Previous / next track on the active device |
-| Select | Transfer playback to this PSP |
+| Select | Refresh the library and clear its caches, or transfer playback to this PSP outside the library |
 | Home | Exit |
 
 Changing audio quality applies when a track is loaded again. Unavailable Vorbis variants fall back between 96 and 160 kbps. The port does not select 320 kbps.
@@ -99,6 +101,7 @@ python tools/login.py
 python tools/emulator.py run build/dev/EBOOT.PBP
 python tools/pspctl.py wait
 python tools/check_browsing.py
+python tools/check_usability.py
 python tools/check_playback.py
 python tools/check_key_failure.py
 python tools/check_sign_in.py
@@ -125,6 +128,7 @@ On Linux, native regression tests check Connect queue replacement with AddressSa
 sh tests/player_state.sh
 sh tests/net_worker.sh
 sh tests/rtc_clock.sh
+sh tests/browse_cache.sh
 sh tests/pairing.sh
 ```
 
