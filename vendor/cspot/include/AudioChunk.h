@@ -1,5 +1,6 @@
 #ifndef AUDIOCHUNK_H
 #define AUDIOCHUNK_H
+#include <atomic>
 #include <memory>
 #include <vector>
 #include <string>
@@ -35,8 +36,9 @@ public:
     uint16_t seqId;
 
     size_t headerFileSize = -1;
-    bool isLoaded = false;
-    bool isFailed = false;
+    // Written by the chunk manager, polled by the reading thread.
+    std::atomic<bool> isLoaded = false;
+    std::atomic<bool> isFailed = false;
 
     /**
      * @brief Triggered when audiochunk is fully downloaded and decrypted.

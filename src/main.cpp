@@ -25,7 +25,7 @@ static std::string coverUrl;
 static bool coverBusy=false;
 static bool optionsOpen=false;
 static int optionSelected=0;
-static int exitCallback(int,int,void*){sceKernelExitGame();return 0;}
+static int exitCallback(int,int,void*){logLine("exit requested");logFlush();sceKernelExitGame();return 0;}
 static void *exitThread(void*){int cb=sceKernelCreateCallback("Exit",exitCallback,nullptr);sceKernelRegisterExitCallback(cb);sceKernelSleepThreadCB();return nullptr;}
 static uint32_t white=0xffffffff,muted=0xffb3b3b3,green=0xff60d71e;
 static std::string clockText(int ms){char s[32];snprintf(s,sizeof(s),"%d:%02d",ms/60000,(ms/1000)%60);return s;}
@@ -138,6 +138,7 @@ static int ack=0;
 static unsigned devButtons=0;
 void benchmark();
 void spotipsp_test_fail_keys(int count);
+void spotipsp_test_drop_chunk(int nth);
 static std::string js(cJSON *obj,const char *key){auto v=cJSON_GetObjectItem(obj,key);return cJSON_IsString(v)?v->valuestring:"";}
 static void devkit(){
     FILE *f=fopen("command.json","rb");if(!f)return;char buf[4096]={0};fread(buf,1,sizeof(buf)-1,f);fclose(f);remove("command.json");
@@ -147,6 +148,7 @@ static void devkit(){
     else if(action=="button")devButtons=static_cast<unsigned>(index);
     else if(action=="bench")runtime.net.post([]{benchmark();});
     else if(action=="keyfail")spotipsp_test_fail_keys(index);
+    else if(action=="chunkdrop")spotipsp_test_drop_chunk(index);
     else if(action=="library")browser.library();
     else if(action=="open"){browser.selected=index;browser.activate();}
     else if(action=="row"){browser.selected=std::max(0,std::min(index,int(browser.rows.size())-1));browser.metadata(browser.selected);}
@@ -268,7 +270,9 @@ int main(){
         // A music browser needs 30 frames per second; leave CPU time for Tremor.
         sceKernelDelayThread(16000);
         if(runtime.audio&&nowMicros()-lastAudio>10000000){
-            lastAudio=nowMicros();logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),s.paused);
+            // decode_pct: Tremor CPU time per second of PCM produced; near 100 cannot keep up.
+            auto decode=takeDecodeStats();unsigned decodePct=decode.bytes?unsigned(uint64_t(decode.micros)*1764/100/decode.bytes):0;
+            lastAudio=nowMicros();logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d decode_pct=%u decoded_kb=%u bitrate=%d",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),s.paused,decodePct,unsigned(decode.bytes/1024),runtime.bitrate.load());
         }
 #ifdef SPOTIPSP_DEVKIT
         if(nowMicros()-lastPoll>250000){lastPoll=nowMicros();devkit();}

@@ -15,7 +15,13 @@ int spclient_get(const char *url, const std::string &bearer, uint8_t **out,
 int image_get(const char *url, uint8_t **out);
 bool init_network();
 void logLine(const char *format, ...);
+// Writes buffered log lines now; called before exit.
+void logFlush();
 void spotipsp_diagnostic(const char *stage);
+void spotipsp_decode_sample(uint32_t micros, uint32_t bytes);
+struct DecodeStats { uint32_t micros=0, bytes=0; };
+// Decoder time and PCM bytes since the previous call.
+DecodeStats takeDecodeStats();
 #ifdef SPOTIPSP_DEVKIT
 struct HttpProfile { uint64_t requests=0,connections=0,totalUs=0; };
 HttpProfile httpProfile();

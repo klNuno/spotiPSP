@@ -7,6 +7,8 @@
 #include <pspnet_apctl.h>
 #include <pspnet_resolver.h>
 #include <psputility.h>
+#include <pspthreadman.h>
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -49,14 +51,65 @@ std::string httpFailureMessage() {
     }
 }
 
-void logLine(const char *format, ...) {
-    static std::mutex lock;
-    std::lock_guard<std::mutex> g(lock);
+// Every line used to open, append and close the log on the Memory Stick under
+// one lock, from the network, chunk and decoder threads alike. On hardware a
+// Memory Stick write can block for tens of milliseconds. Lines now go to a
+// bounded buffer that a low-priority thread appends every 200 ms.
+static std::mutex logBufferMutex;
+static std::string logPending;
+static uint32_t logDropped = 0;
+static bool logWriterStarted = false;
+static constexpr size_t LogBufferLimit = 64 * 1024;
+
+void logFlush() {
+    static std::mutex fileMutex;
+    std::lock_guard<std::mutex> file(fileMutex);
+    std::string batch;
+    uint32_t dropped;
+    {
+        std::lock_guard<std::mutex> g(logBufferMutex);
+        batch.swap(logPending);
+        dropped = logDropped;
+        logDropped = 0;
+    }
+    if (batch.empty() && !dropped) return;
     FILE *f=fopen("spotipsp.log", "a");
     if (!f) return;
-    fprintf(f, "%llu ", static_cast<unsigned long long>(nowMicros()/1000));
-    va_list args; va_start(args,format); vfprintf(f,format,args); va_end(args);
-    fputc('\n',f); fclose(f);
+    if (dropped) fprintf(f, "%llu log dropped=%u lines\n", static_cast<unsigned long long>(nowMicros()/1000), unsigned(dropped));
+    fwrite(batch.data(), 1, batch.size(), f);
+    fclose(f);
+}
+
+static void *logWriter(void *) {
+    sceKernelChangeThreadPriority(0, 0x30);
+    for (;;) {
+        sceKernelDelayThread(200000);
+        logFlush();
+    }
+    return nullptr;
+}
+
+void logLine(const char *format, ...) {
+    char line[1024];
+    int n = snprintf(line, sizeof(line), "%llu ", static_cast<unsigned long long>(nowMicros()/1000));
+    va_list args; va_start(args,format);
+    int m = vsnprintf(line + n, sizeof(line) - n - 1, format, args);
+    va_end(args);
+    size_t length = std::min(sizeof(line) - 2, size_t(n) + size_t(m < 0 ? 0 : m));
+    line[length] = '\n';
+    std::lock_guard<std::mutex> g(logBufferMutex);
+    if (!logWriterStarted) logWriterStarted = start_pthread(logWriter, nullptr, 16 * 1024);
+    if (logPending.size() + length + 1 > LogBufferLimit) { logDropped++; return; }
+    logPending.append(line, length + 1);
+}
+
+static std::atomic<uint32_t> decodeMicros{0}, decodeBytes{0};
+void spotipsp_decode_sample(uint32_t micros, uint32_t bytes) {
+    decodeMicros += micros;
+    decodeBytes += bytes;
+}
+DecodeStats takeDecodeStats() {
+    return {decodeMicros.exchange(0), decodeBytes.exchange(0)};
 }
 bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
     pthread_attr_t attr; pthread_attr_init(&attr);

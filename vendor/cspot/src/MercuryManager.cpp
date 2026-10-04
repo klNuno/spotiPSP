@@ -127,13 +127,16 @@ std::shared_ptr<AudioChunk> MercuryManager::fetchAudioChunk(std::vector<uint8_t>
     buffer.insert(buffer.end(), sampleStartBytes.begin(), sampleStartBytes.end());
     buffer.insert(buffer.end(), sampleEndBytes.begin(), sampleEndBytes.end());
 
-    // Bump chunk sequence
+    // Register before sending: a reply processed before registration matched
+    // no chunk and was dropped, leaving its reader waiting.
+    uint16_t sequence = this->audioChunkSequence;
     this->audioChunkSequence += 1;
+    auto chunk = this->audioChunkManager->registerNewChunk(sequence, audioKey, startPos, endPos);
     this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_CHUNK_REQUEST_COMMAND), buffer);
 
     // Used for broken connection detection
     this->lastRequestTimestamp = this->timeProvider->getSyncedTimestamp();
-    return this->audioChunkManager->registerNewChunk(this->audioChunkSequence - 1, audioKey, startPos, endPos);
+    return chunk;
 }
 
 void MercuryManager::reconnect()

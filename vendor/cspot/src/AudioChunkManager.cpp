@@ -2,6 +2,15 @@
 #include "BellUtils.h"
 #include "Logger.h"
 
+#ifdef SPOTIPSP_DEVKIT
+#include <atomic>
+// Fault injection: the Nth chunk registered after arming gets no reply, as
+// the end chunk of the next track did on a PSP-3000.
+static std::atomic<int> testDropNth{0};
+static std::atomic<int> testDroppedSeq{-1};
+void spotipsp_test_drop_chunk(int nth) { testDropNth = nth < 0 ? 0 : nth > 8 ? 8 : nth; testDroppedSeq = -1; }
+#endif
+
 AudioChunkManager::AudioChunkManager()
     : bell::Task("AudioChunkManager", 4 * 1024, 0, 1) {
     this->chunks = std::vector<std::shared_ptr<AudioChunk>>();
@@ -17,6 +26,12 @@ AudioChunkManager::registerNewChunk(uint16_t seqId,
         std::make_shared<AudioChunk>(seqId, audioKey, startPos * 4, endPos * 4);
     this->chunks.push_back(chunk);
     CSPOT_LOG(debug, "Chunk requested %d", seqId);
+#ifdef SPOTIPSP_DEVKIT
+    if (testDropNth.load() > 0 && --testDropNth == 0) {
+        testDroppedSeq = seqId;
+        CSPOT_LOG(info, "test: reply to chunk %d will be dropped", seqId);
+    }
+#endif
 
     return chunk;
 }
@@ -56,6 +71,9 @@ void AudioChunkManager::runTask() {
             auto data = audioPair.first;
             auto failed = audioPair.second;
             uint16_t seqId = ntohs(extract<uint16_t>(data, 0));
+#ifdef SPOTIPSP_DEVKIT
+            if (testDroppedSeq.load() == seqId) continue;
+#endif
 
             // Erase all chunks that are not referenced elsewhere anymore
             chunks.erase(

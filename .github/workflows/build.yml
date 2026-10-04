@@ -16,6 +16,8 @@ jobs:
         run: sh tests/browse_cache.sh
       - name: Check PCM recovery after starvation
         run: sh tests/psp_audio.sh
+      - name: Check semaphore timeouts used by chunk waits
+        run: sh tests/semaphore.sh
       - name: Install pairing test dependencies
         run: |
           sudo apt-get update

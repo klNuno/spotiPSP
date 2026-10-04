@@ -2,7 +2,9 @@
 #include "Logger.h"
 #include "BellUtils.h"
 #ifdef __PSP__
+#include <pspkernel.h>
 extern void spotipsp_diagnostic(const char *stage);
+extern void spotipsp_decode_sample(uint32_t micros, uint32_t bytes);
 #endif
 
 static size_t vorbisReadCb(void *ptr, size_t size, size_t nmemb, ChunkedAudioStream *self)
@@ -125,7 +127,14 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
                 long ret;
                 {
                     std::lock_guard<WrappedMutex> guard(seekMutex);
+#ifdef __PSP__
+                    uint32_t decodeStart = sceKernelGetSystemTimeLow();
+#endif
                     ret = ov_read(&vorbisFile, (char *)&pcmOut[0], pcmOut_len, &currentSection);
+#ifdef __PSP__
+                    if (ret > 0)
+                        spotipsp_decode_sample(sceKernelGetSystemTimeLow() - decodeStart, uint32_t(ret));
+#endif
                 }
                 if (ret == 0)
                 {

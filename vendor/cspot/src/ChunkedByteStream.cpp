@@ -3,6 +3,11 @@
 
 // Requests per read before giving up on a chunk that keeps failing.
 #define CHUNK_RETRIES 4
+// A chunk request can go unanswered (seen on a PSP-3000: the end chunk of the
+// next track never arrived and the player waited forever, then the console
+// froze). Wait in slices so cancellation is noticed, then ask again.
+#define CHUNK_WAIT_SLICE_MS 200
+#define CHUNK_WAIT_SLICES 40
 
 ChunkedByteStream::ChunkedByteStream(std::shared_ptr<MercuryManager> manager) {
     this->mercuryManager = manager;
@@ -18,16 +23,43 @@ void ChunkedByteStream::setEnableLoadAhead(bool loadAhead) {
     this->loadAheadEnabled = loadAhead;
 }
 
+void ChunkedByteStream::abort() {
+    this->aborted = true;
+}
+
+bool ChunkedByteStream::waitForChunk(const std::shared_ptr<AudioChunk> &chunk) {
+    for (int slice = 0; slice < CHUNK_WAIT_SLICES; slice++) {
+        if (chunk->isLoaded || chunk->isFailed) return true;
+        if (aborted) return false;
+        chunk->isLoadedSemaphore->twait(CHUNK_WAIT_SLICE_MS);
+    }
+    return chunk->isLoaded || chunk->isFailed;
+}
+
 void ChunkedByteStream::fetchFileInformation() {
     // A reconnect fails the header chunk too; ask again on the new link
     // rather than reading a zero file size (the stream then never opened).
     std::shared_ptr<AudioChunk> beginChunk;
-    for (int attempt = 0; attempt < CHUNK_RETRIES; attempt++) {
+    bool headerLoaded = false;
+    for (int attempt = 0; attempt < CHUNK_RETRIES && !aborted; attempt++) {
         beginChunk = mercuryManager->fetchAudioChunk(fileId, audioKey, 0, 0x4000);
         beginChunk->keepInMemory = true;
-        while (beginChunk->isHeaderFileSizeLoadedSemaphore->twait() != 0);
-        if (!beginChunk->isFailed) break;
-        BELL_LOG(error, "cspot", "Header chunk failed, retrying");
+        for (int slice = 0; slice < CHUNK_WAIT_SLICES && !aborted; slice++) {
+            if (beginChunk->isHeaderFileSizeLoadedSemaphore->twait(CHUNK_WAIT_SLICE_MS) == 0) {
+                headerLoaded = true;
+                break;
+            }
+        }
+        if (headerLoaded && !beginChunk->isFailed) break;
+        headerLoaded = false;
+        BELL_LOG(error, "cspot", "Header chunk failed or timed out, retrying");
+    }
+    if (!headerLoaded) {
+        // An empty stream makes the decoder open fail, which ends the track
+        // and lets the queue continue instead of hanging the player.
+        this->fileSize = 0;
+        BELL_LOG(error, "cspot", "Header chunk unavailable, skipping track");
+        return;
     }
     this->fileSize = beginChunk->headerFileSize;
     chunks.push_back(beginChunk);
@@ -84,6 +116,7 @@ size_t ChunkedByteStream::read(uint8_t *buf, size_t nbytes) {
     // it: silence, and the spinning thread starved the player controls. Drop
     // it and request it again (the request waits for the reconnect to finish).
     for (int attempt = 0; attempt < CHUNK_RETRIES; attempt++) {
+        if (aborted) return 0;
         auto chunk = getChunkForPosition(pos);
         if (chunk != nullptr && chunk->isFailed) {
             chunks.erase(std::remove(chunks.begin(), chunks.end(), chunk), chunks.end());
@@ -99,7 +132,14 @@ size_t ChunkedByteStream::read(uint8_t *buf, size_t nbytes) {
         // Wait for chunk if not loaded yet
         if (!chunk->isLoaded && !chunk->isFailed) {
             BELL_LOG(info, "cspot", "Chunk not loaded, waiting for %d", chunkIndex);
-            chunk->isLoadedSemaphore->wait();
+            if (!waitForChunk(chunk)) {
+                if (aborted) return 0;
+                // Drop the unanswered request; the next pass asks for the
+                // regular chunk covering this position.
+                BELL_LOG(error, "cspot", "Chunk %d timed out, requesting it again", chunkIndex);
+                chunks.erase(std::remove(chunks.begin(), chunks.end(), chunk), chunks.end());
+                continue;
+            }
         }
 
         if (chunk->isFailed) {

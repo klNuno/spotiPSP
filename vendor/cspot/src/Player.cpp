@@ -1,5 +1,8 @@
 #include "Player.h"
 #include "Logger.h"
+#ifdef __PSP__
+#include <pspthreadman.h>
+#endif
 
 // #include <valgrind/memcheck.h>
 
@@ -100,6 +103,11 @@ void Player::feedPCM(uint8_t *data, size_t len)
 
 void Player::runTask()
 {
+#ifdef __PSP__
+    // bell::Task ignores priorities off ESP32, so Tremor ran at the GUI's
+    // priority. Decode ahead of the GUI (0x20), below PCM output (0x18).
+    sceKernelChangeThreadPriority(0, 0x1C);
+#endif
     uint8_t *pcmOut = (uint8_t *) malloc(4096 / 4);
     std::scoped_lock lock(this->runningMutex);
     this->isRunning = true;
@@ -166,6 +174,9 @@ void Player::cancelCurrentTrack()
         if (currentTrack->audioStream != nullptr && currentTrack->audioStream->isRunning)
         {
             currentTrack->audioStream->isRunning = false;
+            // A read waiting for a chunk would otherwise hold the skip.
+            if (currentTrack->audioStream->byteStream != nullptr)
+                currentTrack->audioStream->byteStream->abort();
         }
     }
     currentTrackMutex.unlock();
