@@ -14,6 +14,8 @@ jobs:
         run: sh tests/rtc_clock.sh
       - name: Check playlist sorting and bounded browsing caches
         run: sh tests/browse_cache.sh
+      - name: Check PCM recovery after starvation
+        run: sh tests/psp_audio.sh
       - name: Install pairing test dependencies
         run: |
           sudo apt-get update

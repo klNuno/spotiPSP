@@ -51,6 +51,26 @@ void sortLibrary(std::vector<CatalogItem> &rows,LibrarySort mode){
     for(auto &key:order)sorted.push_back(std::move(rows[key.second]));
     rows=std::move(sorted);
 }
+const char *trackSortLabel(TrackSort mode){
+    switch(mode){case TrackSort::TitleAscending:return "Title A-Z";case TrackSort::TitleDescending:return "Title Z-A";case TrackSort::Artist:return "Artist A-Z";default:return "Spotify order";}
+}
+void sortTracks(std::vector<CatalogItem> &rows,TrackSort mode){
+    if(mode==TrackSort::Spotify){
+        std::stable_sort(rows.begin(),rows.end(),[](auto &a,auto &b){return a.sourceIndex<b.sourceIndex;});return;
+    }
+    struct Key {std::string artist,title;size_t index;bool missing;};
+    std::vector<Key> order;order.reserve(rows.size());
+    for(size_t i=0;i<rows.size();i++)order.push_back({mode==TrackSort::Artist?fold(rows[i].subtitle):"",fold(rows[i].name),i,!rows[i].metadataReady||rows[i].metadataUnavailable});
+    std::sort(order.begin(),order.end(),[&](auto &a,auto &b){
+        if(a.missing!=b.missing)return !a.missing;
+        if(a.artist!=b.artist)return a.artist<b.artist;
+        if(a.title!=b.title)return mode==TrackSort::TitleDescending?a.title>b.title:a.title<b.title;
+        return rows[a.index].sourceIndex<rows[b.index].sourceIndex;
+    });
+    std::vector<CatalogItem> sorted;sorted.reserve(rows.size());
+    for(auto &key:order)sorted.push_back(std::move(rows[key.index]));
+    rows=std::move(sorted);
+}
 const std::vector<std::string> *BrowseCache::list(const std::string &uri,uint64_t now){
     for(auto it=lists_.begin();it!=lists_.end();++it)if(it->uri==uri){
         if(now>=it->until){listBytes_-=it->bytes;lists_.erase(it);return nullptr;}
@@ -78,4 +98,20 @@ void BrowseCache::rememberMetadata(const std::string &uri,TrackMeta value,uint64
         auto oldest=metadata_.find(metadataOrder_.front());metadataBytes_-=oldest->second.bytes;metadata_.erase(oldest);metadataOrder_.pop_front();
     }
 }
-void BrowseCache::clear(){lists_.clear();metadata_.clear();metadataOrder_.clear();listBytes_=metadataBytes_=0;}
+bool BrowseCache::restoreTitles(const std::string &uri,std::vector<CatalogItem> &rows,uint64_t now){
+    if(uri!=titlesUri_||now>=titlesUntil_||rows.size()!=titles_.size())return false;
+    for(auto &t:titles_)if(t.index>=rows.size()||rows[t.index].uri!=t.uri)return false;
+    for(auto &t:titles_){auto &r=rows[t.index];r.name=t.name;r.subtitle=t.artist;r.metadataReady=true;r.metadataUnavailable=t.unavailable;}
+    return true;
+}
+void BrowseCache::rememberTitles(const std::string &uri,const std::vector<CatalogItem> &rows,uint64_t now){
+    if(uri.empty())return;
+    size_t bytes=textBytes(uri);
+    for(auto &r:rows){if(!r.metadataReady)return;bytes+=sizeof(Title)+textBytes(r.uri)+textBytes(r.name)+textBytes(r.subtitle)-3*sizeof(std::string);}
+    if(bytes>TitleLimit)return;
+    std::vector<Title> fresh;fresh.reserve(rows.size());
+    for(auto &r:rows)fresh.push_back({r.uri,r.name,r.subtitle,r.sourceIndex,r.metadataUnavailable});
+    titles_=std::move(fresh);
+    titlesUri_=uri;titlesUntil_=now+300000000ULL;titleBytes_=bytes;
+}
+void BrowseCache::clear(){lists_.clear();metadata_.clear();metadataOrder_.clear();std::vector<Title>().swap(titles_);titlesUri_.clear();listBytes_=metadataBytes_=titleBytes_=0;}

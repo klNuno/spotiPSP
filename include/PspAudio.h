@@ -15,9 +15,11 @@ class PspAudio : public AudioSink {
     static void *run(void*);
 public:
     std::atomic<uint32_t> blocks{0},underruns{0},bytes{0};
-    std::atomic<uint32_t> nonzeroBlocks{0};
+    std::atomic<uint32_t> nonzeroBlocks{0},rebufferings{0};
+    std::atomic<bool> buffering{false};
     PspAudio();
     void feedPCMFrames(const uint8_t*,size_t) override;
     void setPaused(bool);
     void flush();
+    size_t buffered(){std::lock_guard<std::mutex> g(mutex);return used;}
 };

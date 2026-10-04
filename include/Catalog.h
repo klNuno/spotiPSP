@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <cstddef>
 #include <map>
 #include <string>
 #include <vector>
@@ -20,6 +21,8 @@ struct CatalogItem {
     int durationMs = 0;          // tracks
     bool playable = true;        // tracks
     bool metadataReady = false; // distinguishes placeholders from real names
+    bool metadataUnavailable = false;
+    size_t sourceIndex = 0;      // occurrence in the original list, including duplicates
     Link album;                  // tracks
     std::vector<Link> artists;   // tracks and albums
 };

@@ -23,6 +23,8 @@ static Browser browser(runtime);
 static Draw::Texture *cover=nullptr;
 static std::string coverUrl;
 static bool coverBusy=false;
+static bool optionsOpen=false;
+static int optionSelected=0;
 static int exitCallback(int,int,void*){sceKernelExitGame();return 0;}
 static void *exitThread(void*){int cb=sceKernelCreateCallback("Exit",exitCallback,nullptr);sceKernelRegisterExitCallback(cb);sceKernelSleepThreadCB();return nullptr;}
 static uint32_t white=0xffffffff,muted=0xffb3b3b3,green=0xff60d71e;
@@ -63,11 +65,12 @@ static void render(){
         Draw::end();return;
     }
     Draw::text(103,24,browser.title,white,225);
-    Draw::text(355,24,browser.isLibrary?librarySortLabel(browser.librarySort):std::to_string(runtime.bitrate.load())+" kbps",muted,112);
+    Draw::text(355,24,browser.isLibrary?librarySortLabel(browser.librarySort):!browser.tracks.empty()?trackSortLabel(browser.trackSort):std::to_string(runtime.bitrate.load())+" kbps",muted,112);
     Draw::rect(14,33,452,1,0xff282828);
     {
-        int first=std::max(0,browser.selected-4);
-        for(int k=0;k<5&&first+k<int(browser.rows.size());k++){
+        bool notice=!browser.error.empty()||runtime.browsingOnly||!runtime.credentialsSaved||browser.sorting;
+        int count=notice?4:5,first=std::max(0,browser.selected-count+1);
+        for(int k=0;k<count&&first+k<int(browser.rows.size());k++){
             int index=first+k;auto &row=browser.rows[index];float y=43+k*31;
             if(index==browser.selected){Draw::rect(10,y-1,306,30,0xff282828);Draw::rect(10,y-1,3,30,green);}
             Draw::text(20,y+13,row.name,row.kind==CatalogItem::TRACK?white:green,286);
@@ -75,6 +78,7 @@ static void render(){
         }
         if(browser.rows.empty())Draw::text(20,85,browser.busy?"Loading...":"No items",muted,295);
         if(!browser.error.empty())Draw::text(20,196,browser.error,0xff8080ff,294);
+        else if(browser.sorting)Draw::text(20,196,"Preparing sort "+std::to_string(browser.sortReady)+" / "+std::to_string(browser.rows.size()),muted,294);
         else if(runtime.browsingOnly)Draw::text(20,196,"Diagnostic mode: browsing only.",muted,294);
         else if(!runtime.credentialsSaved)Draw::text(20,196,"Account not saved. Check memory stick space.",0xff8080ff,294);
         Draw::rect(338,44,128,128,0xff181818);
@@ -89,7 +93,8 @@ static void render(){
     bool other=remote.valid&&!remote.activeId.empty()&&remote.activeId!=DEVICE_ID;
     Draw::rect(0,210,480,62,0xff181818);
     Draw::text(14,228,other?remote.title:song.name,white,330);
-    Draw::text(14,245,other?remote.artist:song.error.empty()?song.artist:song.error,song.error.empty()?muted:0xff8080ff,330);
+    bool audioBuffering=runtime.audio&&runtime.audio->buffering&&!song.paused&&!song.loading;
+    Draw::text(14,245,other?remote.artist:!song.error.empty()?song.error:audioBuffering?"Buffering audio...":song.artist,song.error.empty()?muted:0xff8080ff,330);
     int pos=other?int(remote.positionMs+(remote.playing?(nowMicros()-remote.receivedAtUs)/1000:0)):song.positionMs;
     int duration=other?remote.durationMs:song.durationMs;
     Draw::text(365,230,clockText(pos)+" / "+clockText(duration),muted,107);
@@ -97,7 +102,16 @@ static void render(){
     if(duration>0)Draw::rect(14,250,452*std::min(1.f,float(pos)/duration),2,green);
     Draw::text(14,267,browser.isLibrary?"X Open   Square Sort   SELECT Refresh   /\\ Search":
         browser.isSearch?"X Open/Play   O Library   Square Type   < > Page":
-        runtime.browsingOnly?"X Play   O Library   /\\ Search   HOME Exit":"X Play   O Library   START Pause   L/R Skip   Square Quality",muted,455);
+        "X Play   Square Sort   SELECT Options   START Pause",muted,455);
+    if(optionsOpen){
+        Draw::rect(35,65,410,125,0xff101010);Draw::rect(35,65,410,2,green);
+        Draw::text(52,88,"Playback options",white,360);
+        for(int i=0;i<2;i++){
+            if(i==optionSelected)Draw::rect(45,100+i*28,390,27,0xff282828);
+            Draw::text(54,119+i*28,i==0?"Audio quality: "+std::to_string(runtime.bitrate.load())+" kbps":"Transfer playback to this PSP",i==optionSelected?green:muted,375);
+        }
+        Draw::text(54,180,"X Change / select   O Close",muted,375);
+    }
     Draw::end();
 }
 static std::string keyboard(){
@@ -163,13 +177,16 @@ static void stateFile(){
     cJSON_AddStringToObject(root,"title",s.name.c_str());cJSON_AddStringToObject(root,"uri",s.uri.c_str());cJSON_AddNumberToObject(root,"position_ms",s.positionMs);
     cJSON_AddBoolToObject(root,"paused",s.paused);cJSON_AddBoolToObject(root,"loading",s.loading);
     cJSON_AddStringToObject(root,"playback_error",s.error.c_str());
-    cJSON_AddStringToObject(root,"page",browser.title.c_str());cJSON_AddBoolToObject(root,"busy",browser.busy||browser.metadataBusy);cJSON_AddStringToObject(root,"error",browser.error.c_str());
+    cJSON_AddStringToObject(root,"page",browser.title.c_str());cJSON_AddBoolToObject(root,"busy",browser.busy||browser.metadataBusy||browser.sorting);cJSON_AddStringToObject(root,"error",browser.error.c_str());
     cJSON_AddBoolToObject(root,"list_busy",browser.busy);cJSON_AddBoolToObject(root,"metadata_busy",browser.metadataBusy);
     cJSON_AddBoolToObject(root,"is_library",browser.isLibrary);cJSON_AddNumberToObject(root,"library_sort",int(browser.librarySort));
+    cJSON_AddNumberToObject(root,"track_sort",int(browser.trackSort));cJSON_AddBoolToObject(root,"sorting",browser.sorting);cJSON_AddNumberToObject(root,"sort_ready",browser.sortReady);
+    cJSON_AddBoolToObject(root,"options_open",optionsOpen);
     cJSON_AddNumberToObject(root,"browse_cache_bytes",browser.cache.bytes());
     cJSON_AddNumberToObject(root,"selected",browser.selected);cJSON_AddNumberToObject(root,"rows",browser.rows.size());
-    auto list=cJSON_AddArrayToObject(root,"items");for(int i=0;i<std::min(50,int(browser.rows.size()));i++){auto row=cJSON_CreateObject();cJSON_AddStringToObject(row,"name",browser.rows[i].name.c_str());cJSON_AddStringToObject(row,"uri",browser.rows[i].uri.c_str());cJSON_AddItemToArray(list,row);}
-    if(runtime.audio){cJSON_AddNumberToObject(root,"pcm_bytes",runtime.audio->bytes);cJSON_AddNumberToObject(root,"blocks",runtime.audio->blocks);cJSON_AddNumberToObject(root,"underruns",runtime.audio->underruns);cJSON_AddNumberToObject(root,"nonzero_blocks",runtime.audio->nonzeroBlocks);}
+    if(browser.selected>=0&&browser.selected<int(browser.rows.size())){cJSON_AddStringToObject(root,"selected_uri",browser.rows[browser.selected].uri.c_str());cJSON_AddNumberToObject(root,"selected_source",browser.rows[browser.selected].sourceIndex);}
+    auto list=cJSON_AddArrayToObject(root,"items");for(int i=0;i<std::min(50,int(browser.rows.size()));i++){auto row=cJSON_CreateObject();cJSON_AddStringToObject(row,"name",browser.rows[i].name.c_str());cJSON_AddStringToObject(row,"artist",browser.rows[i].subtitle.c_str());cJSON_AddStringToObject(row,"uri",browser.rows[i].uri.c_str());cJSON_AddNumberToObject(row,"source_index",browser.rows[i].sourceIndex);cJSON_AddBoolToObject(row,"unavailable",browser.rows[i].metadataUnavailable);cJSON_AddItemToArray(list,row);}
+    if(runtime.audio){cJSON_AddNumberToObject(root,"pcm_bytes",runtime.audio->bytes);cJSON_AddNumberToObject(root,"blocks",runtime.audio->blocks);cJSON_AddNumberToObject(root,"underruns",runtime.audio->underruns);cJSON_AddNumberToObject(root,"nonzero_blocks",runtime.audio->nonzeroBlocks);cJSON_AddNumberToObject(root,"buffered_bytes",runtime.audio->buffered());cJSON_AddNumberToObject(root,"rebufferings",runtime.audio->rebufferings);cJSON_AddBoolToObject(root,"buffering",runtime.audio->buffering);}
     cJSON_AddBoolToObject(root,"cover",cover!=nullptr);cJSON_AddItemToObject(root,"connect",cJSON_Parse(runtime.connect.debugJson().c_str()));
     char *text=cJSON_PrintUnformatted(root);FILE *f=fopen("state.tmp","wb");if(f){fwrite(text,1,strlen(text),f);fclose(f);remove("state.json");rename("state.tmp","state.json");}free(text);cJSON_Delete(root);
 }
@@ -192,11 +209,23 @@ int main(){
         browser.isLibrary=true;browser.libraryFetched=nowMicros();browser.showLibrary();
         browser.selected=1;libraryStarted=true;
     }
+    if(FILE *demo=fopen("ui-track-demo.flag","rb")){
+        fclose(demo);runtime.status=3;runtime.credentialsSaved=true;
+        browser.title="Demo playlist";browser.context="demo";browser.isLibrary=false;browser.rows.clear();browser.tracks.clear();
+        const char *names[]={"Evening Drive","Acoustic","Focus","Morning","Acoustic"};
+        const char *artists[]={"Nora","Atlas","Atlas","Nora","Mira"};
+        for(size_t i=0;i<5;i++){
+            CatalogItem r;r.uri="demo-track-"+std::to_string(i);r.sourceIndex=i;r.name=names[i];r.subtitle=artists[i];r.metadataReady=true;
+            browser.tracks.push_back(r.uri);browser.rows.push_back(std::move(r));
+        }
+        browser.selected=2;libraryStarted=true;
+    }
 #endif
     if(!libraryStarted)runtime.start();
-    unsigned previous=0;uint64_t repeat=0,lastPoll=0,lastState=0;unsigned remoteVersion=0;
+    unsigned previous=0;uint64_t repeat=0,lastPoll=0,lastState=0,lastAudio=0;unsigned remoteVersion=0;
     for(;;){
         runtime.net.drainResults();if(runtime.status==3&&!libraryStarted){browser.library();libraryStarted=true;}
+        browser.continueSort();
         if(runtime.queueEnded.exchange(false))browser.continueQueue();
         auto remote=runtime.connect.snapshot();auto s=runtime.model.snapshot();bool other=remote.valid&&!remote.activeId.empty()&&remote.activeId!=DEVICE_ID;
         if(remote.version!=remoteVersion){remoteVersion=remote.version;if(other&&remote.playing&&!s.paused)runtime.command([](SpircController &p){p.yieldPlayback();});}
@@ -213,19 +242,34 @@ int main(){
             else if(pressed&PSP_CTRL_CROSS)runtime.login(LoginAction::Retry);
             else if(pressed&PSP_CTRL_CIRCLE)runtime.login(LoginAction::Saved);
         }else if(runtime.status==3){
+            if(optionsOpen){
+                if(pressed&PSP_CTRL_UP)optionSelected=0;
+                if(pressed&PSP_CTRL_DOWN)optionSelected=1;
+                if(pressed&(PSP_CTRL_CIRCLE|PSP_CTRL_SELECT))optionsOpen=false;
+                if(pressed&PSP_CTRL_CROSS){
+                    if(optionSelected==0)runtime.quality(runtime.bitrate==96?160:96);
+                    else{if(!runtime.browsingOnly)runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);optionsOpen=false;}
+                }
+            }else{
             int old=browser.selected;if(pressed&PSP_CTRL_DOWN)browser.selected=std::min(browser.selected+1,int(browser.rows.size())-1);if(pressed&PSP_CTRL_UP)browser.selected=std::max(0,browser.selected-1);
             if(old!=browser.selected)browser.metadata(browser.selected);
             if(pressed&PSP_CTRL_CROSS)browser.activate();
             if(pressed&PSP_CTRL_CIRCLE)browser.library();
             if(pressed&PSP_CTRL_TRIANGLE){auto q=keyboard();if(!q.empty())browser.search(q);}
-            if(pressed&PSP_CTRL_SQUARE){if(browser.isSearch)browser.search(browser.query,(browser.searchKind+1)%4);else if(browser.isLibrary)browser.cycleSort();else runtime.quality(runtime.bitrate==96?160:96);}
+            if(pressed&PSP_CTRL_SQUARE){if(browser.isSearch)browser.search(browser.query,(browser.searchKind+1)%4);else if(browser.isLibrary)browser.cycleSort();else browser.cycleTrackSort();}
             int position=other?int(remote.positionMs+(remote.playing?(nowMicros()-remote.receivedAtUs)/1000:0)):s.positionMs;
             if(pressed&PSP_CTRL_RIGHT){if(browser.isSearch)browser.search(browser.query,browser.searchKind,browser.page+30);else transport("seek_to",position+10000);}
             if(pressed&PSP_CTRL_LEFT){if(browser.isSearch)browser.search(browser.query,browser.searchKind,std::max(0,browser.page-30));else transport("seek_to",std::max(0,position-10000));}
+            if(pressed&PSP_CTRL_SELECT){if(browser.isLibrary)browser.library(true);else{optionsOpen=true;optionSelected=0;}}
+            }
             if(pressed&PSP_CTRL_START)transport("toggle");if(pressed&PSP_CTRL_RTRIGGER)transport("skip_next");if(pressed&PSP_CTRL_LTRIGGER)transport("skip_prev");
-            if(pressed&PSP_CTRL_SELECT){if(browser.isLibrary)browser.library(true);else if(!runtime.browsingOnly)runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);}
         }
         render();
+        // A music browser needs 30 frames per second; leave CPU time for Tremor.
+        sceKernelDelayThread(16000);
+        if(runtime.audio&&nowMicros()-lastAudio>10000000){
+            lastAudio=nowMicros();logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),s.paused);
+        }
 #ifdef SPOTIPSP_DEVKIT
         if(nowMicros()-lastPoll>250000){lastPoll=nowMicros();devkit();}
         if(nowMicros()-lastState>1000000){lastState=nowMicros();stateFile();}

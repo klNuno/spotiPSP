@@ -12,7 +12,7 @@ static std::string stringField(PbField p,int n){auto f=pbLenFields(p,n);return f
 static CatalogItem item(std::string uri,std::string name,CatalogItem::Kind kind=CatalogItem::TRACK){CatalogItem i;i.uri=uri;i.name=name;i.kind=kind;return i;}
 static void applyMetadata(CatalogItem &row,const TrackMeta &meta){
     row.name=meta.name;row.subtitle=meta.artist;row.imageUrl=meta.coverUrl;
-    row.durationMs=meta.durationMs;row.album=meta.albumLink;row.artists=meta.artists;row.metadataReady=true;
+    row.durationMs=meta.durationMs;row.album=meta.albumLink;row.artists=meta.artists;row.metadataReady=true;row.metadataUnavailable=false;
 }
 void Browser::loadSettings(){
     if(settingsLoaded)return;settingsLoaded=true;
@@ -21,6 +21,9 @@ void Browser::loadSettings(){
     auto json=cJSON_Parse(buf);auto mode=cJSON_GetObjectItem(json,"library_sort");
     if(cJSON_IsNumber(mode)&&mode->valueint>=0&&mode->valueint<int(LibrarySort::Count))
         librarySort=static_cast<LibrarySort>(mode->valueint);
+    mode=cJSON_GetObjectItem(json,"track_sort");
+    if(cJSON_IsNumber(mode)&&mode->valueint>=0&&mode->valueint<int(TrackSort::Count))
+        trackSort=static_cast<TrackSort>(mode->valueint);
     cJSON_Delete(json);
 }
 void Browser::showLibrary(){
@@ -32,18 +35,48 @@ void Browser::cycleSort(){
     if(selected>=0&&selected<int(rows.size()))librarySelection=rows[selected].uri;
     librarySort=static_cast<LibrarySort>((int(librarySort)+1)%int(LibrarySort::Count));
     showLibrary();
+    saveSettings();
+}
+void Browser::saveSettings(){
     FILE *f=fopen("browser-settings.tmp","wb");bool saved=false;
     if(f){
-        bool written=fprintf(f,"{\"library_sort\":%d}\n",int(librarySort))>0;
+        bool written=fprintf(f,"{\"library_sort\":%d,\"track_sort\":%d}\n",int(librarySort),int(trackSort))>0;
         saved=fclose(f)==0&&written;
         if(saved){remove("browser-settings.json");saved=rename("browser-settings.tmp","browser-settings.json")==0;}
     }
     if(!saved)error="Could not save sort order";
 }
+void Browser::cycleTrackSort(){
+    if(tracks.empty()||busy||isSearch)return;
+    trackSort=static_cast<TrackSort>((int(trackSort)+1)%int(TrackSort::Count));
+    error.clear();saveSettings();sorting=trackSort!=TrackSort::Spotify;nextSortRequest=0;
+    if(sorting)continueSort();else finishTrackSort();
+}
+void Browser::finishTrackSort(){
+    size_t occurrence=selected>=0&&selected<int(rows.size())?rows[selected].sourceIndex:0;
+    sortTracks(rows,trackSort);tracks.clear();tracks.reserve(rows.size());selected=0;
+    for(size_t i=0;i<rows.size();i++){tracks.push_back(rows[i].uri);if(rows[i].sourceIndex==occurrence)selected=int(i);}
+    sorting=false;
+    cache.rememberTitles(context,rows,nowMicros());
+    if(trackSort!=TrackSort::Spotify&&std::any_of(rows.begin(),rows.end(),[](auto &r){return r.metadataUnavailable;}))error="Unavailable titles placed last.";
+}
+void Browser::continueSort(){
+    if(!sorting||metadataBusy||busy||nowMicros()<nextSortRequest)return;
+    // Give decoding/output time to refill before another bulk HTTPS request.
+    if(runtime.audio&&!runtime.model.snapshot().paused&&runtime.audio->buffered()<128*1024)return;
+    std::vector<std::string> ids;sortReady=0;uint64_t now=nowMicros();
+    for(auto &r:rows){
+        if(!r.metadataReady)if(auto m=cache.metadata(r.uri,now))applyMetadata(r,*m);
+        if(r.metadataReady){sortReady++;continue;}
+        if(ids.size()<32&&std::find(ids.begin(),ids.end(),r.uri)==ids.end())ids.push_back(r.uri);
+    }
+    if(sortReady==rows.size()){finishTrackSort();return;}
+    fetchMetadata(std::move(ids),true);
+}
 void Browser::library(bool force){
     loadSettings();
     if(isLibrary&&selected>=0&&selected<int(rows.size()))librarySelection=rows[selected].uri;
-    unsigned gen=++generation;busy=false;metadataBusy=false;title="Library";isLibrary=true;isSearch=false;
+    unsigned gen=++generation;busy=false;metadataBusy=false;sorting=false;title="Library";isLibrary=true;isSearch=false;
     tracks.clear();context.clear();error.clear();
     if(force){libraryRows.clear();libraryFetched=0;cache.clear();}
     if(!libraryRows.empty()&&nowMicros()-libraryFetched<120000000ULL){showLibrary();return;}
@@ -83,13 +116,15 @@ void Browser::library(bool force){
 }
 void Browser::showTracks(const std::vector<std::string> &ids){
     tracks=ids;rows.clear();rows.reserve(ids.size());
-    for(size_t j=0;j<ids.size();j++)rows.push_back(item(ids[j],"Track "+std::to_string(j+1)));
-    busy=false;metadata(0);
+    for(size_t j=0;j<ids.size();j++){auto r=item(ids[j],"Track "+std::to_string(j+1));r.sourceIndex=j;rows.push_back(std::move(r));}
+    cache.restoreTitles(context,rows,nowMicros());
+    busy=false;sorting=trackSort!=TrackSort::Spotify;sortReady=0;nextSortRequest=0;
+    metadata(0);continueSort();
 }
 void Browser::open(CatalogItem entry){
     if(entry.kind==CatalogItem::TRACK)return;
     if(isLibrary)librarySelection=entry.uri;
-    unsigned gen=++generation;busy=true;metadataBusy=false;isLibrary=false;isSearch=false;selected=0;
+    unsigned gen=++generation;busy=true;metadataBusy=false;sorting=false;isLibrary=false;isSearch=false;selected=0;
     title=entry.name;context=entry.uri;tracks.clear();rows.clear();error.clear();
     if(entry.kind!=CatalogItem::ARTIST)if(auto ids=cache.list(entry.uri,nowMicros())){showTracks(*ids);return;}
     runtime.net.post([this,gen,entry]{
@@ -123,7 +158,10 @@ void Browser::open(CatalogItem entry){
         runtime.net.deliver([this,gen,uri=entry.uri,ids=std::move(ids),list=std::move(list),ok]()mutable{
             if(gen!=generation.load())return;
             if(ok&&list.empty())cache.rememberList(uri,ids,nowMicros());
-            if(list.empty())showTracks(ids);else{tracks=std::move(ids);rows=std::move(list);busy=false;metadata(0);}
+            if(list.empty())showTracks(ids);else{
+                tracks=std::move(ids);rows=std::move(list);for(size_t i=0;i<rows.size();i++)rows[i].sourceIndex=i;
+                busy=false;sorting=trackSort!=TrackSort::Spotify;sortReady=0;nextSortRequest=0;metadata(0);continueSort();
+            }
             if(!ok)error="Could not load this list";
         });
     });
@@ -140,28 +178,37 @@ void Browser::metadata(int row){
         ids.push_back(r.uri);
     }
     if(ids.empty()||!visibleMissing||metadataBusy)return;
+    fetchMetadata(std::move(ids),false);
+}
+void Browser::fetchMetadata(std::vector<std::string> ids,bool forSort){
+    if(ids.empty())return;
     unsigned gen=generation.load();metadataBusy=true;
-    runtime.net.post([this,gen,offset,end,ids]{
+    runtime.net.post([this,gen,ids=std::move(ids),forSort]{
         if(gen!=generation.load())return;
         uint64_t started=nowMicros();
         auto res=runtime.api.get_tracks_metadata(ids);std::map<std::string,TrackMeta> meta;parseExtendedMetadata(res.body,&meta);
         logLine("titles HTTP=%ld requested=%u resolved=%u ms=%u",res.status,unsigned(ids.size()),unsigned(meta.size()),unsigned((nowMicros()-started)/1000));
-        runtime.net.deliver([this,gen,offset,end,ids,meta=std::move(meta),ok=res.ok()]{
+        runtime.net.deliver([this,gen,ids,forSort,meta=std::move(meta),ok=res.ok()]{
             if(gen!=generation.load())return;metadataBusy=false;
             for(auto &m:meta)cache.rememberMetadata(m.first,m.second,nowMicros());
-            for(int k=offset;k<end&&k<int(rows.size());k++){
-                auto found=meta.find(rows[k].uri);
-                if(found!=meta.end())applyMetadata(rows[k],found->second);
-                else if(std::find(ids.begin(),ids.end(),rows[k].uri)!=ids.end())rows[k].metadataReady=true;
+            for(auto &row:rows){
+                auto found=meta.find(row.uri);
+                if(found!=meta.end()&&!found->second.name.empty())applyMetadata(row,found->second);
+                else if(ok&&std::find(ids.begin(),ids.end(),row.uri)!=ids.end()){row.metadataReady=true;row.metadataUnavailable=true;}
             }
-            if(!ok)error="Titles unavailable. Refresh library.";
-            metadata(selected);
+            if(!ok){
+                error="Titles unavailable. Square retries sort.";
+                if(sorting){trackSort=TrackSort::Spotify;finishTrackSort();saveSettings();}
+            }else{
+                if(forSort)nextSortRequest=nowMicros()+250000;
+                metadata(selected);continueSort();
+            }
         });
     });
 }
 void Browser::search(std::string q,int kind,int offset){
     if(q.empty())return;query=q;searchKind=kind;page=offset;unsigned gen=++generation;
-    busy=true;metadataBusy=false;isLibrary=false;isSearch=true;title="Search: "+q;selected=0;
+    busy=true;metadataBusy=false;sorting=false;isLibrary=false;isSearch=true;title="Search: "+q;selected=0;
     rows.clear();tracks.clear();context.clear();error.clear();
     runtime.net.post([this,gen,q,kind,offset]{
         if(gen!=generation.load())return;

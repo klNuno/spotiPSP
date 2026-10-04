@@ -10,6 +10,13 @@ int main(){
     items=original;sortLibrary(items,LibrarySort::Descending);check(items[1].uri=="z"&&items.back().uri=="a2","Z-A order must be stable");
     items=original;sortLibrary(items,LibrarySort::Folder);check(items[1].uri=="a2"&&items[2].uri=="e"&&items[3].uri=="a","Folder order must group paths and names");
     items=original;sortLibrary(items,LibrarySort::Spotify);check(items[1].uri=="z","Spotify order must be preserved");
+    std::vector<CatalogItem> songs={row("duplicate","Zulu","Bravo"),row("accent","\xc3\x89vasion","Alpha"),row("a","alpha","Bravo"),row("duplicate","Zulu","Bravo"),row("missing","Track 5")};
+    for(size_t i=0;i<songs.size();i++){songs[i].sourceIndex=i;songs[i].metadataReady=i!=4;}
+    sortTracks(songs,TrackSort::TitleAscending);
+    check(songs[0].uri=="a"&&songs[1].uri=="accent"&&songs[2].sourceIndex==0&&songs[3].sourceIndex==3&&songs[4].uri=="missing","Title sorting must fold accents, preserve duplicate occurrences and put unknown names last");
+    sortTracks(songs,TrackSort::TitleDescending);check(songs[0].sourceIndex==0&&songs[1].sourceIndex==3&&songs[3].uri=="a"&&songs[4].uri=="missing","Descending titles must retain stable ties and unknown names last");
+    sortTracks(songs,TrackSort::Artist);check(songs[0].uri=="accent"&&songs[1].uri=="a","Artist sorting must break artist ties by title");
+    sortTracks(songs,TrackSort::Spotify);for(size_t i=0;i<songs.size();i++)check(songs[i].sourceIndex==i,"Spotify order must restore every original occurrence");
     BrowseCache cache;std::vector<std::string> tracks={"one","two"};
     cache.rememberList("playlist",tracks,100);
     check(cache.list("playlist",101)&&*cache.list("playlist",101)==tracks,"List cache must return playlist order");
@@ -26,5 +33,13 @@ int main(){
     for(int i=0;i<1000;i++)cache.rememberMetadata(std::to_string(i),meta,0);
     check(!cache.metadata("0",1)&&cache.metadata("999",1)&&cache.bytes()<=BrowseCache::ListLimit+BrowseCache::MetadataLimit,"Metadata memory must be bounded");
     cache.clear();check(cache.bytes()==0&&!cache.list("4",1)&&!cache.metadata("999",1),"Refresh must clear session caches");
+    std::vector<CatalogItem> titleRows;
+    for(size_t i=0;i<3730;i++){auto r=row(("track"+std::to_string(i)).c_str(),"Song title","Artist");r.sourceIndex=i;r.metadataReady=true;titleRows.push_back(std::move(r));}
+    cache.rememberTitles("large",titleRows,0);
+    auto placeholders=titleRows;for(auto &r:placeholders){r.name="Track";r.subtitle.clear();r.metadataReady=false;}
+    check(cache.restoreTitles("large",placeholders,1)&&placeholders[2000].name=="Song title"&&cache.bytes()<=BrowseCache::TitleLimit,"Complete title cache must restore a large list within its budget");
+    check(!cache.restoreTitles("large",placeholders,300000000),"Full title cache must expire");
+    placeholders[1].uri="changed";check(!cache.restoreTitles("large",placeholders,1),"Changed playlist occurrence must invalidate its title snapshot");
+    cache.clear();check(cache.bytes()==0,"Refresh must clear complete titles too");
     std::puts("PASS browsing: stable playlist sorts, cache hits, expiry, memory bounds, refresh");
 }
