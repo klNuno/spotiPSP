@@ -6,6 +6,7 @@ memstick/
 .auth/
 authBlob.json
 authBlob.json.tmp
+authBlob.json.bak
 credentials.json
 redirect.txt
 spotipsp.log

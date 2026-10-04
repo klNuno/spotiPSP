@@ -11,6 +11,7 @@ Targets PSP-2000, PSP-3000 and PSP Go with custom firmware and a Spotify Premium
 - Search for songs, artists, albums and playlists. Artist results open popular tracks; albums and playlists open their tracks.
 - Cover art, play/pause, previous/next and seeking.
 - Spotify Connect observation, remote transport and transfer to this PSP.
+- Sign in from Spotify on a phone on the same Wi-Fi, with saved-account reconnect.
 - HTTPS with certificate and hostname verification using the bundled CA store.
 
 The interface uses the PSP GPU directly at 480 by 272. Network calls run on workers. Metadata loads in groups of 50, playback queues in windows of 100, and the PCM ring occupies 256 KiB.
@@ -19,8 +20,8 @@ The interface uses the PSP GPU directly at 480 by 272. Network calls run on work
 
 1. Extract the `spotiPSP` folder from the package into `PSP/GAME/` on the memory stick.
 2. Configure a working Wi-Fi connection as network profile 1. WPA2 requires compatible custom firmware support. [wpa2psp](https://github.com/Kethen/wpa2psp) targets 6.61 PRO; its README points ARK users to ARK's integrated support. The emulator does not test this wireless connection.
-3. Create `authBlob.json` with `tools/login.py`, or import an existing cspot/librespot credential file. Copy it beside `EBOOT.PBP`.
-4. Launch spotiPSP from the PSP's Game menu.
+3. Launch spotiPSP from the PSP's Game menu.
+4. Connect your phone to the same Wi-Fi, open Spotify and play a song. Open the device picker and choose `spotiPSP`. The PSP authenticates and saves the account for future launches.
 
 Keep the `assets` folder beside `EBOOT.PBP`, including `cacert.pem`. The current build needs the extra memory available on a 64 MiB PSP. It requests a 32 MiB application heap and leaves memory available for network modules and threads.
 
@@ -63,7 +64,13 @@ The release build leaves `SPOTIPSP_DEVKIT` off. Diagnostic builds read `command.
 
 ## Sign in
 
-The helper uses Spotify OAuth in a browser and librespot to obtain reusable credentials. Install librespot first, then run:
+The app advertises a Spotify Connect receiver while its sign-in screen is open. Select `spotiPSP` in Spotify on your phone to authorize the PSP. No password entry or computer helper is needed for this path. The pairing listener closes after receiving credentials, after ten minutes without a pairing, or when you return to the saved account.
+
+The phone and PSP must share a local network that allows device discovery. Guest Wi-Fi isolation, blocked multicast and denied local-network permission in Spotify can prevent the PSP from appearing. Press Cross on the sign-in screen to restart pairing. Discovery on physical PSP hardware still needs verification; PPSSPP exercises the HTTP handshake and account authentication.
+
+A saved account reconnects after a five-second startup screen. Press Cross to continue immediately, or Square during that screen to pair another account. Circle returns to the saved account while pairing. Authentication failure offers retry and phone pairing. The existing account is replaced only after successful authentication.
+
+If local discovery is unavailable, the optional computer helper uses Spotify OAuth in a browser and librespot to obtain reusable credentials. Install librespot first, then run:
 
 ```sh
 python tools/login.py --out /path/to/PSP/GAME/spotiPSP/authBlob.json
@@ -90,6 +97,7 @@ python tools/pspctl.py wait
 python tools/check_browsing.py
 python tools/check_playback.py
 python tools/check_key_failure.py
+python tools/check_sign_in.py
 python tools/prepare_benchmark.py
 python tools/pspctl.py bench
 python tools/soak.py --seconds 1800
@@ -105,14 +113,17 @@ Reports and captures are written to `build/evidence`. `pspctl.py shot build/scre
 
 The key-failure checker injects one refusal and then three refusals. It verifies a successful retry, a visible error after the bounded retry limit, and recovery on the next playback request. The injection is absent from release builds. Spotify can also refuse keys on a real Connect receiver, causing that receiver to skip tracks and fail the strict next/previous check.
 
-The release checker boots the distribution binary, waits for authentication and the live library, checks that diagnostic state is absent, captures PSP video memory and closes its emulator.
+The release checker boots the distribution binary, waits for authentication and the live library, checks that diagnostic state is absent, captures PSP video memory and closes its emulator. Run `check_sign_in.py` with no other private emulator active. It temporarily backs up the emulator's account, tests fresh encrypted pairing, retry, saving, switching/canceling and automatic reconnect, then restores the original credentials. It does not test phone discovery or change the physical memory stick.
 
 On Linux, native regression tests check Connect queue replacement with AddressSanitizer and UndefinedBehaviorSanitizer, and preserve FIFO ordering among urgent network commands:
 
 ```sh
 sh tests/player_state.sh
 sh tests/net_worker.sh
+sh tests/pairing.sh
 ```
+
+The pairing regression needs mbedTLS 2.x development headers and Python's `cryptography` package. It checks the encrypted handshake, MAC rejection, DNS records, HTTP fragmentation, request limits and idle-client expiry using synthetic credentials.
 
 Spotify's internal endpoints can change. The port reuses cspot's AP protocol and Spotivita's login5, spclient and pathfinder integrations. It is an independent project and is not affiliated with Spotify or Sony.
 

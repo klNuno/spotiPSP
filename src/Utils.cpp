@@ -30,12 +30,19 @@ bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
     pthread_attr_destroy(&attr); return r==0;
 }
 bool init_network() {
+    static bool initialized=false;
+    if(!initialized){
     sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
     sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
     int r=sceNetInit(512*1024,42,32*1024,42,32*1024);
     logLine("net init=%08x",r);
     sceNetInetInit(); sceNetResolverInit(); sceNetApctlInit(32*1024,48);
-    r=sceNetApctlConnect(1);
+    initialized=true;
+    }
+    int state=0;sceNetApctlGetState(&state);
+    if(state==4)return true;
+    sceNetApctlDisconnect();
+    int r=sceNetApctlConnect(1);
     logLine("network profile 1 connect=%08x",r);
     uint64_t begin=nowMicros();
     while(nowMicros()-begin<30000000) {

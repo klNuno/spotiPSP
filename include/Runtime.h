@@ -9,11 +9,22 @@
 #include <functional>
 #include <memory>
 class SpircController;
+enum class LoginAction { None, Retry, Pair, Saved };
+struct LoginState {
+    bool saved = false;
+    bool discoverable = false;
+    std::string address;
+};
 class Runtime {
     std::mutex commandsMutex;
     std::deque<std::function<void(SpircController&)>> commands;
     static void *run(void*);
+    std::mutex loginMutex;
+    LoginState loginState;
+    std::atomic<LoginAction> loginRequest{LoginAction::None};
 public:
+    static constexpr int Pairing = -2, LoginFailed = -3, WorkerFailed = -4,
+        PairingFailed = -5, SavedAccount = -6, PairingExpired = -7;
     API api;
     ConnectWatch connect{&api};
     PlayerModel model;
@@ -22,8 +33,11 @@ public:
     std::atomic<int> status{0};
     std::atomic<bool> queueEnded{false};
     std::atomic<int> bitrate{96};
+    std::atomic<bool> credentialsSaved{true};
     void start();
     void command(std::function<void(SpircController&)>);
     void play(std::vector<std::string>,std::string,int,bool=false);
     void quality(int);
+    LoginState loginSnapshot();
+    void login(LoginAction);
 };

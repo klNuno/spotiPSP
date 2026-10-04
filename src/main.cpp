@@ -30,15 +30,42 @@ static std::string clockText(int ms){char s[32];snprintf(s,sizeof(s),"%d:%02d",m
 static void render(){
     Draw::begin();
     Draw::text(14,24,"spotiPSP",green);
+    int state=runtime.status;
+    if(state<3){
+        auto login=runtime.loginSnapshot();
+        Draw::text(112,24,"Connect your account",white,350);
+        Draw::rect(14,33,452,1,0xff282828);
+        const char *footer="HOME Exit";
+        if(state==Runtime::Pairing){
+            Draw::text(22,67,"Sign in with Spotify",white,430);
+            Draw::text(22,100,"1. Connect your phone to the same Wi-Fi.",muted,430);
+            Draw::text(22,126,"2. Open Spotify and play a song.",muted,430);
+            Draw::text(22,152,"3. Open Devices and choose spotiPSP.",green,430);
+            Draw::text(22,184,login.discoverable?"Waiting for your phone...":"Discovery failed. Press X to try again.",muted,430);
+            footer=login.saved?"X Retry   O Use saved account   HOME Exit":"X Retry   HOME Exit";
+        }else if(state==Runtime::SavedAccount){
+            Draw::text(22,88,"An account is saved on this PSP.",white,430);
+            Draw::text(22,119,"Connecting automatically in a few seconds.",muted,430);
+            Draw::text(22,156,"Press Square now to connect another account.",green,430);
+            footer="X Continue   Square Change account   HOME Exit";
+        }else{
+            const char *msg=state==0?"Connecting to Wi-Fi":state==1?"Signing in to Spotify":state==2?"Loading your account":
+                state==-1?"Wi-Fi connection failed.":state==Runtime::PairingExpired?"Sign-in timed out.":
+                state==Runtime::PairingFailed?"Could not start device pairing.":state==Runtime::WorkerFailed?"Could not start the network worker.":"Spotify sign-in failed.";
+            Draw::text(22,96,msg,white,430);
+            Draw::text(22,128,state==-1?"Check Wi-Fi network profile 1 on your PSP.":state==Runtime::LoginFailed?"Retry, or connect your account from your phone.":state<0?"Check Wi-Fi, then press X to try again.":"Keep spotiPSP open.",muted,430);
+            if(state==-1||state==Runtime::PairingFailed||state==Runtime::PairingExpired)footer="X Retry   HOME Exit";
+            if(state==Runtime::LoginFailed)footer="X Retry   Square Connect account   HOME Exit";
+        }
+        Draw::rect(0,231,480,41,0xff181818);
+        Draw::text(22,251,"Spotify Premium required",muted,430);
+        Draw::text(22,267,footer,muted,440);
+        Draw::end();return;
+    }
     Draw::text(103,24,browser.title,white,225);
     Draw::text(366,24,std::to_string(runtime.bitrate.load())+" kbps",muted,100);
     Draw::rect(14,33,452,1,0xff282828);
-    int state=runtime.status;
-    if(state<3){
-        const char *msg=state==0?"Connecting to Wi-Fi":state==1?"Signing in to Spotify":state==2?"Loading your account":state==-1?"Wi-Fi failed. Check network profile 1.":state==-2?"Copy authBlob.json into this app's folder.":"Sign-in failed. Check spotipsp.log.";
-        Draw::text(18,100,msg,white,440);
-        Draw::text(18,126,"PSP-2000 / 3000 / Go",muted);
-    }else{
+    {
         int first=std::max(0,browser.selected-4);
         for(int k=0;k<5&&first+k<int(browser.rows.size());k++){
             int index=first+k;auto &row=browser.rows[index];float y=43+k*31;
@@ -47,7 +74,8 @@ static void render(){
             if(!row.subtitle.empty())Draw::text(20,y+28,row.subtitle,muted,286);
         }
         if(browser.rows.empty())Draw::text(20,85,browser.busy?"Loading...":"No items",muted,295);
-        if(!browser.error.empty())Draw::text(20,196,browser.error,0xff8080ff,294);
+        if(!runtime.credentialsSaved)Draw::text(20,196,"Account not saved. Check memory stick space.",0xff8080ff,294);
+        else if(!browser.error.empty())Draw::text(20,196,browser.error,0xff8080ff,294);
         Draw::rect(338,44,128,128,0xff181818);
         if(cover)Draw::image(cover,338,44,128,128);else Draw::text(365,112,"Spotify",green,100);
         auto remote=runtime.connect.snapshot();
@@ -119,6 +147,9 @@ static void devkit(){
 static void stateFile(){
     cJSON *root=cJSON_CreateObject();auto s=runtime.model.snapshot();
     cJSON_AddNumberToObject(root,"ack",ack);cJSON_AddNumberToObject(root,"status",runtime.status);cJSON_AddBoolToObject(root,"token",runtime.api.has_token());
+    auto login=runtime.loginSnapshot();cJSON_AddBoolToObject(root,"saved_account",login.saved);
+    cJSON_AddStringToObject(root,"pairing_address",login.address.c_str());cJSON_AddBoolToObject(root,"pairing_discovery",login.discoverable);
+    cJSON_AddBoolToObject(root,"credentials_saved",runtime.credentialsSaved);
     cJSON_AddNumberToObject(root,"free",sceKernelTotalFreeMemSize());cJSON_AddNumberToObject(root,"bitrate",runtime.bitrate);
     auto memory=mallinfo();cJSON_AddNumberToObject(root,"heap_used",memory.uordblks);cJSON_AddNumberToObject(root,"heap_free",memory.fordblks);
     cJSON_AddStringToObject(root,"title",s.name.c_str());cJSON_AddStringToObject(root,"uri",s.uri.c_str());cJSON_AddNumberToObject(root,"position_ms",s.positionMs);
@@ -149,7 +180,11 @@ int main(){
 #ifdef SPOTIPSP_DEVKIT
         pressed|=devButtons;devButtons=0;
 #endif
-        if(runtime.status==3){
+        if(runtime.status<0){
+            if(pressed&PSP_CTRL_SQUARE)runtime.login(LoginAction::Pair);
+            else if(pressed&PSP_CTRL_CROSS)runtime.login(LoginAction::Retry);
+            else if(pressed&PSP_CTRL_CIRCLE)runtime.login(LoginAction::Saved);
+        }else if(runtime.status==3){
             int old=browser.selected;if(pressed&PSP_CTRL_DOWN)browser.selected=std::min(browser.selected+1,int(browser.rows.size())-1);if(pressed&PSP_CTRL_UP)browser.selected=std::max(0,browser.selected-1);
             if(old!=browser.selected&&browser.selected>=0&&browser.selected<int(browser.rows.size())&&browser.rows[browser.selected].name.find("Track ")==0)browser.metadata(browser.selected);
             if(pressed&PSP_CTRL_CROSS)browser.activate();

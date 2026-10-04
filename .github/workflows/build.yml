@@ -10,6 +10,12 @@ jobs:
         run: sh tests/player_state.sh
       - name: Check priority command order
         run: sh tests/net_worker.sh
+      - name: Install pairing test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libmbedtls-dev python3-cryptography
+      - name: Check encrypted account pairing
+        run: sh tests/pairing.sh
       - name: Install pinned PSPDEV
         shell: bash
         run: |
