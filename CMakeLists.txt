@@ -29,11 +29,11 @@ endif()
 target_link_options(spotipsp PRIVATE -Wl,--gc-sections)
 target_link_libraries(spotipsp cspot curl mbedtls mbedx509 mbedcrypto z m
   pspgu pspge pspdisplay pspctrl pspaudio psppower pspnet_apctl
-  pspnet pspdebug)
+  pspnet pspdebug psprtc)
 create_pbp_file(TARGET spotipsp TITLE spotiPSP MEMSIZE 1 BUILD_PRX)
 add_custom_command(TARGET spotipsp POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets)
-add_executable(probe tests/probe.cpp src/Utils.cpp)
+add_executable(probe tests/probe.cpp src/Utils.cpp src/PspClock.cpp)
 target_link_libraries(probe curl mbedtls mbedx509 mbedcrypto z m pspdebug pspge pspdisplay
-  pspctrl psppower pspnet_apctl pspnet)
+  pspctrl psppower pspnet_apctl pspnet psprtc)
 create_pbp_file(TARGET probe TITLE "spotiPSP network probe" MEMSIZE 1 OUTPUT_DIR ${CMAKE_BINARY_DIR}/probe-package BUILD_PRX)

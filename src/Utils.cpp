@@ -17,9 +17,12 @@
 
 void spotipsp_diagnostic(const char *stage) {
     auto heap = mallinfo();
-    logLine("stage=%s kernel_free=%u heap_used=%u heap_free=%u stack_free=%d clock=%lld", stage,
+    SceKernelTimeval legacy{};
+    int legacyResult = sceKernelLibcGettimeofday(&legacy, nullptr);
+    logLine("stage=%s kernel_free=%u heap_used=%u heap_free=%u stack_free=%d clock=%lld legacy_clock=%u legacy_result=%d", stage,
             sceKernelTotalFreeMemSize(), unsigned(heap.uordblks), unsigned(heap.fordblks),
-            sceKernelGetThreadStackFreeSize(0), static_cast<long long>(time(nullptr)));
+            sceKernelGetThreadStackFreeSize(0), static_cast<long long>(time(nullptr)),
+            unsigned(legacy.tv_sec), legacyResult);
 }
 
 static thread_local int lastHttpFailure = 0;
@@ -33,7 +36,7 @@ void curl_record_result(void *handle, int result, const char *operation) {
 }
 std::string httpFailureMessage() {
     switch (lastHttpFailure) {
-    case CURLE_PEER_FAILED_VERIFICATION: return "HTTPS certificate rejected. Check PSP date/time.";
+    case CURLE_PEER_FAILED_VERIFICATION: return "HTTPS certificate rejected. Press X to retry.";
     case CURLE_SSL_CACERT_BADFILE: return "CA file unavailable. Reinstall app assets.";
     case CURLE_COULDNT_RESOLVE_HOST: return "Spotify lookup failed. Check Wi-Fi.";
     case CURLE_OPERATION_TIMEDOUT: return "Spotify request timed out. Press X to retry.";

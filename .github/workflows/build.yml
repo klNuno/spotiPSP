@@ -10,6 +10,8 @@ jobs:
         run: sh tests/player_state.sh
       - name: Check priority command order
         run: sh tests/net_worker.sh
+      - name: Check PSP wall clock and monotonic timing
+        run: sh tests/rtc_clock.sh
       - name: Install pairing test dependencies
         run: |
           sudo apt-get update

@@ -70,7 +70,7 @@ The phone and PSP must share a local network that allows device discovery. Guest
 
 A saved account reconnects after a five-second startup screen. Press Cross to continue immediately, or Square during that screen to pair another account. Circle returns to the saved account while pairing. Authentication failure offers retry and phone pairing. The existing account is replaced only after successful authentication.
 
-Account API failure stops startup before the playback receiver is announced. For a rejected HTTPS certificate, check the PSP's date and time and keep the bundled CA file in place. Press Cross to retry. If the date is correct and the failure persists, the application log records the TLS verification code. Certificate verification stays enabled.
+Account API failure stops startup before the playback receiver is announced. For a rejected HTTPS certificate, keep the bundled CA file in place and press Cross to retry. The app reads the UTC RTC for certificate dates: kernel libc time reported a 1970 date on a PSP whose system menu showed the correct date. The application log records both clocks and HTTP failures. Certificate and hostname verification stay enabled.
 
 To investigate networking without starting audio or receiving playback transfers, create an empty `network-only.flag` beside `EBOOT.PBP`. The app shows "Diagnostic mode: browsing only" after loading the account. Remove the file to restore playback. Each launch retains the preceding journal as `spotipsp.previous.log`.
 
@@ -124,6 +124,7 @@ On Linux, native regression tests check Connect queue replacement with AddressSa
 ```sh
 sh tests/player_state.sh
 sh tests/net_worker.sh
+sh tests/rtc_clock.sh
 sh tests/pairing.sh
 ```
 
