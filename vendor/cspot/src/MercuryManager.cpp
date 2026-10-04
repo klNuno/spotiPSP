@@ -232,7 +232,10 @@ void MercuryManager::runTask()
         }
         else
         {
-            this->queue.push_back(std::move(packet));
+            {
+                std::lock_guard<std::mutex> guard(queueMutex);
+                this->queue.push_back(std::move(packet));
+            }
             this->queueSemaphore->give();
         }
     }
@@ -249,10 +252,14 @@ void MercuryManager::stop() {
 
 void MercuryManager::updateQueue() {
     if (queueSemaphore->twait() == 0) {
-        if (this->queue.size() > 0)
+        std::unique_ptr<Packet> packet;
         {
-            std::unique_ptr<Packet> packet = std::move(this->queue[0]);
+            std::lock_guard<std::mutex> guard(queueMutex);
+            if (queue.empty()) return;
+            packet = std::move(this->queue[0]);
             this->queue.erase(this->queue.begin());
+        }
+        {
             if(packet == nullptr){
                 return;
             }

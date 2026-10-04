@@ -114,7 +114,12 @@ void Player::runTask()
             currentTrackMutex.unlock();
             this->nextTrackMutex.unlock();
 
-            currentTrack->audioStream->startPlaybackLoop(pcmOut, 4096 / 4);
+            try {
+                currentTrack->audioStream->startPlaybackLoop(pcmOut, 4096 / 4);
+            } catch (const std::exception &e) {
+                CSPOT_LOG(error, "Audio stream failed: %s", e.what());
+                if (loadFailedCallback) loadFailedCallback(-1);
+            }
             currentTrack->loadedTrackCallback = nullptr;
             currentTrack->audioStream->streamFinishedCallback = nullptr;
             currentTrack->audioStream->audioSink = nullptr;

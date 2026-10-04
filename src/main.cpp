@@ -51,10 +51,10 @@ static void render(){
         }else{
             const char *msg=state==0?"Connecting to Wi-Fi":state==1?"Signing in to Spotify":state==2?"Loading your account":
                 state==-1?"Wi-Fi connection failed.":state==Runtime::PairingExpired?"Sign-in timed out.":
-                state==Runtime::PairingFailed?"Could not start device pairing.":state==Runtime::WorkerFailed?"Could not start the network worker.":"Spotify sign-in failed.";
+                state==Runtime::PairingFailed?"Could not start device pairing.":state==Runtime::WorkerFailed?"Could not start the network worker.":state==Runtime::ApiFailed?"Could not load your account.":"Spotify sign-in failed.";
             Draw::text(22,96,msg,white,430);
-            Draw::text(22,128,state==-1?"Check Wi-Fi network profile 1 on your PSP.":state==Runtime::LoginFailed?"Retry, or connect your account from your phone.":state<0?"Check Wi-Fi, then press X to try again.":"Keep spotiPSP open.",muted,430);
-            if(state==-1||state==Runtime::PairingFailed||state==Runtime::PairingExpired)footer="X Retry   HOME Exit";
+            Draw::text(22,128,state==Runtime::ApiFailed?login.error:state==-1?"Check Wi-Fi network profile 1 on your PSP.":state==Runtime::LoginFailed?"Retry, or connect your account from your phone.":state<0?"Check Wi-Fi, then press X to try again.":"Keep spotiPSP open.",muted,430);
+            if(state==-1||state==Runtime::PairingFailed||state==Runtime::PairingExpired||state==Runtime::ApiFailed)footer="X Retry   HOME Exit";
             if(state==Runtime::LoginFailed)footer="X Retry   Square Connect account   HOME Exit";
         }
         Draw::rect(0,231,480,41,0xff181818);
@@ -74,7 +74,8 @@ static void render(){
             if(!row.subtitle.empty())Draw::text(20,y+28,row.subtitle,muted,286);
         }
         if(browser.rows.empty())Draw::text(20,85,browser.busy?"Loading...":"No items",muted,295);
-        if(!runtime.credentialsSaved)Draw::text(20,196,"Account not saved. Check memory stick space.",0xff8080ff,294);
+        if(runtime.browsingOnly)Draw::text(20,196,"Diagnostic mode: browsing only.",muted,294);
+        else if(!runtime.credentialsSaved)Draw::text(20,196,"Account not saved. Check memory stick space.",0xff8080ff,294);
         else if(!browser.error.empty())Draw::text(20,196,browser.error,0xff8080ff,294);
         Draw::rect(338,44,128,128,0xff181818);
         if(cover)Draw::image(cover,338,44,128,128);else Draw::text(365,112,"Spotify",green,100);
@@ -94,7 +95,7 @@ static void render(){
     Draw::text(365,230,clockText(pos)+" / "+clockText(duration),muted,107);
     Draw::rect(14,250,452,2,0xff383838);
     if(duration>0)Draw::rect(14,250,452*std::min(1.f,float(pos)/duration),2,green);
-    Draw::text(14,267,"X Open   O Library   /\\ Search   START Play   L/R Skip",muted,455);
+    Draw::text(14,267,runtime.browsingOnly?"X Open   O Library   /\\ Search   HOME Exit":"X Open   O Library   /\\ Search   START Play   L/R Skip",muted,455);
     Draw::end();
 }
 static std::string keyboard(){
@@ -111,6 +112,7 @@ static std::string keyboard(){
     return result;
 }
 static void transport(const std::string &action,int value=-1){
+    if(runtime.browsingOnly)return;
     auto s=runtime.connect.snapshot();
     if(s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID){runtime.net.post([s,action,value]{runtime.connect.command(s.activeId,action=="toggle"?(s.playing?"pause":"resume"):action,value);},true);return;}
     runtime.command([action,value](SpircController &p){if(action=="toggle")p.playToggle();else if(action=="pause")p.setPause(true);else if(action=="resume")p.setPause(false);else if(action=="skip_next")p.nextSong();else if(action=="skip_prev")p.prevSong();else if(action=="seek_to")p.seek(value);});
@@ -137,8 +139,8 @@ static void devkit(){
     else if(action=="localpause")runtime.command([](SpircController &p){p.setPause(true);});
     else if(action=="quality")runtime.quality(index);
     else if(action=="shot"){render();logLine("capture=%d",Draw::capture("screen.ppm"));}
-    else if(action=="here")runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);
-    else if(action=="transfer")runtime.net.post([value]{runtime.connect.transfer(value);},true);
+    else if(action=="here"&&!runtime.browsingOnly)runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);
+    else if(action=="transfer"&&!runtime.browsingOnly)runtime.net.post([value]{runtime.connect.transfer(value);},true);
     else if(action=="fake"){ConnectState s;s.valid=true;s.activeId="test-device";s.deviceName="Test phone";s.title="Remote playback";s.artist="Connect test";s.playing=true;s.durationMs=180000;s.receivedAtUs=nowMicros();runtime.connect.inject(s);}
     else if(action=="fakeoff")runtime.connect.release();
     else transport(action,index);
@@ -150,6 +152,7 @@ static void stateFile(){
     auto login=runtime.loginSnapshot();cJSON_AddBoolToObject(root,"saved_account",login.saved);
     cJSON_AddStringToObject(root,"pairing_address",login.address.c_str());cJSON_AddBoolToObject(root,"pairing_discovery",login.discoverable);
     cJSON_AddBoolToObject(root,"credentials_saved",runtime.credentialsSaved);
+    cJSON_AddBoolToObject(root,"browsing_only",runtime.browsingOnly);
     cJSON_AddNumberToObject(root,"free",sceKernelTotalFreeMemSize());cJSON_AddNumberToObject(root,"bitrate",runtime.bitrate);
     auto memory=mallinfo();cJSON_AddNumberToObject(root,"heap_used",memory.uordblks);cJSON_AddNumberToObject(root,"heap_free",memory.fordblks);
     cJSON_AddStringToObject(root,"title",s.name.c_str());cJSON_AddStringToObject(root,"uri",s.uri.c_str());cJSON_AddNumberToObject(root,"position_ms",s.positionMs);
@@ -165,7 +168,7 @@ static void stateFile(){
 #endif
 int main(){
     start_pthread(exitThread,nullptr,32*1024);
-    remove("spotipsp.log");scePowerSetClockFrequency(333,333,166);sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+    remove("spotipsp.previous.log");rename("spotipsp.log","spotipsp.previous.log");scePowerSetClockFrequency(333,333,166);sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     Draw::init();runtime.start();bool libraryStarted=false;unsigned previous=0;uint64_t repeat=0,lastPoll=0,lastState=0;unsigned remoteVersion=0;
     for(;;){
         runtime.net.drainResults();if(runtime.status==3&&!libraryStarted){browser.library();libraryStarted=true;}
@@ -195,7 +198,7 @@ int main(){
             if(pressed&PSP_CTRL_RIGHT){if(browser.isSearch)browser.search(browser.query,browser.searchKind,browser.page+30);else transport("seek_to",position+10000);}
             if(pressed&PSP_CTRL_LEFT){if(browser.isSearch)browser.search(browser.query,browser.searchKind,std::max(0,browser.page-30));else transport("seek_to",std::max(0,position-10000));}
             if(pressed&PSP_CTRL_START)transport("toggle");if(pressed&PSP_CTRL_RTRIGGER)transport("skip_next");if(pressed&PSP_CTRL_LTRIGGER)transport("skip_prev");
-            if(pressed&PSP_CTRL_SELECT)runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);
+            if((pressed&PSP_CTRL_SELECT)&&!runtime.browsingOnly)runtime.net.post([]{runtime.connect.transfer(DEVICE_ID);},true);
         }
         render();
 #ifdef SPOTIPSP_DEVKIT

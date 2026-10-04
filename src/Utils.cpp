@@ -12,6 +12,34 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <ctime>
+#include <malloc.h>
+
+void spotipsp_diagnostic(const char *stage) {
+    auto heap = mallinfo();
+    logLine("stage=%s kernel_free=%u heap_used=%u heap_free=%u stack_free=%d clock=%lld", stage,
+            sceKernelTotalFreeMemSize(), unsigned(heap.uordblks), unsigned(heap.fordblks),
+            sceKernelGetThreadStackFreeSize(0), static_cast<long long>(time(nullptr)));
+}
+
+static thread_local int lastHttpFailure = 0;
+void curl_record_result(void *handle, int result, const char *operation) {
+    lastHttpFailure = result;
+    if (!result) return;
+    long verification = 0;
+    curl_easy_getinfo(static_cast<CURL *>(handle), CURLINFO_SSL_VERIFYRESULT, &verification);
+    logLine("%s transport failure code=%d tls_verify=%lx clock=%lld", operation, result,
+            verification, static_cast<long long>(time(nullptr)));
+}
+std::string httpFailureMessage() {
+    switch (lastHttpFailure) {
+    case CURLE_PEER_FAILED_VERIFICATION: return "HTTPS certificate rejected. Check PSP date/time.";
+    case CURLE_SSL_CACERT_BADFILE: return "CA file unavailable. Reinstall app assets.";
+    case CURLE_COULDNT_RESOLVE_HOST: return "Spotify lookup failed. Check Wi-Fi.";
+    case CURLE_OPERATION_TIMEDOUT: return "Spotify request timed out. Press X to retry.";
+    default: return "Could not get an account token. Press X to retry.";
+    }
+}
 
 void logLine(const char *format, ...) {
     static std::mutex lock;
@@ -87,6 +115,7 @@ int download(const char *url,uint8_t **out,const char *method,std::string body,H
     for(auto &s:headers) hl=curl_slist_append(hl,s.c_str());
     curl_easy_setopt(h,CURLOPT_HTTPHEADER,hl);
     auto rc=curl_easy_perform(h); long code=0;
+    curl_record_result(h,rc,"HTTP");
     curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&code);
     curl_slist_free_all(hl); curl_easy_cleanup(h);
     if(rc!=CURLE_OK) {logLine("HTTP failed: %s (%s)",curl_easy_strerror(rc),error); return 0;}

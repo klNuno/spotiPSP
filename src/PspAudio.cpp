@@ -38,6 +38,6 @@ void *PspAudio::run(void *arg){
         if(s.paused){memset(pcm,0,sizeof(pcm));real=false;}
         int r=sceAudioOutputBlocking(ch,PSP_AUDIO_VOLUME_MAX,pcm);
         if(r<0){logLine("audio output error=%08x",r);sceKernelDelayThread(10000);}
-        else if(real){s.blocks++;s.bytes+=sizeof(pcm);for(auto sample:pcm)if(sample){s.nonzeroBlocks++;break;}}
+        else if(real){if(s.blocks++==0)spotipsp_diagnostic("first PCM output");s.bytes+=sizeof(pcm);for(auto sample:pcm)if(sample){s.nonzeroBlocks++;break;}}
     }
 }

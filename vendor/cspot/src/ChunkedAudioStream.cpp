@@ -1,6 +1,9 @@
 #include "ChunkedAudioStream.h"
 #include "Logger.h"
 #include "BellUtils.h"
+#ifdef __PSP__
+extern void spotipsp_diagnostic(const char *stage);
+#endif
 
 static size_t vorbisReadCb(void *ptr, size_t size, size_t nmemb, ChunkedAudioStream *self)
 {
@@ -73,9 +76,10 @@ ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<
 void ChunkedAudioStream::seekMs(uint32_t positionMs)
 {
     byteStream->setEnableLoadAhead(false);
-    this->seekMutex.lock();
-    ov_time_seek(&vorbisFile, positionMs);
-    this->seekMutex.unlock();
+    {
+        std::lock_guard<WrappedMutex> guard(seekMutex);
+        ov_time_seek(&vorbisFile, positionMs);
+    }
     byteStream->setEnableLoadAhead(true);
 
     CSPOT_LOG(debug, "--- Finished seeking!");
@@ -83,76 +87,90 @@ void ChunkedAudioStream::seekMs(uint32_t positionMs)
 
 void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
 {
+#ifdef __PSP__
+    spotipsp_diagnostic("decoder open begin");
+#endif
+    try {
+        isRunning = true;
 
-    isRunning = true;
-
-    byteStream->setEnableLoadAhead(false);
-    int32_t r = ov_open_callbacks(this, &vorbisFile, NULL, 0, vorbisCallbacks);
-    bool eof = false;
-    if (r != 0)
-    {
-        // Unreadable stream: end it like a finished track so the queue moves
-        // on, instead of looping on ov_read errors forever.
-        CSPOT_LOG(error, "Could not open the stream (%d)", r);
-        eof = true;
-    }
-    else
-    {
-        CSPOT_LOG(debug, "--- Loaded file");
-        if (this->startPositionMs != 0)
+        byteStream->setEnableLoadAhead(false);
+        int32_t r = ov_open_callbacks(this, &vorbisFile, NULL, 0, vorbisCallbacks);
+    #ifdef __PSP__
+        spotipsp_diagnostic("decoder open end");
+    #endif
+        bool eof = false;
+        if (r != 0)
         {
-             ov_time_seek(&vorbisFile, startPositionMs);
+            // Unreadable stream: end it like a finished track so the queue moves
+            // on, instead of looping on ov_read errors forever.
+            CSPOT_LOG(error, "Could not open the stream (%d)", r);
+            eof = true;
         }
-    }
-    int errors = 0;
-    byteStream->setEnableLoadAhead(true);
-
-    while (!eof && isRunning)
-    {
-        if (!isPaused)
+        else
         {
-
-            this->seekMutex.lock();
-            long ret = ov_read(&vorbisFile, (char *)&pcmOut[0], pcmOut_len, &currentSection);
-            this->seekMutex.unlock();
-            if (ret == 0)
+            CSPOT_LOG(debug, "--- Loaded file");
+            if (this->startPositionMs != 0)
             {
-                CSPOT_LOG(info, "EOL");
-                // and done :)
-                eof = true;
+                 ov_time_seek(&vorbisFile, startPositionMs);
             }
-            else if (ret < 0)
+        }
+        int errors = 0;
+        byteStream->setEnableLoadAhead(true);
+
+        while (!eof && isRunning)
+        {
+            if (!isPaused)
             {
-                // A hole after a lost chunk is recoverable; a stream that
-                // only errors is not, so give up on it after a while.
-                CSPOT_LOG(error, "An error has occured in the stream (%ld)", ret);
-                if (++errors >= 50)
+
+                long ret;
                 {
+                    std::lock_guard<WrappedMutex> guard(seekMutex);
+                    ret = ov_read(&vorbisFile, (char *)&pcmOut[0], pcmOut_len, &currentSection);
+                }
+                if (ret == 0)
+                {
+                    CSPOT_LOG(info, "EOL");
+                    // and done :)
                     eof = true;
+                }
+                else if (ret < 0)
+                {
+                    // A hole after a lost chunk is recoverable; a stream that
+                    // only errors is not, so give up on it after a while.
+                    CSPOT_LOG(error, "An error has occured in the stream (%ld)", ret);
+                    if (++errors >= 50)
+                    {
+                        eof = true;
+                    }
+                }
+                else
+                {
+                    errors = 0;
+                    // Write the actual data
+                    pcmCallback(pcmOut, ret);
+                    // audioSink->feedPCMFrames(data);
                 }
             }
             else
             {
-                errors = 0;
-                // Write the actual data
-                pcmCallback(pcmOut, ret);
-                // audioSink->feedPCMFrames(data);
+                BELL_SLEEP_MS(100);
             }
         }
-        else
+
+        ov_clear(&vorbisFile);
+        vorbisCallbacks = {};
+        CSPOT_LOG(debug, "Track finished");
+        finished = true;
+
+        if (eof)
         {
-            BELL_SLEEP_MS(100);
+            this->streamFinishedCallback();
         }
-    }
-
-    ov_clear(&vorbisFile);
-    vorbisCallbacks = {};
-    CSPOT_LOG(debug, "Track finished");
-    finished = true;
-
-    if (eof)
-    {
-        this->streamFinishedCallback();
+    } catch (...) {
+        ov_clear(&vorbisFile);
+        isRunning = false;
+        finished = true;
+        throw;
     }
 }
 //

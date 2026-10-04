@@ -66,9 +66,13 @@ The release build leaves `SPOTIPSP_DEVKIT` off. Diagnostic builds read `command.
 
 The app advertises a Spotify Connect receiver while its sign-in screen is open. Select `spotiPSP` in Spotify on your phone to authorize the PSP. No password entry or computer helper is needed for this path. The pairing listener closes after receiving credentials, after ten minutes without a pairing, or when you return to the saved account.
 
-The phone and PSP must share a local network that allows device discovery. Guest Wi-Fi isolation, blocked multicast and denied local-network permission in Spotify can prevent the PSP from appearing. Press Cross on the sign-in screen to restart pairing. Discovery on physical PSP hardware still needs verification; PPSSPP exercises the HTTP handshake and account authentication.
+The phone and PSP must share a local network that allows device discovery. Guest Wi-Fi isolation, blocked multicast and denied local-network permission in Spotify can prevent the PSP from appearing. Press Cross on the sign-in screen to restart pairing. Discovery and authorization have been reported on a PSP-3000 with ARK, but playback shut the console down. Hardware playback remains unvalidated.
 
 A saved account reconnects after a five-second startup screen. Press Cross to continue immediately, or Square during that screen to pair another account. Circle returns to the saved account while pairing. Authentication failure offers retry and phone pairing. The existing account is replaced only after successful authentication.
+
+Account API failure stops startup before the playback receiver is announced. For a rejected HTTPS certificate, check the PSP's date and time and keep the bundled CA file in place. Press Cross to retry. If the date is correct and the failure persists, the application log records the TLS verification code. Certificate verification stays enabled.
+
+To investigate networking without starting audio or receiving playback transfers, create an empty `network-only.flag` beside `EBOOT.PBP`. The app shows "Diagnostic mode: browsing only" after loading the account. Remove the file to restore playback. Each launch retains the preceding journal as `spotipsp.previous.log`.
 
 If local discovery is unavailable, the optional computer helper uses Spotify OAuth in a browser and librespot to obtain reusable credentials. Install librespot first, then run:
 

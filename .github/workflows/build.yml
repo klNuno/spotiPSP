@@ -16,6 +16,10 @@ jobs:
           sudo apt-get install --no-install-recommends -y libmbedtls-dev python3-cryptography
       - name: Check encrypted account pairing
         run: sh tests/pairing.sh
+      - name: Check audio chunk boundaries and account API recovery
+        run: |
+          sh tests/audio_chunk.sh
+          sh tests/api_retry.sh
       - name: Install pinned PSPDEV
         shell: bash
         run: |

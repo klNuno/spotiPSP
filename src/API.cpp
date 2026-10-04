@@ -142,11 +142,9 @@ std::string API::bearer(bool forceRefresh) {
 
 ApiResult API::web(const char *method, const std::string &url, const std::string &body) {
     ApiResult r;
-    if (!has_token()) {
-        return r;
-    }
     for (int attempt = 0; attempt < 2; attempt++) {
         std::string tok = bearer(attempt > 0);
+        if (tok.empty()) return r;
         Headers headers = { "Accept: application/json",
                             "Content-Type: application/json",
                             "Authorization: Bearer " + tok };
@@ -168,12 +166,10 @@ ApiResult API::web(const char *method, const std::string &url, const std::string
 ApiResult API::spclient(const std::string &url, const char *accept,
                         const std::string *body, const char *contentType) {
     ApiResult r;
-    if (!has_token()) {
-        return r;
-    }
     // Retry transport failures and refresh the token after an HTTP 401.
     for (int attempt = 0; attempt < 3; attempt++) {
         std::string tok = bearer(r.status == 401);
+        if (tok.empty()) return r;
         uint8_t *buf = NULL;
         int len = spclient_get(url.c_str(), tok, &buf, &r.status, accept, body, contentType);
         r.body.assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "",
@@ -189,13 +185,12 @@ ApiResult API::spclient(const std::string &url, const char *accept,
 ApiResult API::connect_state(const char *method, const std::string &path, const std::string &body,
                              const std::string &connectionId) {
     ApiResult r;
-    if (!has_token()) {
-        return r;
-    }
     for (int attempt = 0; attempt < 2; attempt++) {
+        std::string tok = bearer(attempt > 0);
+        if (tok.empty()) return r;
         Headers headers = { "Accept: application/json",
                             "Content-Type: application/json",
-                            "Authorization: Bearer " + bearer(attempt > 0) };
+                            "Authorization: Bearer " + tok };
         if (!connectionId.empty()) {
             headers.push_back("X-Spotify-Connection-Id: " + connectionId);
         }

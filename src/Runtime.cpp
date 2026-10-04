@@ -61,7 +61,7 @@ void Runtime::login(LoginAction action){
     if(state<0&&state!=WorkerFailed)loginRequest=action;
 }
 void Runtime::command(std::function<void(SpircController&)> fn){
-    if(status<2)return;
+    if(status<2||browsingOnly)return;
     std::lock_guard<std::mutex> g(commandsMutex);if(commands.size()<32)commands.push_back(std::move(fn));
 }
 void Runtime::play(std::vector<std::string> tracks,std::string context,int index,bool more){
@@ -73,6 +73,8 @@ void Runtime::quality(int value){
 }
 void *Runtime::run(void *arg){
     auto &r=*static_cast<Runtime*>(arg);
+    if(FILE *flag=fopen("network-only.flag","rb")){fclose(flag);r.browsingOnly=true;}
+    spotipsp_diagnostic("network worker start");
     while(!init_network()){
         r.status=-1;
         while(r.loginRequest.exchange(LoginAction::None)!=LoginAction::Retry)sceKernelDelayThread(50000);
@@ -140,9 +142,35 @@ void *Runtime::run(void *arg){
     }
     r.credentialsSaved=files->writeFile("authBlob.json",blob->toJson());
     logLine("credentials saved=%d",r.credentialsSaved.load());
-    r.audio=std::make_shared<PspAudio>();
     auto mercury=std::make_shared<MercuryManager>(std::move(session));mercury->startTask();
     while(!mercury->isRunning)sceKernelDelayThread(10000);
+    auto drainMercury=[&]{
+        try{mercury->updateQueue();}
+        catch(const std::exception &e){logLine("account packet failed: %s",e.what());}
+    };
+    r.status=2;
+    r.api.set_user(blob->username);
+    r.api.set_refresher([blob](int *expires){return login5_get_access_token(CLIENT_ID_ANDROID,DEVICE_ID,USER_AGENT,blob->username,blob->authData,expires);});
+    // Do not advertise a playback receiver until the account API works.
+    // A TLS failure must not take over another device and leave an empty library.
+    while(!r.api.has_token()){
+        auto token=r.api.access_token();
+        if(!token.empty())break;
+        {std::lock_guard<std::mutex> g(r.loginMutex);r.loginState.error=httpFailureMessage();}
+        r.status=ApiFailed;
+        while(r.loginRequest.exchange(LoginAction::None)!=LoginAction::Retry){
+            drainMercury();sceKernelDelayThread(50000);
+        }
+        r.status=2;
+    }
+    logLine("API ready");
+    spotipsp_diagnostic("account API ready");
+    if(r.browsingOnly){
+        logLine("diagnostic mode: browsing only");
+        r.net.start();r.status=3;
+        for(;;){drainMercury();sceKernelDelayThread(10000);}
+    }
+    r.audio=std::make_shared<PspAudio>();
     auto player=std::make_shared<SpircController>(mercury,blob->username,r.audio);
     player->flushAudio=[&r]{r.audio->flush();};
     player->queueEnded=[&r]{r.queueEnded=true;};
@@ -155,16 +183,12 @@ void *Runtime::run(void *arg){
         case CSpotEventType::LOAD:r.model.setPosition(0);r.model.setLoading(true);break;
         case CSpotEventType::PLAYBACK_START:r.model.setPosition(0);r.model.setLoading(false);logLine("playback started");break;
         case CSpotEventType::LOAD_FAILED:
-            if(auto code=std::get_if<int>(&e.data)){r.model.setLoading(false);r.model.setError("Audio key refused ("+std::to_string(*code)+"). Select a track to retry.");logLine("playback load failed code=%d",*code);}break;
+            if(auto code=std::get_if<int>(&e.data)){r.model.setLoading(false);r.model.setError(*code<0?"Audio stream failed. Select a track to retry.":"Audio key refused ("+std::to_string(*code)+"). Select a track to retry.");logLine("playback load failed code=%d",*code);}break;
         default:break;
         }
     });
     mercury->reconnectedCallback=[&r,player]{player->subscribe();r.command([](SpircController &p){p.reloadAfterReconnect();});};
-    r.status=2;logLine("cspot ready");
-    r.api.set_user(blob->username);
-    r.api.set_refresher([blob](int *expires){return login5_get_access_token(CLIENT_ID_ANDROID,DEVICE_ID,USER_AGENT,blob->username,blob->authData,expires);});
-    int expires=0;auto token=login5_get_access_token(CLIENT_ID_ANDROID,DEVICE_ID,USER_AGENT,blob->username,blob->authData,&expires);
-    if(!token.empty()){r.api.set_token(token,expires);logLine("API ready");}
+    logLine("cspot ready");
     r.net.start();r.connect.start();r.status=3;
     for(;;){
         try{
