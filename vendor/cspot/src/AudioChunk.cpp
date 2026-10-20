@@ -1,4 +1,5 @@
 #include "AudioChunk.h"
+#include <stdexcept>
 
 std::vector<uint8_t> audioAESIV({0x72, 0xe0, 0x67, 0xfb, 0xdd, 0xcb, 0xcf, 0x77, 0xeb, 0xe8, 0xbc, 0x64, 0x3f, 0x63, 0x0d, 0x93});
 
@@ -25,12 +26,18 @@ void AudioChunk::appendData(const std::vector<uint8_t> &data)
 }
 
 void AudioChunk::readData(uint8_t *target, size_t offset, size_t nbytes) {
+    if (offset > decryptedData.size() || nbytes > decryptedData.size() - offset)
+        throw std::out_of_range("Audio chunk read outside received data");
+    if (nbytes == 0) return;
     auto readPos = offset + nbytes;
     auto modulo = (readPos % 16);
     auto ivReadPos = readPos;
     if (modulo != 0) {
         ivReadPos += (16 - modulo);
     }
+    // The last encrypted chunk can end in a partial AES block. CTR supports
+    // that length; rounding beyond the received bytes corrupts the heap.
+    ivReadPos = std::min(ivReadPos, decryptedData.size());
     if (ivReadPos > decryptedCount) {
         // calculate the IV for right position
         auto calculatedIV = this->getIVSum((oldStartPos + decryptedCount) / 16);

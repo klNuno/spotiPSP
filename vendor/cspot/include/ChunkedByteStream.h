@@ -27,7 +27,15 @@ private:
 
     std::atomic<bool> loadAheadEnabled = false;
 
+    // Set when the track is cancelled, so a read stuck on a missing chunk ends.
+    std::atomic<bool> aborted = false;
+
     std::shared_ptr<MercuryManager> mercuryManager;
+
+    /**
+     * Waits for a chunk to load or fail. Returns false on timeout or abort.
+     */
+    bool waitForChunk(const std::shared_ptr<AudioChunk> &chunk);
 
     /**
      * Returns an audio chunk for given position.
@@ -65,6 +73,11 @@ public:
      * @param loadAhead true to enable load ahead
      */
     void setEnableLoadAhead(bool loadAhead);
+
+    /**
+     * Ends pending and future reads; used when the track is cancelled.
+     */
+    void abort();
 
     /**
      * Sets information about given spotify file, necessary for chunk request

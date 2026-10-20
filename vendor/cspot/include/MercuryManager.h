@@ -66,6 +66,7 @@ private:
   std::shared_ptr<LoginBlob> lastAuthBlob; 
   std::unique_ptr<AudioChunkManager> audioChunkManager;
   std::vector<std::unique_ptr<Packet>> queue;
+  std::mutex queueMutex;
   std::unique_ptr<WrappedSemaphore> queueSemaphore;
   unsigned long long lastRequestTimestamp = -1;
   unsigned long long lastPingTimestamp = -1;

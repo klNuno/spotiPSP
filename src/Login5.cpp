@@ -157,6 +157,7 @@ bool httpPost(const std::string &url, const std::string &body,
     curl_easy_setopt(h, CURLOPT_TIMEOUT, 25L);
 
     CURLcode res = curl_easy_perform(h);
+    curl_record_result(h, res, "login5");
     long code = 0;  // NOLINT(runtime/int): curl uses long
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
     if (status) *status = code;

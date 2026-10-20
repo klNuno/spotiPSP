@@ -7,20 +7,109 @@
 #include <pspnet_apctl.h>
 #include <pspnet_resolver.h>
 #include <psputility.h>
+#include <pspthreadman.h>
+#include <algorithm>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <ctime>
+#include <malloc.h>
+#include <atomic>
+#ifdef SPOTIPSP_DEVKIT
+static std::atomic<uint32_t> httpRequests{0},httpConnections{0},httpTime{0};
+HttpProfile httpProfile() { return {httpRequests.load(),httpConnections.load(),httpTime.load()}; }
+#endif
 
-void logLine(const char *format, ...) {
-    static std::mutex lock;
-    std::lock_guard<std::mutex> g(lock);
+void spotipsp_diagnostic(const char *stage) {
+    auto heap = mallinfo();
+    SceKernelTimeval legacy{};
+    int legacyResult = sceKernelLibcGettimeofday(&legacy, nullptr);
+    logLine("stage=%s kernel_free=%u heap_used=%u heap_free=%u stack_free=%d clock=%lld legacy_clock=%u legacy_result=%d", stage,
+            sceKernelTotalFreeMemSize(), unsigned(heap.uordblks), unsigned(heap.fordblks),
+            sceKernelGetThreadStackFreeSize(0), static_cast<long long>(time(nullptr)),
+            unsigned(legacy.tv_sec), legacyResult);
+}
+
+static thread_local int lastHttpFailure = 0;
+void curl_record_result(void *handle, int result, const char *operation) {
+    lastHttpFailure = result;
+    if (!result) return;
+    long verification = 0;
+    curl_easy_getinfo(static_cast<CURL *>(handle), CURLINFO_SSL_VERIFYRESULT, &verification);
+    logLine("%s transport failure code=%d tls_verify=%lx clock=%lld", operation, result,
+            verification, static_cast<long long>(time(nullptr)));
+}
+std::string httpFailureMessage() {
+    switch (lastHttpFailure) {
+    case CURLE_PEER_FAILED_VERIFICATION: return "HTTPS certificate rejected. Press X to retry.";
+    case CURLE_SSL_CACERT_BADFILE: return "CA file unavailable. Reinstall app assets.";
+    case CURLE_COULDNT_RESOLVE_HOST: return "Spotify lookup failed. Check Wi-Fi.";
+    case CURLE_OPERATION_TIMEDOUT: return "Spotify request timed out. Press X to retry.";
+    default: return "Could not get an account token. Press X to retry.";
+    }
+}
+
+// Every line used to open, append and close the log on the Memory Stick under
+// one lock, from the network, chunk and decoder threads alike. On hardware a
+// Memory Stick write can block for tens of milliseconds. Lines now go to a
+// bounded buffer that a low-priority thread appends every 200 ms.
+static std::mutex logBufferMutex;
+static std::string logPending;
+static uint32_t logDropped = 0;
+static bool logWriterStarted = false;
+static constexpr size_t LogBufferLimit = 64 * 1024;
+
+void logFlush() {
+    static std::mutex fileMutex;
+    std::lock_guard<std::mutex> file(fileMutex);
+    std::string batch;
+    uint32_t dropped;
+    {
+        std::lock_guard<std::mutex> g(logBufferMutex);
+        batch.swap(logPending);
+        dropped = logDropped;
+        logDropped = 0;
+    }
+    if (batch.empty() && !dropped) return;
     FILE *f=fopen("spotipsp.log", "a");
     if (!f) return;
-    fprintf(f, "%llu ", static_cast<unsigned long long>(nowMicros()/1000));
-    va_list args; va_start(args,format); vfprintf(f,format,args); va_end(args);
-    fputc('\n',f); fclose(f);
+    if (dropped) fprintf(f, "%llu log dropped=%u lines\n", static_cast<unsigned long long>(nowMicros()/1000), unsigned(dropped));
+    fwrite(batch.data(), 1, batch.size(), f);
+    fclose(f);
+}
+
+static void *logWriter(void *) {
+    sceKernelChangeThreadPriority(0, 0x30);
+    for (;;) {
+        sceKernelDelayThread(200000);
+        logFlush();
+    }
+    return nullptr;
+}
+
+void logLine(const char *format, ...) {
+    char line[1024];
+    int n = snprintf(line, sizeof(line), "%llu ", static_cast<unsigned long long>(nowMicros()/1000));
+    va_list args; va_start(args,format);
+    int m = vsnprintf(line + n, sizeof(line) - n - 1, format, args);
+    va_end(args);
+    size_t length = std::min(sizeof(line) - 2, size_t(n) + size_t(m < 0 ? 0 : m));
+    line[length] = '\n';
+    std::lock_guard<std::mutex> g(logBufferMutex);
+    if (!logWriterStarted) logWriterStarted = start_pthread(logWriter, nullptr, 16 * 1024);
+    if (logPending.size() + length + 1 > LogBufferLimit) { logDropped++; return; }
+    logPending.append(line, length + 1);
+}
+
+static std::atomic<uint32_t> decodeMicros{0}, decodeBytes{0};
+void spotipsp_decode_sample(uint32_t micros, uint32_t bytes) {
+    decodeMicros += micros;
+    decodeBytes += bytes;
+}
+DecodeStats takeDecodeStats() {
+    return {decodeMicros.exchange(0), decodeBytes.exchange(0)};
 }
 bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
     pthread_attr_t attr; pthread_attr_init(&attr);
@@ -30,12 +119,19 @@ bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
     pthread_attr_destroy(&attr); return r==0;
 }
 bool init_network() {
+    static bool initialized=false;
+    if(!initialized){
     sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
     sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
     int r=sceNetInit(512*1024,42,32*1024,42,32*1024);
     logLine("net init=%08x",r);
     sceNetInetInit(); sceNetResolverInit(); sceNetApctlInit(32*1024,48);
-    r=sceNetApctlConnect(1);
+    initialized=true;
+    }
+    int state=0;sceNetApctlGetState(&state);
+    if(state==4)return true;
+    sceNetApctlDisconnect();
+    int r=sceNetApctlConnect(1);
     logLine("network profile 1 connect=%08x",r);
     uint64_t begin=nowMicros();
     while(nowMicros()-begin<30000000) {
@@ -62,9 +158,16 @@ static size_t writeBody(char *data,size_t size,size_t count,void *ctx) {
     if(n>2*1024*1024 || body.size()+n>2*1024*1024) return 0;
     body.append(data,n); return n;
 }
+// Each worker owns its easy handle; reset preserves TLS sessions and connections.
+struct HttpSession {
+    CURL *handle=curl_easy_init();
+    ~HttpSession(){if(handle)curl_easy_cleanup(handle);}
+};
 int download(const char *url,uint8_t **out,const char *method,std::string body,Headers headers,long *status) {
     *out=nullptr; if(status) *status=0;
-    CURL *h=curl_easy_init(); if(!h) return 0;
+    static thread_local HttpSession session;
+    CURL *h=session.handle; if(!h) return 0;
+    curl_easy_reset(h);curl_easy_setopt(h,CURLOPT_MAXCONNECTS,2L);
     char error[CURL_ERROR_SIZE]={0};
     curl_easy_setopt(h,CURLOPT_ERRORBUFFER,error);
     curl_apply_tls(h); std::string reply;
@@ -79,9 +182,18 @@ int download(const char *url,uint8_t **out,const char *method,std::string body,H
     curl_slist *hl=nullptr;
     for(auto &s:headers) hl=curl_slist_append(hl,s.c_str());
     curl_easy_setopt(h,CURLOPT_HTTPHEADER,hl);
+#ifdef SPOTIPSP_DEVKIT
+    uint64_t started=nowMicros();
+#endif
     auto rc=curl_easy_perform(h); long code=0;
+#ifdef SPOTIPSP_DEVKIT
+    long connections=0;curl_easy_getinfo(h,CURLINFO_NUM_CONNECTS,&connections);
+    httpRequests++;httpConnections+=connections;httpTime+=nowMicros()-started;
+#endif
+    curl_record_result(h,rc,"HTTP");
     curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&code);
-    curl_slist_free_all(hl); curl_easy_cleanup(h);
+    // Drop stack pointers before their storage is freed, retaining the connection cache.
+    curl_easy_reset(h);curl_slist_free_all(hl);
     if(rc!=CURLE_OK) {logLine("HTTP failed: %s (%s)",curl_easy_strerror(rc),error); return 0;}
     if(status) *status=code;
     if(code<200||code>=300)logLine("HTTP response status=%ld bytes=%u",code,unsigned(reply.size()));

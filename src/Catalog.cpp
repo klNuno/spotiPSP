@@ -132,6 +132,7 @@ CatalogItem trackItem(cJSON *t) {
     it.kind = CatalogItem::TRACK;
     it.uri = jstr(t, "uri");
     it.name = jstr(t, "name");
+    it.metadataReady = !it.name.empty();
     it.durationMs = static_cast<int>(jnum(t, "duration.totalMilliseconds"));
     it.artists = readArtists(cJSON_GetObjectItem(t, "artists"));
     it.album.uri = jstr(t, "albumOfTrack.uri");

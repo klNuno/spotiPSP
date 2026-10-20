@@ -10,6 +10,24 @@ jobs:
         run: sh tests/player_state.sh
       - name: Check priority command order
         run: sh tests/net_worker.sh
+      - name: Check PSP wall clock and monotonic timing
+        run: sh tests/rtc_clock.sh
+      - name: Check playlist sorting and bounded browsing caches
+        run: sh tests/browse_cache.sh
+      - name: Check PCM recovery after starvation
+        run: sh tests/psp_audio.sh
+      - name: Check semaphore timeouts used by chunk waits
+        run: sh tests/semaphore.sh
+      - name: Install pairing test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y libmbedtls-dev python3-cryptography
+      - name: Check encrypted account pairing
+        run: sh tests/pairing.sh
+      - name: Check audio chunk boundaries and account API recovery
+        run: |
+          sh tests/audio_chunk.sh
+          sh tests/api_retry.sh
       - name: Install pinned PSPDEV
         shell: bash
         run: |
