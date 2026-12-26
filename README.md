@@ -64,11 +64,13 @@ The fonts, icons and disc in `assets/ui` are drawn by `tools/ui/bake.py`, the so
 Native tests, with the address and undefined behaviour sanitizers. The last four need the mbedTLS 2 headers, and `pairing` Python's `cryptography`:
 
 ```sh
-for t in player_state net_worker rtc_clock browse_cache psp_audio psp_audio_output semaphore api_retry \
-         audio_chunk read_ahead audio_stream pairing; do sh tests/$t.sh || break; done
+for t in player_state player net_worker rtc_clock browse_cache psp_audio psp_audio_output semaphore api_retry \
+         vorbis audio_chunk read_ahead audio_stream pairing; do sh tests/$t.sh || break; done
 ```
 
-`sh tools/cycles/run.sh build/audio` runs the decoder's MIPS code in a small model of the PSP's processor, with its caches and its slow multiplier, and prints the share of 333 MHz each bit rate needs.
+`SANITIZE=-fsanitize=thread` looks for data races instead, in `player`, `read_ahead` and `audio_stream`.
+
+`sh tools/cycles/run.sh build/audio` runs the decoder's MIPS code in a small model of the PSP's processor, with its caches, its slow multiplier and its FPU, and prints the share of 333 MHz each bit rate needs.
 
 In the emulator, without window, sound, network or account:
 
