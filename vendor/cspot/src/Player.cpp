@@ -175,7 +175,7 @@ void Player::cancelCurrentTrack()
     currentTrackMutex.unlock();
 }
 
-void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::function<void()>& trackLoadedCallback, uint32_t position_ms, bool isPaused)
+void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::function<bool()> trackLoadedCallback, uint32_t position_ms, bool isPaused)
 {
     std::lock_guard<std::mutex> guard(loadTrackMutex);
 
@@ -207,7 +207,7 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
         bool current = this->nextTrack == track;   // not replaced while its key was on the way
         this->nextTrackMutex.unlock();
         if (!current) return;
-        trackLoadedCallback();
+        track->audioStream->isPaused = trackLoadedCallback();
 
         // Before the new song is offered: the player task may take it at once.
         cancelCurrentTrack();

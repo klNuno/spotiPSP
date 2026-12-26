@@ -20,7 +20,6 @@ enum class CSpotEventType {
     PLAY_PAUSE,
     VOLUME,
     TRACK_INFO,
-    DISC,
     NEXT,
     PREV,
     SEEK,
@@ -46,12 +45,12 @@ private:
     bool queueContinues = false;   // the app has more of the list after this queue
     std::atomic<int> previousIndex{-1};   // last song heard to its end, or left at the end of the queue; -1 once the queue is replaced
     // PlayerState reports "paused" for every loading track, so a toggle during a
-    // load reads these instead, and a pause asked then holds once it loads.
+    // load reads these instead, and what is asked then holds once it loads.
     std::atomic<bool> loading{false};
     std::atomic<bool> pausedWhileLoading{false};
     std::atomic<bool> stopped{false};   // the queue ended or its song failed: play loads the current one
     uint32_t loadPositionMs = 0;   // arguments of the running load, for reloadAfterReconnect
-    bool loadPaused = false;
+    bool followsSong = false;   // the running load comes after a song that ended, nobody asked for it
     std::unique_ptr<Player> player;
     std::unique_ptr<PlayerState> state;
     std::shared_ptr<AudioSink> audioSink;
@@ -62,7 +61,7 @@ private:
     void notify();
 	void sendEvent(CSpotEventType eventType, std::variant<TrackInfo, int, bool> data = 0);
     void handleFrame(std::vector<uint8_t> &data);
-    void loadTrack(uint32_t position_ms = 0, bool isPaused = 0);
+    void loadTrack(uint32_t position_ms = 0, bool isPaused = 0, bool follows = false);
     void skipTo();
     // The queue belongs to the thread that runs the commands. The player ends a
     // song on its own thread and leaves the rest to update().
@@ -70,6 +69,8 @@ private:
     std::vector<std::function<void()>> events;
     void post(uint32_t load, std::function<void()> event);
     void songEnded();
+    void goOn();
+    void backToShown();
     void loadFailed(int code);
     void queueReplaced(bool continues);
     bool queueTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index);
@@ -205,15 +206,10 @@ public:
     void setEventHandler(cspotEventHandler handler);
     void stopPlayer();
 
-    /** 
-     * @brief Disconnect players and notify
-     */
-    void disconnect();
-
     /**
      * @brief Another device of the account started playing: pause here and
      * give up the active slot. Phones announce it through connect-state only,
-     * never with a notify frame, so the app calls this.
+     * never with a notify frame, so the app calls this too.
      */
     void yieldPlayback();
 };

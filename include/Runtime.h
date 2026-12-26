@@ -51,6 +51,7 @@ public:
     std::function<void(std::vector<std::string>,int)> queueTaken;
     std::atomic<int> bitrate{320};
     std::atomic<int> loadPosition{0};
+    std::atomic<bool> ending{false};             // the last song of the queue is decoded, its end still plays
     std::atomic<bool> ended{false};              // the queue played to its end
     std::atomic<bool> credentialsSaved{true};
     std::atomic<bool> browsingOnly{false};

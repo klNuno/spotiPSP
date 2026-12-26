@@ -13,7 +13,6 @@ struct Quiet : bell::AbstractLogger {
     void info(std::string, int, std::string, const char *, ...) override {}
     void error(std::string, int, std::string, const char *, ...) override {}
 };
-MercuryResponse::~MercuryResponse() {}   // none is ever made
 struct Sink : AudioSink { void feedPCMFrames(const uint8_t *, size_t) override {} };
 static void check(bool ok, const char *message) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::_Exit(1); } }
 using Stream = ChunkedAudioStream;
@@ -34,6 +33,19 @@ static Stream *hear(int n) {
     Stream *stream = track->audioStream.get();
     until([&] { return Stream::playing == stream; }, "the song starts");
     return stream;
+}
+
+// A frame from the phone of the same account.
+static void phone(MessageType type, bool active) {
+    Frame frame = {};
+    frame.has_typ = true; frame.typ = type; frame.ident = strdup("phone");
+    frame.has_device_state = true; frame.device_state.has_is_active = true; frame.device_state.is_active = active;
+    auto part = pbEncode(Frame_fields, &frame);
+    pb_release(Frame_fields, &frame);
+    std::vector<uint8_t> data(15);
+    data.push_back(part.size() >> 8); data.push_back(part.size());
+    data.insert(data.end(), part.begin(), part.end());
+    MercuryManager::frames(std::make_unique<MercuryResponse>(data));
 }
 
 int main() {
@@ -97,6 +109,59 @@ int main() {
     player.playToggle();
     check(!hear(4)->isPaused, "play tries the same song again");
 
+    // One that cannot play is passed over when the music gets there by itself.
+    // Asked for, it says why there is no sound.
+    player.playTracks({song(1), song(2), song(3), song(4)}, "", 0);
+    hear(1)->ended = true;
+    auto refuse = [](int n) {
+        SpotifyTrack *track = nullptr;
+        until([&] { track = SpotifyTrack::newest.exchange(nullptr); return track; }, "a song is asked for");
+        check(number(track->gid) == n, "the song that cannot play is asked for");
+        track->failedTrackCallback(SpotifyTrack::Unavailable);
+    };
+    refuse(2); refuse(3);
+    hear(4);
+    check(failures == 1, "the music goes on without a song that cannot play");
+    player.prevSong();
+    refuse(3);
+    until([] { return failures == 2; }, "a song asked for that cannot play is announced");
+    player.nextSong();
+    hear(4)->ended = true;
+    until([] { return ends == 4; }, "the end of this queue");
+    player.prevSong();
+    refuse(3);
+    until([] { return failures == 3; }, "L after the end goes to the song before the last");
+    player.playTracks({song(3), song(4), song(5)}, "", 0);
+    hear(3);
+
+    // Buttons pressed while a song loads.
+    player.nextSong();
+    player.seek(7000);
+    check(hear(4)->startMs == 7000, "a jump while the song loads is kept");
+    player.seekPrevious(0, true);
+    player.prevSong();
+    hear(3)->ended = true;
+    SpotifyTrack::newest = nullptr;
+    until([] { return SpotifyTrack::newest.load(); }, "the next one loads");
+    player.seekPrevious(5000, true);
+    player.playToggle();
+    check(!hear(3)->isPaused, "play while a song loads paused");
+    player.nextSong();
+    player.playToggle();
+    check(hear(4)->isPaused, "pause while a song loads");
+
+    // Another device takes over: play here goes on where it was left.
+    player.setPause(false);
+    Stream *left = Stream::playing;
+    phone(MessageType_kMessageTypeNotify, true);
+    check(left->isPaused, "another device playing stops the sound here");
+    player.playToggle();
+    check(Stream::playing == left && !left->cancelled && !left->isPaused, "play goes on with the same song");
+    player.prevSong();
+    hear(3);
+    player.nextSong();
+    hear(4);
+
     // The song ends and next is pressed before that is handled: one song on, not two.
     player.nextSong();
     Stream *fifth = hear(5);
@@ -113,6 +178,7 @@ int main() {
 
     // Keys arrive while the player looks for its next song, and are overtaken.
     for (int round = 0; round < 20000; round++) {
+        if (round % 1000 == 0) alarm(50);   // a busy machine is slow, a deadlock stops
         player.nextSong();
         if (round % 3) player.prevSong();
         SpotifyTrack *track = SpotifyTrack::newest.exchange(nullptr);

@@ -117,7 +117,11 @@ void Runtime::transport(const std::string &action,int value){
     if(action=="seek_to"&&(ended||tail(end))){
         command([value,paused=model.snapshot().paused](SpircController &p){p.seekPrevious(value,paused);});return;
     }
-    command([action,value](SpircController &p){
+    command([this,action,value](SpircController &p){
+        // Only the end of the last song is left: the queue has nothing to pause.
+        if(ending&&(action=="toggle"||action=="pause"||action=="resume")){
+            bool stop=action=="pause"||(action=="toggle"&&!model.snapshot().paused);audio->setPaused(stop);model.setPaused(stop);return;
+        }
         if(action=="toggle")p.playToggle();else if(action=="pause")p.setPause(true);else if(action=="resume")p.setPause(false);
         else if(action=="skip_prev")p.prevSong();else if(action=="seek_to")p.seek(value);
     });
@@ -246,13 +250,13 @@ void *Runtime::run(void *arg){
             if(auto t=std::get_if<TrackInfo>(&e.data)){logLine("track loaded duration=%d",t->duration);r.whenHeard([&r,t=*t]{r.model.setTrack(t.name,t.album,t.artist,t.imageUrl,t.duration,"spotify:track:"+spotify_hex_to_base62(t.gid));});}break;
         case CSpotEventType::PLAY_PAUSE:if(auto p=std::get_if<bool>(&e.data)){r.audio->setPaused(*p);r.model.setPaused(*p);logLine("paused=%d",*p);}break;
         case CSpotEventType::SEEK:if(auto p=std::get_if<int>(&e.data))r.whenHeard([&r,p=*p]{r.model.setPosition(p);});break;
-        case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.whenHeard([&r,p=*p]{r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
+        case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.ending=false;r.whenHeard([&r,p=*p]{r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
         case CSpotEventType::PLAYBACK_START:logLine("playback started");r.whenHeard([&r,p=r.loadPosition.load()]{r.model.setPosition(p);r.model.setLoading(false);});break;
-        case CSpotEventType::QUEUE_END:r.audio->finish();r.whenHeard([&r]{r.ended=true;r.audio->setPaused(true);r.model.setPaused(true);});break;
+        case CSpotEventType::QUEUE_END:r.audio->finish();r.ending=true;r.whenHeard([&r]{if(!r.ending.exchange(false))return;r.ended=true;r.audio->setPaused(true);r.model.setPaused(true);r.model.setLoading(false);});break;
         case CSpotEventType::LOAD_FAILED:
             if(auto code=std::get_if<int>(&e.data)){
                 logLine("playback load failed code=%d",*code);
-                r.whenHeard([&r,text=*code<0?std::string("Audio stream failed. Press Start to retry."):"Audio key refused ("+std::to_string(*code)+"). Press Start to retry."]{r.model.setLoading(false);r.model.setError(text);});
+                r.whenHeard([&r,text=*code==SpotifyTrack::Unavailable?std::string("This song is not available. Press R for the next."):*code<0?"Audio stream failed. Press Start to retry.":"Audio key refused ("+std::to_string(*code)+"). Press Start to retry."]{r.model.setLoading(false);r.model.setError(text);});
             }break;
         default:break;
         }
@@ -265,7 +269,7 @@ void *Runtime::run(void *arg){
         try{
             std::deque<std::function<void(SpircController&)>> cmds;
             {std::lock_guard<std::mutex> g(r.commandsMutex);cmds.swap(r.commands);}
-            for(auto &fn:cmds)fn(*player);
+            for(auto &fn:cmds)try{fn(*player);}catch(const std::exception &e){logLine("command: %s",e.what());}
             player->update();
             mercury->updateQueue();
         }catch(const std::exception &e){logLine("player: %s",e.what());}

@@ -28,7 +28,8 @@ inline void onCommandThread() { if (std::this_thread::get_id() != commands) tres
 
 struct MercuryManager {
     std::shared_ptr<TimeProvider> timeProvider = std::make_shared<TimeProvider>();
-    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryCallback &) { onCommandThread(); return 0; }
+    static inline mercuryCallback frames;   // what the account's other devices say comes through here
+    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryCallback &subscription) { onCommandThread(); frames = subscription; return 0; }
     uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryParts &) { onCommandThread(); return 0; }
 };
 
@@ -56,6 +57,7 @@ struct ChunkedAudioStream {
 };
 
 struct SpotifyTrack {
+    static constexpr int Unavailable = -2;
     static inline std::atomic<SpotifyTrack *> newest{nullptr};
     static inline std::recursive_mutex callbackMutex;   // MercuryManager's: held while key() runs, awaited by the destructor
     std::vector<uint8_t> gid;

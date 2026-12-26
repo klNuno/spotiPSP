@@ -306,8 +306,12 @@ void Browser::setShuffle(bool on){
     int at=playingIndex();if(at<0)return;
     std::string now=playingQueue[at];
     if(on){
+        // At the end of a song the player already holds the next one: it stays
+        // next, or the player would go on from wherever it lands.
+        uint32_t end;size_t first=at+1<int(playingQueue.size())&&runtime.tail(end)?2:1;
         std::swap(playingQueue[0],playingQueue[at]);
-        for(size_t i=playingQueue.size()-1;i>1;i--)std::swap(playingQueue[i],playingQueue[1+rand()%i]);
+        if(first==2)std::swap(playingQueue[1],playingQueue[at+1]);
+        for(size_t i=playingQueue.size()-1;i>first;i--)std::swap(playingQueue[i],playingQueue[first+rand()%(i-first+1)]);
         lastIndex=queueOffset=0;
     }else{
         playingQueue=playingOrder;
