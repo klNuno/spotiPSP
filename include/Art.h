@@ -44,4 +44,5 @@ private:
     void put(uint32_t key,const uint32_t *image);
     void fetchThumb();
     void fetchCover();
+    void blank();                                   // fades to the blank disc
 };

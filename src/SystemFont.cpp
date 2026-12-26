@@ -80,8 +80,9 @@ void plot(int x,int y,unsigned value){
 bool load(File &f,unsigned code,int cell,Glyph &g){
     unsigned at;if(!f.open()||!f.find(code,at))return false;
     // Raw 4-bit pixels of the largest cell, plus the metrics, fit in 400 bytes.
-    uint8_t raw[400]={};
-    if(sceIoLseek32(f.fd,at,PSP_SEEK_SET)!=int(at)||sceIoRead(f.fd,raw,sizeof(raw)-8)<16)return false;
+    // A run and a field may be read past them in a damaged font.
+    constexpr unsigned Stored=400;uint8_t raw[Stored+16]={};
+    if(sceIoLseek32(f.fd,at,PSP_SEEK_SET)!=int(at)||sceIoRead(f.fd,raw,Stored-8)<16)return false;
     int w=bits(raw,14,7),h=bits(raw,21,7),left=bits(raw,28,7),top=bits(raw,35,7),flags=bits(raw,42,6);
     if(left>=64)left-=128;
     if(top>=64)top-=128;
@@ -93,14 +94,14 @@ bool load(File &f,unsigned code,int cell,Glyph &g){
     int ox=cell%Columns*Cell,oy=cell/Columns*Cell;
     for(int y=0;y<Cell;y++)for(int x=0;x<Cell;x++)plot(ox+x,oy+y,0);
     bool rows=(flags&3)==1;
-    for(int i=0,n=w*h;i<n&&p+8<sizeof(raw)*8;){
+    for(int i=0,n=w*h;i<n&&p+8<Stored*8;){
         unsigned head=bits(raw,p,4);p+=4;
         int count=head<8?head+1:16-head;unsigned value=0;
         if(head<8){value=bits(raw,p,4);p+=4;}
         while(count--&&i<n){
             if(head>=8){value=bits(raw,p,4);p+=4;}
             int x=rows?i%w:i/h,y=rows?i/w:i%h;i++;
-            if(x<Cell-1&&y<Cell-1&&p<sizeof(raw)*8)plot(ox+x,oy+y,value);
+            if(x<Cell-1&&y<Cell-1&&p<Stored*8)plot(ox+x,oy+y,value);
         }
     }
     g={int16_t(ox),int16_t(oy),uint8_t(std::min(w,Cell-1)),uint8_t(std::min(h,Cell-1)),int8_t(left),int8_t(-top),int16_t(advance)};

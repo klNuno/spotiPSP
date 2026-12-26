@@ -131,6 +131,14 @@ def main():
         press('down')
         s = press('cross', lambda s: not s['is_library'])
         assert s['track_sort'] == 1, 'the song order survives a restart'
+        press('circle')
+        press('select', lambda s: s['player_open'])
+        press('square', lambda s: not s['shuffle'])
+        press('square', lambda s: s['shuffle'])
+        press('circle', lambda s: not s['player_open'])
+        press('right', lambda s: s['section'] == 1)
+        again = uris(press('right', lambda s: s['section'] == 2))
+        assert sorted(again) == sorted(mixed) and again != mixed, 'shuffle draws another order at each launch'
     finally:
         child.terminate()
         child.wait()

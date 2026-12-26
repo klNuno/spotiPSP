@@ -13,6 +13,7 @@
 #include <pspctrl.h>
 #include <pspdisplay.h>
 #include <psppower.h>
+#include <psprtc.h>
 #include <psputility.h>
 #include <cstdio>
 #include <string>
@@ -69,6 +70,7 @@ int main(){
     remove("spotipsp.previous.log");rename("spotipsp.log","spotipsp.previous.log");
     scePowerSetClockFrequency(333,333,166);
     sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
+    u64 clock=0;sceRtcGetCurrentTick(&clock);srand(unsigned(clock));   // for shuffle
     Draw::init();art.init();
     ui.keyboard=keyboard;ui.hardwareTest=hardwareTest;
     // Started with R held: no account, no Wi-Fi.

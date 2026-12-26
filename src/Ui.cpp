@@ -106,7 +106,7 @@ bool Ui::step(const Pad &pad,float dt){
     if(pressed&Arrows){repeatAt=time+320000;repeats=0;}
     else if(pad.held&Arrows&&time>repeatAt){pressed|=pad.held&Arrows;repeatAt=time+(++repeats>8?45000:85000);}
     stickRows=abs(pad.stick)<40?0:stickRows+(pad.stick>0?1:-1)*powf((abs(pad.stick)-40)/87.f,2)*45*dt+(pad.stick>0?1:-1)*3*dt;
-    art.hold(repeats>8||fabsf(pad.stick)>90);
+    art.hold((pad.held&Arrows&&repeats>8)||fabsf(pad.stick)>90);
     int status=runtime.status;bool moving=pressed!=0||pad.stick>=40||pad.stick<=-40;
     if(status<0){
         if(pressed&PSP_CTRL_SQUARE)runtime.login(LoginAction::Pair);

@@ -98,8 +98,9 @@ void Art::init(){
 }
 void Art::show(const std::string &url){
     wanted=url;
-    if(url.empty()&&!current.empty()){current.clear();front^=1;covers[front].picture=false;mix=0;}
+    if(url.empty()&&!current.empty()){current.clear();blank();}
 }
+void Art::blank(){front^=1;covers[front].picture=false;mix=0;}
 bool Art::step(float dt){
     now++;
     if(!busy&&runtime.status==3){
@@ -117,7 +118,7 @@ void Art::fetchCover(){
         bool ok=prepare(data,n,*ready);free(data);
         runtime.net.deliver([this,url,ready,ok]{
             busy=false;if(wanted!=url)return;          // skipped meanwhile
-            current=url;if(!ok)return;
+            current=url;if(!ok){blank();return;}
             front^=1;auto &c=covers[front];c.picture=true;
             if(c.label.pixels)memcpy(const_cast<void*>(c.label.pixels),ready->label.data(),256*256*4);
             if(c.wash.pixels)memcpy(const_cast<void*>(c.wash.pixels),ready->wash.data(),ready->wash.size()*4);
@@ -161,7 +162,8 @@ void Art::fetchThumb(){
         }
         runtime.net.deliver([this,key,image,ok]{
             busy=false;
-            if(ok)put(key,image->data());else failed[failures++%16]=key;
+            // The link works again: covers it lost get another chance.
+            if(ok){put(key,image->data());memset(failed,0,sizeof(failed));}else failed[failures++%16]=key;
         });
     });
 }
