@@ -13,8 +13,8 @@ def package(build, destination):
         raise SystemExit('Not a PSP EBOOT.PBP')
     files = [(eboot, 'EBOOT.PBP'), (ROOT / 'LICENSE', 'LICENSE'),
              (ROOT / 'THIRD_PARTY.md', 'THIRD_PARTY.md')]
-    files += [(p, 'assets/' + p.name) for p in sorted((ROOT / 'assets').iterdir()) if p.is_file()]
-    files += [(p, 'licenses/' + p.name) for p in sorted((ROOT / 'licenses').iterdir()) if p.is_file()]
+    files += [(p, p.relative_to(ROOT).as_posix()) for folder in ('assets', 'licenses')
+              for p in sorted((ROOT / folder).rglob('*')) if p.is_file()]
     destination.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(destination, 'w', zipfile.ZIP_DEFLATED) as out:
         for path, name in files:

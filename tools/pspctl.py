@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(os.environ.get('PPSSPP_ROOT', Path(__file__).resolve().parents[1] / 'build/ppsspp'))
-APP = ROOT / 'memstick/PSP/GAME/spotiPSP'
+APP = Path(os.environ.get('PSP_APP', ROOT / 'memstick/PSP/GAME/spotiPSP'))
 
 def state():
     for _ in range(20):

@@ -1,4 +1,4 @@
-"""Verify sustained decoded audio at 96 and 160 kbps in a running dev build."""
+"""Verify sustained decoded audio at 96, 160 and 320 kbps in a running dev build."""
 import argparse
 import json
 import re
@@ -10,7 +10,7 @@ def run(seconds, out):
     out.mkdir(parents=True, exist_ok=True)
     report = {'seconds_per_rate': seconds, 'phases': [], 'passed': False}
     try:
-        for rate in (96, 160):
+        for rate in (96, 160, 320):
             command('search', 'Daft Punk')
             wait_for(lambda s: not s['busy'] and not s['error'] and s['rows'] >= 10)
             command('quality', index=rate)
@@ -60,7 +60,7 @@ def run(seconds, out):
             (out / 'soak.json').write_text(json.dumps(report, indent=2))
             print('PHASE PASS ' + json.dumps(phase), flush=True)
         report['passed'] = True
-        print('PASS: sustained audio at both bitrates', flush=True)
+        print('PASS: sustained audio at every bitrate', flush=True)
     except BaseException as error:
         report['error'] = str(error)
         raise
