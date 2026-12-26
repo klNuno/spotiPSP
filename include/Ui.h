@@ -4,11 +4,12 @@
 #include <functional>
 // What is on screen and what the buttons do. GUI thread only.
 //
-// The disc is the playing track. It waits at the right of the lists, cut by the
-// edge of the screen, and slides to the middle when the player opens.
+// Spotify's desktop window on 480x272: the sections at the left, one panel that
+// takes the colour of the cover it shows, and the bar with the playing song.
+// The full player slides over them from the bottom.
 class Ui {
 public:
-    enum Section { Library, Search, Queue, Settings, Sections };
+    enum Section { Home, Search, Library, Queue, Settings, Sections };
     struct Pad { unsigned pressed=0,held=0; int stick=0; };   // stick: -127 up, 127 down
     std::function<std::string()> keyboard;
     std::function<void()> hardwareTest;
@@ -18,37 +19,52 @@ public:
     void draw();
     void show(Section);
     int section() const {return at;}
+    int tileIndex() const {return tile;}
     bool playerOpen() const {return player;}
+    bool menuOpen() const {return menu;}
+    bool onButton() const {return button;}
 private:
-    static constexpr int Top=29,Pitch=28,Rows=7;
     Runtime &runtime;Browser &browser;Art &art;
     Playing now;                                    // refreshed by draw()
-    Section at=Library;
-    bool player=false;
-    float open=0;                                   // 0 the lists, 1 the player
-    float scroll=0,bar=0;                           // pixels, on their way to `first` and `selected`
-    int first=0,setting=0;unsigned page=~0u;
-    float angle=0,rested=0,stickRows=0;bool slides=false;   // the selected title is too long and slides
+    Section at=Home;
+    bool player=false,menu=false,button=false;      // `button`: the green one of a list is chosen
+    float open=0,wide=0;                            // 0 to 1: the player, the menu
+    float scroll=0;int target=0,setting=0,tile=0;unsigned page=~0u;
+    float angle=0,rested=0,stickRows=0;bool slides=false;   // a title is too long and slides
     uint64_t repeatAt=0,seekAt=0;int repeats=0,seekTo=-1;
+    uint32_t washFrom=0,washTo=0;float washed=1;    // the panel's colour, from one page to the next
+    std::string notice,slid;float noticeAge=0;bool alert=false;
+    std::vector<int> tiles;uint64_t tilesOf=~0ull;std::string tilesFirst;
     bool nested() const;
+    bool onHome() const {return at==Home&&!nested();}
     bool buffering();
+    int head() const;                               // from the top of a page to its first row
+    int entries() const;
+    uint32_t pageColor() const;
+    uint32_t wash() const;
     void select(int);
     void lists(const Pad&,unsigned pressed);
+    void home(unsigned pressed);
     void transportKeys(unsigned pressed);
     void ask();
     void change();
-    void turnOver(int by);
     void seek(int by);
-    void background();
-    void disc(float x,float y,float r);
+    void findTiles();
+    int slide(int wide,int room);
+    void picture(const std::string &url,const CatalogItem&,int x,int y);
+    void dots(int cx,int cy,uint32_t color);
+    void bars(int x,int y);
     void signIn();
-    void header();
+    void sidebar();
+    void panel();
+    void homePage();
+    void listHead();
+    void searchHead();
+    void sticky();
     void rows();
-    void row(const CatalogItem&,int y,bool selected);
+    void row(const CatalogItem&,int index,int y,bool selected);
     void settings();
-    void hints();
-    void strip();
+    void message();
+    void bar();
     void track();
-    int key(Draw::Icon,int x,int baseline,const std::string&,uint32_t color);
-    int keyText(const char*,int x,int baseline,const std::string&);
 };

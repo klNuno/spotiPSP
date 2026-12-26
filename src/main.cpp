@@ -37,7 +37,7 @@ static std::string keyboard(){
     params.datacount=1;params.data=&data;
     if(sceUtilityOskInitStart(&params)<0)return "";
     for(;;){
-        Draw::begin();ui.draw();Draw::rect(0,0,480,272,0xd8120c10);Draw::under();
+        Draw::begin();ui.draw();Draw::rect(0,0,480,272,0xd8000000);Draw::under();
         int s=sceUtilityOskGetStatus();
         if(s==PSP_UTILITY_DIALOG_VISIBLE)sceUtilityOskUpdate(1);
         else if(s==PSP_UTILITY_DIALOG_QUIT)sceUtilityOskShutdownStart();
@@ -85,7 +85,7 @@ int main(){
     for(;;){
         uint64_t now=nowMicros();float dt=std::min(.05f,float(now-before)/1e6f);before=now;
         bool changed=runtime.net.drainResults();
-        if(runtime.status==3&&!opened){opened=true;ui.show(Ui::Library);}
+        if(runtime.status==3&&!opened){opened=true;ui.show(Ui::Home);}
         browser.continueSort();
         changed|=runtime.followSound();
         if(runtime.queueEnded.exchange(false))browser.continueQueue();

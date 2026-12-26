@@ -18,13 +18,13 @@ static void applyMetadata(CatalogItem &row,const TrackMeta &meta){
 }
 Browser::Browser(Runtime &r):runtime(r){
     r.queueTaken=[this](std::vector<std::string> uris,int index){
-        playingQueue=std::move(uris);playingOrder=playingQueue;playingContext.clear();queueOffset=0;lastIndex=index;
+        playingQueue=std::move(uris);playingOrder=playingQueue;playingContext.clear();playingTitle.clear();queueOffset=0;lastIndex=index;
         if(isQueue)showQueue();
     };
 }
 // Every change of list goes through here: what was asked for the old one is dropped.
 unsigned Browser::leave(Past past){
-    View v;v.title=title;v.context=context;v.query=query;v.selected=selected;v.searchKind=searchKind;v.total=total;v.isSearch=isSearch;v.isArtist=isArtist;
+    View v;v.title=title;v.context=context;v.about=about;v.query=query;v.selected=selected;v.searchKind=searchKind;v.total=total;v.isSearch=isSearch;v.isArtist=isArtist;
     if(isLibrary&&selected>=0&&selected<int(rows.size()))librarySelection=rows[selected].uri;
     if(past==Past::Add&&!isLibrary&&!isQueue&&!busy){v.rows=std::move(rows);v.tracks=std::move(tracks);history.push_back(std::move(v));}
     else if(isSearch&&!busy&&!rows.empty()){v.rows=std::move(rows);search_=std::move(v);}
@@ -38,7 +38,7 @@ unsigned Browser::leave(Past past){
     return ++generation;
 }
 void Browser::show(View v){
-    title=std::move(v.title);context=std::move(v.context);query=std::move(v.query);rows=std::move(v.rows);tracks=std::move(v.tracks);
+    title=std::move(v.title);context=std::move(v.context);about=std::move(v.about);query=std::move(v.query);rows=std::move(v.rows);tracks=std::move(v.tracks);
     selected=v.selected;searchKind=v.searchKind;total=v.total;isSearch=v.isSearch;isArtist=v.isArtist;
     metadata(selected);
 }
@@ -53,7 +53,7 @@ bool Browser::reopenSearch(){
 void Browser::loadSettings(){
     if(settingsLoaded)return;settingsLoaded=true;
     FILE *f=fopen("browser-settings.json","rb");if(!f)return;
-    char buf[256]={0};fread(buf,1,sizeof(buf)-1,f);fclose(f);
+    char buf[1024]={0};fread(buf,1,sizeof(buf)-1,f);fclose(f);
     auto json=cJSON_Parse(buf);auto mode=cJSON_GetObjectItem(json,"library_sort");
     if(cJSON_IsNumber(mode)&&mode->valueint>=0&&mode->valueint<int(LibrarySort::Count))
         librarySort=static_cast<LibrarySort>(mode->valueint);
@@ -63,6 +63,7 @@ void Browser::loadSettings(){
     shuffled=cJSON_IsTrue(cJSON_GetObjectItem(json,"shuffle"));
     mode=cJSON_GetObjectItem(json,"repeat");
     if(cJSON_IsNumber(mode)&&mode->valueint>=RepeatOff&&mode->valueint<=RepeatTrack)repeat=mode->valueint;
+    cJSON *uri;cJSON_ArrayForEach(uri,cJSON_GetObjectItem(json,"recent"))if(cJSON_IsString(uri)&&recent.size()<RecentCount)recent.push_back(uri->valuestring);
     cJSON_Delete(json);
 }
 void Browser::showLibrary(){
@@ -79,7 +80,8 @@ void Browser::cycleSort(){
 void Browser::saveSettings(){
     FILE *f=fopen("browser-settings.tmp","wb");bool saved=false;
     if(f){
-        bool written=fprintf(f,"{\"library_sort\":%d,\"track_sort\":%d,\"shuffle\":%s,\"repeat\":%d}\n",int(librarySort),int(trackSort),shuffled?"true":"false",repeat)>0;
+        std::string played;for(auto &uri:recent)played+=(played.empty()?"\"":",\"")+uri+"\"";
+        bool written=fprintf(f,"{\"library_sort\":%d,\"track_sort\":%d,\"shuffle\":%s,\"repeat\":%d,\"recent\":[%s]}\n",int(librarySort),int(trackSort),shuffled?"true":"false",repeat,played.c_str())>0;
         saved=fclose(f)==0&&written;
         if(saved){remove("browser-settings.json");saved=rename("browser-settings.tmp","browser-settings.json")==0;}
     }
@@ -136,17 +138,18 @@ void Browser::library(bool force){
                 if(uri.find("spotify:end-group:")==0){if(!folders.empty())folders.pop_back();continue;}
                 if(uri.find(SPOTIFY_PLAYLIST_HEADER)!=0)continue;
                 size_t m=meta.size()==entries.size()?j:pi++;std::string name;
-                std::string picture;
+                std::string picture,large;int songs=0;
                 if(m<meta.size()){
+                    songs=int(pbVarintField(meta[m],3));
                     auto attrs=pbLenFields(meta[m],2);
                     if(!attrs.empty()){
                         name=stringField(attrs[0],1);
                         // Sizes of the playlist's own picture, smallest first when named so.
-                        for(auto p:pbLenFields(attrs[0],13)){auto u=stringField(p,2);if(picture.empty()||stringField(p,1)=="small")picture=u;}
+                        for(auto p:pbLenFields(attrs[0],13)){auto u=stringField(p,2),size=stringField(p,1);if(picture.empty()||size=="small")picture=u;if(size!="small"&&size!="xlarge")large=u;}
                     }
                 }
                 if(name.empty())name="Playlist "+std::to_string(list.size());
-                auto row=item(uri,name,CatalogItem::PLAYLIST);row.imageUrl=picture;
+                auto row=item(uri,name,CatalogItem::PLAYLIST);row.imageUrl=picture;row.largeUrl=large;row.size=songs;
                 for(auto &s:folders){if(!row.subtitle.empty())row.subtitle+=" / ";row.subtitle+=s;}
                 list.push_back(std::move(row));
             }
@@ -169,7 +172,7 @@ void Browser::showTracks(const std::vector<std::string> &ids){
 void Browser::open(CatalogItem entry){
     if(entry.kind==CatalogItem::TRACK)return;
     unsigned gen=leave(Past::Add);busy=true;isArtist=entry.kind==CatalogItem::ARTIST;
-    title=entry.name;context=entry.uri;
+    title=entry.name;context=entry.uri;about=entry;
     if(entry.kind!=CatalogItem::ARTIST)if(auto ids=cache.list(entry.uri,nowMicros())){showTracks(*ids);return;}
     runtime.net.post([this,gen,entry]{
         if(gen!=generation.load())return;
@@ -333,7 +336,7 @@ void Browser::play(int row){
     if(list.empty())for(auto &r:rows){if(r.kind!=CatalogItem::TRACK)break;list.push_back(r.uri);}
     if(row<0||row>=int(list.size()))return;
     error.clear();
-    if(!isQueue){playingContext=context;playingOrder=list;}
+    if(!isQueue){playingContext=context;playingTitle=title;playingOrder=list;remember();}
     playingQueue=std::move(list);queueOffset=lastIndex=row;
     if(shuffled&&!isQueue){
         std::swap(playingQueue[0],playingQueue[row]);queueOffset=lastIndex=0;
@@ -341,6 +344,15 @@ void Browser::play(int row){
     }
     if(repeat==RepeatTrack)runtime.command([](SpircController &p){p.setRepeat(2);});
     sendQueue(Send::Now);
+}
+// Home shows these first.
+void Browser::remember(){
+    if(context!=LIKED_SONGS_URI&&context.find(SPOTIFY_PLAYLIST_HEADER)!=0)return;
+    if(!recent.empty()&&recent[0]==context)return;
+    if(!std::all_of(context.begin(),context.end(),[](unsigned char c){return isalnum(c)||c==':';}))return;
+    recent.erase(std::remove(recent.begin(),recent.end(),context),recent.end());recent.insert(recent.begin(),context);
+    if(recent.size()>RecentCount)recent.resize(RecentCount);
+    saveSettings();
 }
 void Browser::continueQueue(){
     queueOffset+=100;

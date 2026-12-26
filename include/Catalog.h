@@ -18,7 +18,9 @@ struct CatalogItem {
     std::string uri, name;
     std::string subtitle;        // artists, "Album, 2001", "By Spotify"
     std::string imageUrl;        // small cover or avatar, "" if none
+    std::string largeUrl;        // the same, large, when the list gives it
     int durationMs = 0;          // tracks
+    int size = 0;                // playlists: songs in it, 0 if not known
     bool playable = true;        // tracks
     bool metadataReady = false; // distinguishes placeholders from real names
     bool metadataUnavailable = false;

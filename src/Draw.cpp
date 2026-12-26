@@ -14,9 +14,9 @@
 namespace Draw {
 namespace {
 struct Sprite { int16_t u,v; uint32_t color; int16_t x,y,z,pad; };          // two per rectangle
-struct Corner { float u,v; uint32_t color; float x,y,z; };                  // four per turned square
-struct Batch { const Texture *texture; uint16_t first,count; int16_t top,bottom; bool turned,opaque; };
-constexpr int MaxSprites=4096,MaxCorners=64,MaxBatches=96;
+struct Corner { float u,v; uint32_t color; float x,y,z; };                  // four per gradient
+struct Batch { const Texture *texture; uint16_t first,count; int16_t top,bottom,shaded,opaque; };
+constexpr int MaxSprites=4096,MaxCorners=64,MaxBatches=160;
 constexpr unsigned FrameBytes=512*272*4;
 
 alignas(64) unsigned list[8*1024];
@@ -26,7 +26,7 @@ alignas(16) uint32_t ramp[16];
 Batch batches[MaxBatches];
 int spriteCount=0,cornerCount=0,batchCount=0,clipTop=0,clipBottom=272;
 uint32_t shown=0,version=0;
-int layerAlpha=256,layerX=0;
+int layerAlpha=256,layerY=0;
 unsigned vramUsed=2*FrameBytes;
 Profile stats;
 uint64_t started=0;
@@ -40,8 +40,7 @@ struct Face {
     int glyphCount=0,kernCount=0,px=0;
     uint16_t latin[0x180]={};                // index + 1
 } faces[int(Font::Count)];
-Texture icons,discs[3];
-alignas(16) uint32_t discPalettes[3][256];
+Texture icons;
 
 uint8_t *load(const char *path,long *size){
     FILE *f=fopen(path,"rb");if(!f){logLine("missing %s",path);return nullptr;}
@@ -114,19 +113,20 @@ template<class Emit> int walk(const Face &f,const std::string &value,Emit emit){
 }
 
 uint32_t faded(uint32_t color,int of256){return (color&0xffffff)|((color>>24)*unsigned(std::clamp(of256,0,256))>>8)<<24;}
-Batch *batch(const Texture *t,bool turned,bool opaque){
+Batch *batch(const Texture *t,bool shaded,bool opaque){
     if(batchCount){
         auto &b=batches[batchCount-1];
-        if(b.texture==t&&b.turned==turned&&b.opaque==opaque&&b.top==clipTop&&b.bottom==clipBottom)return &b;
+        if(b.texture==t&&b.shaded==shaded&&b.opaque==opaque&&b.top==clipTop&&b.bottom==clipBottom)return &b;
     }
     if(batchCount==MaxBatches)return nullptr;
     auto &b=batches[batchCount++];
-    b={t,uint16_t(turned?cornerCount:spriteCount),0,int16_t(clipTop),int16_t(clipBottom),turned,opaque};
+    b={t,uint16_t(shaded?cornerCount:spriteCount),0,int16_t(clipTop),int16_t(clipBottom),shaded,opaque};
     return &b;
 }
 void put(const Texture *t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque=false){
+    y+=layerY;
     if(!t->pixels||w<=0||h<=0||y>=clipBottom||y+h<=clipTop||spriteCount+2>MaxSprites)return;
-    x+=layerX;color=faded(color,layerAlpha);if(!(color>>24))return;
+    color=faded(color,layerAlpha);if(!(color>>24))return;
     auto b=batch(t,false,opaque);if(!b)return;
     auto s=sprites+spriteCount;spriteCount+=2;b->count+=2;
     s[0]={int16_t(u),int16_t(v),color,int16_t(x),int16_t(y),0,0};
@@ -155,7 +155,7 @@ void submit(){
         if(b.texture!=bound){bind(*b.texture);bound=b.texture;}
         if(b.top!=top||b.bottom!=bottom){top=b.top;bottom=b.bottom;sceGuScissor(0,top,480,bottom);}
         if(b.opaque!=opaque){opaque=b.opaque;if(opaque)sceGuDisable(GU_BLEND);else sceGuEnable(GU_BLEND);}
-        if(b.turned)for(int k=0;k<b.count;k+=4)sceGuDrawArray(GU_TRIANGLE_STRIP,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,4,nullptr,corners+b.first+k);
+        if(b.shaded)for(int k=0;k<b.count;k+=4)sceGuDrawArray(GU_TRIANGLE_STRIP,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,4,nullptr,corners+b.first+k);
         else sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_COLOR_8888|GU_VERTEX_16BIT|GU_TRANSFORM_2D,b.count,nullptr,sprites+b.first);
     }
     if(top!=0||bottom!=272)sceGuScissor(0,0,480,272);
@@ -188,20 +188,14 @@ void init(){
     sceGuScissor(0,0,480,272);sceGuEnable(GU_SCISSOR_TEST);sceGuDisable(GU_DEPTH_TEST);
     sceGuEnable(GU_BLEND);sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_ONE_MINUS_SRC_ALPHA,0,0);
     sceGuEnable(GU_TEXTURE_2D);sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGBA);sceGuTexWrap(GU_CLAMP,GU_CLAMP);
-    sceGuClearColor(0xff161418);sceGuClear(GU_COLOR_BUFFER_BIT);
+    sceGuShadeModel(GU_SMOOTH);sceGuClearColor(0xff000000);sceGuClear(GU_COLOR_BUFFER_BIT);
     sceGuFinish();sceGuSync(0,0);sceDisplayWaitVblankStart();sceGuSwapBuffers();sceGuDisplay(GU_TRUE);
 
     for(int i=0;i<16;i++)ramp[i]=uint32_t(i*17)<<24|0xffffff;
-    const char *names[]={"title","head","body","small"},*layers[]={"shell","gloss","blank"};
+    const char *names[]={"title","head","strong","body","small"};
     char path[40];long size=0;
     for(int i=0;i<int(Font::Count);i++){snprintf(path,sizeof(path),"assets/ui/%s.fnt",names[i]);loadFace(faces[i],path);}
-    if(auto data=load("assets/ui/icons.t4",&size)){icons={place(data,size),256,32,256,GU_PSM_T4,false,false,nullptr};::free(data);}
-    for(int i=0;i<3;i++){
-        snprintf(path,sizeof(path),"assets/ui/%s.t8",layers[i]);
-        auto data=load(path,&size);if(!data)continue;
-        memcpy(discPalettes[i],data,1024);
-        discs[i]={place(data+1024,size-1024),256,256,256,GU_PSM_T8,true,false,discPalettes[i]};::free(data);
-    }
+    if(auto data=load("assets/ui/icons.t4",&size)){icons={place(data,size),256,SheetHeight,256,GU_PSM_T4,false,false,nullptr};::free(data);}
     sceKernelDcacheWritebackAll();
 }
 void begin(){started=sceKernelGetSystemTimeWide();spriteCount=cornerCount=batchCount=0;clipTop=0;clipBottom=272;layer(1);SystemFont::frame();}
@@ -224,7 +218,7 @@ bool end(){
     return draw;
 }
 void under(){finish(true);shown=0;}
-void layer(float alpha,int dx){layerAlpha=int(alpha*256);layerX=dx;}
+void layer(float alpha,int dy){layerAlpha=int(alpha*256);layerY=dy;}
 #ifdef SPOTIPSP_DEVKIT
 bool capture(const char *path){
     void *buffer=nullptr;int stride=0,format=0;
@@ -241,48 +235,63 @@ void changed(){version+=0x9e3779b9u;}
 Profile profile(){return stats;}
 
 void clip(int top,int bottom){clipTop=std::max(0,top);clipBottom=std::min(272,bottom);}
-void rect(int x,int y,int w,int h,uint32_t color){put(&icons,x,y,w,h,246,22,4,4,color);}
+void rect(int x,int y,int w,int h,uint32_t color){put(&icons,x,y,w,h,WhiteU,WhiteV,4,4,color);}
 void round(int x,int y,int w,int h,int r,uint32_t color){
-    r=std::min(r,std::min(w,h)/2)&~1;if(r<2){rect(x,y,w,h,color);return;}
-    int u=80+(8-r)/2*16,v=16;
+    r=std::min(r,std::min(w,h)/2);const DiscCell *d=nullptr;
+    for(auto &c:discCells)if(c.radius<=r)d=&c;
+    if(!d){rect(x,y,w,h,color);return;}
+    r=d->radius;int u=d->cell.u,v=d->cell.v;
+    if(w==2*r&&h==2*r){put(&icons,x,y,w,h,u,v,w,h,color);return;}
     put(&icons,x,y,r,r,u,v,r,r,color);put(&icons,x+w-r,y,r,r,u+r,v,r,r,color);
     put(&icons,x,y+h-r,r,r,u,v+r,r,r,color);put(&icons,x+w-r,y+h-r,r,r,u+r,v+r,r,r,color);
     rect(x+r,y,w-2*r,h,color);rect(x,y+r,r,h-2*r,color);rect(x+w-r,y+r,r,h-2*r,color);
 }
-void icon(Icon i,int x,int y,uint32_t color){put(&icons,x,y,16,16,i%16*16,i/16*16,16,16,color);}
-void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque){put(&t,x,y,w,h,u,v,uw,vh,color,opaque);}
-void turned(const Texture &t,float x,float y,float size,float angle,uint32_t color){
-    color=faded(color,layerAlpha);x+=layerX;
-    if(!t.pixels||cornerCount+4>MaxCorners||!(color>>24))return;
-    auto b=batch(&t,true,false);if(!b)return;
-    float c=cosf(angle)*size/2,s=sinf(angle)*size/2,n=t.width;
+void gradient(int x,int y,int w,int h,uint32_t top,uint32_t bottom){
+    y+=layerY;top=faded(top,layerAlpha);bottom=faded(bottom,layerAlpha);
+    if(!icons.pixels||cornerCount+4>MaxCorners||y>=clipBottom||y+h<=clipTop)return;
+    auto b=batch(&icons,true,false);if(!b)return;
     auto k=corners+cornerCount;cornerCount+=4;b->count+=4;
-    k[0]={0,0,color,x-c+s,y-s-c,0};k[1]={n,0,color,x+c+s,y+s-c,0};
-    k[2]={0,n,color,x-c-s,y-s+c,0};k[3]={n,n,color,x+c-s,y+s+c,0};
+    constexpr float u=WhiteU+2,v=WhiteV+2;
+    k[0]={u,v,top,float(x),float(y),0};k[1]={u,v,top,float(x+w),float(y),0};
+    k[2]={u,v,bottom,float(x),float(y+h),0};k[3]={u,v,bottom,float(x+w),float(y+h),0};
 }
+void icon(Icon i,int cx,int cy,uint32_t color){auto &c=iconCells[i];put(&icons,cx-c.w/2,cy-c.h/2,c.w,c.h,c.u,c.v,c.w,c.h,color);}
+void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque){put(&t,x,y,w,h,u,v,uw,vh,color,opaque);}
 
 int width(Font font,const std::string &value){return walk(faces[int(font)],value,[](const Shape&,int){});}
-int lineHeight(Font font){static const int h[]={29,23,18,16};return h[int(font)];}
+int lineHeight(Font font){static const int h[]={31,22,18,18,16};return h[int(font)];}
 int text(Font font,int x,int baseline,const std::string &value,uint32_t color,int room,int scroll){
     auto &f=faces[int(font)];int full=width(font,value);
-    constexpr int Fade=20;
+    constexpr int Fade=16;
     bool cut=full-scroll>room;
+    auto dot=find(f,'.');
+    int dots=cut&&!scroll&&dot?(3*dot->advance+63)>>6:0,end=0;
     walk(f,value,[&](const Shape &s,int pen){
         int gx=pen+s.dx-scroll,alpha=256;
         if(gx+s.w<=0||gx>=room)return;
-        if(cut&&gx+s.w>room-Fade)alpha=(room-gx-s.w/2)*256/Fade;
-        if(scroll&&gx<Fade)alpha=std::min(alpha,(gx+s.w/2)*256/Fade);
+        if(dots){
+            // Nothing after the first glyph that leaves no room for the dots.
+            if(end<0||gx+s.w>room-dots){if(end>=0)end=-end-1;return;}
+            if(s.w)end=gx+s.w+1;
+        }else{
+            if(cut&&gx+s.w>room-Fade)alpha=(room-gx-s.w/2)*256/Fade;
+            if(scroll&&gx<Fade)alpha=std::min(alpha,(gx+s.w/2)*256/Fade);
+        }
         if(alpha>0)put(s.texture,x+gx,baseline+s.dy,s.w,s.h,s.u,s.v,s.uw,s.vh,faded(color,alpha));
     });
+    if(dots)for(int i=0,at=end<0?-end-1:end;i<3;i++)put(&f.texture,x+at+((i*dot->advance+32)>>6)+dot->dx,baseline+dot->dy,dot->w,dot->h,dot->u,dot->v,dot->w,dot->h,color);
     return full;
+}
+int textCenter(Font font,int cx,int baseline,const std::string &value,uint32_t color,int room){
+    int w=std::min(room,width(font,value));text(font,cx-w/2,baseline,value,color,room);return w;
 }
 int textRight(Font font,int right,int baseline,const std::string &value,uint32_t color){
     int w=width(font,value);text(font,right-w,baseline,value,color);return w;
 }
 void time(Font font,int x,int baseline,int ms,uint32_t color,bool right){
-    auto &f=faces[int(font)];auto zero=find(f,'0'),colon=find(f,':');if(!zero||!colon)return;
+    auto &f=faces[int(font)];auto digit=find(f,'6'),colon=find(f,':');if(!digit||!colon)return;
     char s[16];snprintf(s,sizeof(s),"%d:%02d",ms/60000,ms/1000%60);
-    auto step=[&](char c){return c==':'?colon->advance:zero->advance;};
+    auto step=[&](char c){return c==':'?colon->advance:digit->advance;};
     int pen=0;if(right){for(char *p=s;*p;p++)pen-=step(*p);}
     for(char *p=s;*p;p++){
         auto g=find(f,*p);int slack=(step(*p)-g->advance)/2;
@@ -309,5 +318,4 @@ int paragraph(Font font,int x,int baseline,int w,const std::string &value,uint32
     for(int i=0;i<n;i++,baseline+=lineHeight(font))text(font,x,baseline,line[i],color,w);
     return baseline;
 }
-const Texture &disc(int layer){return discs[layer];}
 }

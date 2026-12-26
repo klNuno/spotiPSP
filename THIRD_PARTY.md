@@ -11,8 +11,8 @@ spotiPSP is licensed under GPL-3.0-or-later. Component notices below also apply.
 | cJSON | [DaveGamble/cJSON](https://github.com/DaveGamble/cJSON) | `203a0dec6ff06e3842fa23a1bc9825aecf56b381` | MIT, retained in source |
 | nanopb | [nanopb/nanopb](https://github.com/nanopb/nanopb) | `16700641fed4514889cea6eec8df0c3d52c19a34` | zlib, `vendor/cspot/bell/nanopb/LICENSE.txt` |
 | stb_image | [nothings/stb](https://github.com/nothings/stb) | Version recorded in the vendored header | MIT or public domain, notice in the header |
-| Saira Semi Condensed | [Omnibus-Type/Saira](https://github.com/Omnibus-Type/Saira) | Static TTFs in `tools/ui`, drawn into `assets/ui/*.fnt` | SIL OFL 1.1, `licenses/Saira.txt` |
-| Sofia Sans Semi Condensed | [lettersoup/Sofia-Sans](https://github.com/lettersoup/Sofia-Sans) | Static TTFs in `tools/ui`: the Cyrillic and Greek letters of the same files | SIL OFL 1.1, `licenses/SofiaSans.txt` |
+| Figtree | [erikdkennedy/figtree](https://github.com/erikdkennedy/figtree) | Static TTFs in `tools/ui`, drawn into `assets/ui/*.fnt` | SIL OFL 1.1, `licenses/Figtree.txt` |
+| Manrope | [sharanda/manrope](https://github.com/sharanda/manrope) | Static TTFs in `tools/ui`: the Cyrillic and Greek letters of the same files | SIL OFL 1.1, `licenses/Manrope.txt` |
 | CA certificate bundle | [curl CA extract](https://curl.se/docs/caextract.html) | Date recorded in `assets/cacert.pem` | Mozilla CA store terms |
 
 The PSP build links PSPDEV's curl, mbedTLS, zlib, newlib and PSP SDK libraries. Their upstream licenses apply. PPSSPP and the PSPDEV compiler are development tools downloaded separately and are not included in the application package.

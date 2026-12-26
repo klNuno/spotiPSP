@@ -76,7 +76,7 @@ void state(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
     yes("list_busy",browser.busy);yes("metadata_busy",browser.metadataBusy);
     yes("is_library",browser.isLibrary);num("library_sort",int(browser.librarySort));
     num("track_sort",int(browser.trackSort));yes("sorting",browser.sorting);num("sort_ready",browser.sortReady);
-    num("section",ui.section());yes("player_open",ui.playerOpen());yes("shuffle",browser.shuffled);num("repeat",browser.repeat);num("queue_size",browser.playingQueue.size());
+    num("section",ui.section());num("tile",ui.tileIndex());yes("menu_open",ui.menuOpen());yes("button",ui.onButton());yes("player_open",ui.playerOpen());yes("shuffle",browser.shuffled);num("repeat",browser.repeat);num("queue_size",browser.playingQueue.size());
     num("browse_cache_bytes",browser.cache.bytes());num("selected",browser.selected);num("rows",browser.rows.size());
     if(browser.selected>=0&&browser.selected<int(browser.rows.size())){str("selected_uri",browser.rows[browser.selected].uri);num("selected_source",browser.rows[browser.selected].sourceIndex);}
     auto list=cJSON_AddArrayToObject(root,"items");
@@ -130,7 +130,7 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
     std::vector<CatalogItem> songs;std::vector<std::string> all;cJSON *j;uint64_t now=nowMicros();
     cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"songs")){
         auto uri="spotify:track:demo"+std::to_string(songs.size());auto r=itemOf(j,uri);
-        TrackMeta m;m.name=r.name;m.artist=r.subtitle;m.album=js(j,"album");m.coverUrl=r.imageUrl;m.durationMs=r.durationMs;
+        TrackMeta m;m.name=r.name;m.artist=r.subtitle;m.album=js(j,"album");m.coverUrl=r.imageUrl;m.durationMs=r.durationMs;m.albumLink.name=m.album;
         browser.cache.rememberMetadata(uri,m,now);songs.push_back(r);all.push_back(uri);
     }
     cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"playlists")){
@@ -138,12 +138,13 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
         auto r=itemOf(j,uri);r.kind=CatalogItem::PLAYLIST;
         std::vector<std::string> ids;int from=number(j,"from"),size=number(j,"size");
         for(int i=0;i<size;i++)ids.push_back(all[(from+i)%all.size()]);
+        r.size=size;
         if(n<3)browser.cache.rememberList(uri,ids,now);browser.libraryRows.push_back(std::move(r));
     }
-    browser.libraryFetched=now;runtime.net.start();ui.show(Ui::Library);
+    browser.libraryFetched=now;runtime.net.start();ui.show(what.find("library")!=std::string::npos?Ui::Library:Ui::Home);
     if(what.find("play")!=std::string::npos){
-        int k=number(root,"playing");auto &t=songs[k];
-        browser.playingQueue=browser.playingOrder=all;
+        int k=what.find("long")!=std::string::npos?12:number(root,"playing");auto &t=songs[k];
+        browser.playingQueue=browser.playingOrder=all;browser.playingTitle="Liked Songs";browser.playingContext="spotify:collection:tracks";
         runtime.model.setTrack(t.name,js(cJSON_GetArrayItem(cJSON_GetObjectItem(root,"songs"),k),"album"),t.subtitle,t.imageUrl,t.durationMs,t.uri);
         runtime.model.setPosition(t.durationMs*2/5);runtime.model.setPaused(what.find("paused")!=std::string::npos);
     }
@@ -152,6 +153,17 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
         cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"found"))browser.rows.push_back(songs[j->valueint]);
         browser.total=int(browser.rows.size());
     }
+    // An album from the cache; an artist as Spotify describes one.
+    if(what.find("album")!=std::string::npos){
+        CatalogItem a=songs[3];a.kind=CatalogItem::ALBUM;a.uri="spotify:album:demo";a.name="Paper tigers and other animals of the night";a.subtitle="The Annex, 2026";
+        browser.cache.rememberList(a.uri,{all[3],all[12],all[4],all[5]},now);browser.open(a);
+    }
+    if(what.find("artist")!=std::string::npos){
+        CatalogItem a=songs[1];a.kind=CatalogItem::ARTIST;a.uri="spotify:artist:demo";a.name="Ivo Lind";a.subtitle="Artist";
+        browser.isLibrary=false;browser.isArtist=true;browser.about=a;browser.context=a.uri;browser.title=a.name;browser.rows={songs[1],songs[14]};browser.tracks={all[1],all[14]};browser.page++;
+        for(int k:{1,2,4}){CatalogItem r=songs[k];r.kind=CatalogItem::ALBUM;r.uri="spotify:album:demo"+std::to_string(k);r.subtitle=k==1?"Album, 2026":"Single, 2025";r.durationMs=0;browser.rows.push_back(r);}
+    }
+    if(what.find("unsaved")!=std::string::npos)runtime.credentialsSaved=false;
     if(what.find("remote")!=std::string::npos){
         ConnectState s;s.valid=true;s.activeId="test-device";s.deviceName="Kitchen";s.title=songs[1].name;s.artist=songs[1].subtitle;s.imageUrl=songs[1].imageUrl;
         s.trackUri=songs[1].uri;s.playing=true;s.durationMs=songs[1].durationMs;s.positionMs=62000;s.receivedAtUs=now;runtime.connect.inject(s);
@@ -160,7 +172,12 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
 }
 void Devkit::step(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
     uint64_t now=nowMicros();
-    if(now-polled>250000){polled=now;command(runtime,browser,ui);}
-    if(now-written>1000000){written=now;state(runtime,browser,ui,art);}
+    int before=ack;
+    if(now-polled>50000){polled=now;command(runtime,browser,ui);}
+    if(ack!=before||now-written>1000000){
+        written=now;state(runtime,browser,ui,art);
+        // Once to answer, and again when the command has had its effect.
+        if(ack!=before)written=now-850000;
+    }
 }
 #endif

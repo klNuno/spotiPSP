@@ -9,6 +9,7 @@ Sign-in, browsing and short playback were seen on a PSP-3000 with ARK. The curre
 ## Features
 
 - Local playback at 320, 160 or 96 kbit/s. The app starts at 320. When Spotify has no file at that rate, it takes the nearest one.
+- The look of Spotify: Home, Search, Your Library, the queue, and pages in the colour of their cover.
 - Liked Songs and playlists, in Spotify's order, A to Z, Z to A or by folder. Songs inside a list, in the list's order, by title or by artist. The choice survives a restart.
 - Search for songs, artists, albums and playlists.
 - A queue with shuffle, repeat list and repeat song.
@@ -29,10 +30,12 @@ Later starts use the saved account. To change it, press Square while the PSP con
 
 | Button | In the lists | In the player |
 | --- | --- | --- |
-| Up, Down, stick | Choose a row | |
-| Left, Right | Change section, or jump a page inside a playlist | Seek 10 seconds |
+| Up, Down, stick | Choose a row. Up from the first song reaches the green play button | |
+| Left | Open the menu: Home, Search, Your Library, Queue, Settings | Back 10 seconds |
+| Left, Right inside a playlist | Jump four songs | |
+| Right | | Forward 10 seconds |
 | Cross | Open or play | Play or pause |
-| Circle | Back | Close the player |
+| Circle | Back, then the menu | Close the player |
 | Square | Change the order, the kind of search, or shuffle in the queue | Shuffle |
 | Triangle | Search | Repeat |
 | Select | Open the player | Close the player |
@@ -57,7 +60,7 @@ python3 tools/package.py
 
 This writes `build/release/EBOOT.PBP` and `dist/spotiPSP.zip`. `sh tools/build.sh dev` adds the command files the checks below use. `BUILD_JOBS` sets the number of jobs (2 by default).
 
-The fonts, icons and disc in `assets/ui` are drawn by `tools/ui/bake.py`, the sounds in `assets/test` by `tools/make_audio.py`. Both are committed: a build needs neither.
+The fonts and icons in `assets/ui` are drawn by `tools/ui/bake.py`, the sounds in `assets/test` by `tools/make_audio.py`. Both are committed: a build needs neither.
 
 ## Check
 
@@ -79,7 +82,7 @@ sh tools/build_emulator.sh build/emulator
 export PPSSPP_HEADLESS=$PWD/build/emulator/out/PPSSPPHeadless
 pip install -r tools/requirements.txt
 python3 tools/demo.py build/demo        # an invented library
-python3 tools/check_ui.py               # sorting, player, queue, saved choices
+python3 tools/check_ui.py               # menu, sorting, player, queue, saved choices
 python3 tools/check_tls.py              # refuses unknown, expired and misnamed certificates
 python3 tools/check_release.py          # the package, and its hardware test
 python3 tools/psp.py run build/dev/EBOOT.PBP --seconds 5 --flag ui-demo=play --press 2:select --shot 4:player.png

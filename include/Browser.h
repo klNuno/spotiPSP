@@ -13,6 +13,7 @@ struct Browser {
         std::vector<CatalogItem> rows;
         std::vector<std::string> tracks;
         std::string title,context,query;
+        CatalogItem about;
         int selected=0,searchKind=0,total=0;
         bool isSearch=false,isArtist=false;
     };
@@ -20,7 +21,9 @@ struct Browser {
     Runtime &runtime;
     std::vector<CatalogItem> rows;
     std::vector<std::string> tracks,playingQueue,playingOrder;   // the queue as it plays, and as the list had it
-    std::string title="Library",context,playingContext,error,query;
+    std::string title="Library",context,playingContext,playingTitle,error,query;
+    CatalogItem about;             // the playlist, album or artist on screen
+    std::vector<std::string> recent;   // playlists played on this PSP, the last one first
     int selected=0,total=0,queueOffset=0,searchKind=0,repeat=RepeatOff;
     std::atomic<unsigned> generation{0};
     unsigned page=0;               // changes when another list is shown
@@ -58,6 +61,7 @@ struct Browser {
     void play(int);
     void activate();
     int playingIndex() const;
+    bool playsHere() const {return !context.empty()&&context==playingContext&&!playingQueue.empty();}
     void setShuffle(bool);
     void cycleRepeat();
     void continueQueue();
@@ -66,6 +70,8 @@ private:
     enum class Past { Forget, Keep, Add };      // of `history`, when leaving a list
     unsigned leave(Past=Past::Forget);
     void show(View);
+    static constexpr size_t RecentCount=8;
+    void remember();
     enum class Send { Now, After, Around };     // instead of the playing song, after it, around it
     void sendQueue(Send);
     mutable int lastIndex=0;

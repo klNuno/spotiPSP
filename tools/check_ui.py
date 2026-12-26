@@ -41,12 +41,24 @@ def written():
 
 def press(name, wait=lambda s: True):
     command('button', index=psp.BUTTONS[name])
-    # The state is written once a second: read one made after the press.
+    # The state is written again 0.15 s after the command: read that one.
     stamp = written()
     until = time.monotonic() + 5
     while written() in (stamp, None) and time.monotonic() < until:
-        time.sleep(.05)
+        time.sleep(.02)
     return wait_for(lambda s: not s['busy'] and wait(s), 10)
+
+
+SECTIONS = ['home', 'search', 'library', 'queue', 'settings']
+
+
+def go(section):
+    """Circle opens the menu, Up and Down show each section, Cross goes back in."""
+    s = press('circle', lambda s: s['menu_open'])
+    while s['section'] != SECTIONS.index(section):
+        way = 1 if s['section'] < SECTIONS.index(section) else -1
+        s = press('down' if way > 0 else 'up', lambda n, at=s['section'] + way: n['section'] == at)
+    return press('cross', lambda s: not s['menu_open'])
 
 
 def names(s):
@@ -69,7 +81,19 @@ def main():
     child = start()
     try:
         s = state()
-        assert s['is_library'] and s['rows'] == 12, 'the library opens first'
+        assert s['section'] == 0 and s['tile'] == 0, 'Home opens first'
+        assert press('right')['tile'] == 1 and press('down')['tile'] == 3, 'two columns of playlists'
+        press('up')
+        s = press('cross', lambda s: not s['is_library'])
+        assert s['page'] == 'Evening drive' and s['rows'] == 12, 'a tile opens its playlist'
+        assert press('up')['button'] and not press('down')['button'], 'Up from the first song reaches the green button'
+        s = press('circle', lambda s: s['is_library'])
+        assert s['section'] == 0 and s['tile'] == 1, 'Back returns to the same tile'
+        capture('home')
+        assert press('left')['tile'] == 0 and press('left')['menu_open'], 'Left goes to the first column, then to the menu'
+        press('right', lambda s: not s['menu_open'])
+        s = go('library')
+        assert s['is_library'] and s['rows'] == 12, 'the whole library'
         first = names(s)
         s = press('down')
         chosen = s['selected_uri']
@@ -109,8 +133,7 @@ def main():
         s = press('square', lambda s: s['shuffle'])
         assert [press('triangle')['repeat'] for _ in range(4)] == [1, 2, 0, 1], 'repeat list, repeat song, off'
         press('circle', lambda s: not s['player_open'])
-        press('right', lambda s: s['section'] == 1)
-        s = press('right', lambda s: s['section'] == 2)
+        s = go('queue')
         mixed = uris(s)
         assert s['selected_uri'] == playing and s['rows'] == s['queue_size'], 'the queue opens on the playing song'
         s = press('square', lambda s: not s['shuffle'])
@@ -118,8 +141,8 @@ def main():
         assert s['selected_uri'] == playing, 'the playing song does not change'
         press('square', lambda s: s['shuffle'])
         capture('queue')
-        press('right', lambda s: s['section'] == 3)
-        press('right', lambda s: s['section'] == 0)
+        go('settings')
+        s = go('home')
         used = state()['heap_used']
     finally:
         child.terminate()
@@ -128,6 +151,7 @@ def main():
     try:
         s = state()
         assert s['shuffle'] and s['repeat'] == 1, 'shuffle and repeat survive a restart'
+        go('library')
         press('down')
         s = press('cross', lambda s: not s['is_library'])
         assert s['track_sort'] == 1, 'the song order survives a restart'
@@ -136,8 +160,7 @@ def main():
         press('square', lambda s: not s['shuffle'])
         press('square', lambda s: s['shuffle'])
         press('circle', lambda s: not s['player_open'])
-        press('right', lambda s: s['section'] == 1)
-        again = uris(press('right', lambda s: s['section'] == 2))
+        again = uris(go('queue'))
         assert sorted(again) == sorted(mixed) and again != mixed, 'shuffle draws another order at each launch'
     finally:
         child.terminate()

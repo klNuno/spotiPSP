@@ -1,8 +1,9 @@
-"""Draws the interface's fonts, icons and disc into assets/ui, ready for the GE.
+"""Draws the interface's fonts and icons into assets/ui, ready for the GE.
 
     uv run --with pillow --with numpy --with fonttools --with uharfbuzz tools/ui/bake.py
 
-The results are committed: a build needs neither Python packages nor fonts.
+The results are committed, with include/Sheet.h: a build needs neither Python
+packages nor fonts.
 """
 import math
 import struct
@@ -11,8 +12,10 @@ from pathlib import Path
 
 import numpy as np
 import uharfbuzz as hb
+from fontTools.pens.recordingPen import DecomposingRecordingPen
+from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 HERE = Path(__file__).parent
 OUT = HERE.parents[1] / 'assets/ui'
@@ -22,10 +25,10 @@ XMB = HERE.parents[1] / 'xmb'
 CODES = sorted({*range(0x20, 0x7f), *range(0xa0, 0x180), 0x218, 0x219, 0x21a, 0x21b, 0x192, 0x1e9e,
                 0x2010, 0x2011, 0x2012, 0x2013, 0x2014, 0x2018, 0x2019, 0x201a, 0x201c, 0x201d, 0x201e, 0x2020,
                 0x2022, 0x2026, 0x2030, 0x2032, 0x2039, 0x203a, 0x20ac, 0x2122, 0x2212, 0xfffd})
-# Saira has neither Greek nor Cyrillic.
+# Figtree has neither Greek nor Cyrillic: Manrope draws them.
 MORE = sorted({*range(0x370, 0x400), *range(0x400, 0x460), 0x490, 0x491})
-FONTS = [('title', 'SairaSemiCondensed-SemiBold.ttf', 28), ('head', 'SairaSemiCondensed-Medium.ttf', 19),
-         ('body', 'SairaSemiCondensed-SemiBold.ttf', 15), ('small', 'SairaSemiCondensed-Medium.ttf', 13)]
+FONTS = [('title', 'Figtree-ExtraBold.ttf', 27), ('head', 'Figtree-Bold.ttf', 18),
+         ('strong', 'Figtree-Bold.ttf', 14), ('body', 'Figtree-Medium.ttf', 14), ('small', 'Figtree-Medium.ttf', 12)]
 
 
 def swizzle(data, stride):
@@ -100,15 +103,15 @@ def bake_font(name, file, size):
     ascent, descent = font.getmetrics()
     upem = TTFont(path)['head'].unitsPerEm
     os2 = TTFont(path)['OS/2']
-    second = HERE / file.replace('Saira', 'SofiaSans')
+    second = HERE / file.replace('Figtree', 'Manrope')
     other = TTFont(second)
     match = size * (os2.sCapHeight / upem) / (other['OS/2'].sCapHeight / other['head'].unitsPerEm)
-    saira, sofia = font, ImageFont.truetype(str(second), match, layout_engine=ImageFont.Layout.BASIC)
+    figtree, manrope = font, ImageFont.truetype(str(second), match, layout_engine=ImageFont.Layout.BASIC)
     codes = codes + [c for c in MORE if c in other.getBestCmap()]
     codes.sort()
     images, info = {}, {}
     for c in codes:
-        font = saira if c in cmap else sofia
+        font = figtree if c in cmap else manrope
         x0, y0, x1, y1 = font.getbbox(chr(c), anchor='ls')
         exact = font.getlength(chr(c))
         if x1 > x0 and y1 > y0:
@@ -127,6 +130,8 @@ def bake_font(name, file, size):
             advance = round(metrics[cmap[c]][0] * size * 64 / upem)
         else:
             advance = round(more[other.getBestCmap()[c]][0] * match * 64 / other['head'].unitsPerEm)
+        if c in (0x20, 0xa0) and size < 16:     # whole pixels eat the thin spaces of small text
+            advance += round(size * 64 * .06)
         glyphs += struct.pack('<HHHHbbBB', c, u, v, advance, x0, y0, w, h)
     pairs = kerning(path, size, [c for c in codes if c in cmap])
     kern = b''.join(struct.pack('<HHhH', a, b, k, 0) for (a, b), k in sorted(pairs.items()))
@@ -137,288 +142,273 @@ def bake_font(name, file, size):
     (OUT / f'{name}.fnt').write_bytes(header + glyphs + kern + bytes(-len(header + glyphs + kern) % 16) + texels)
 
 
-def canvas(size, scale=8):
+def canvas(size, grid=16, scale=8):
+    """A drawing on a grid of 16 units, whatever its size in pixels."""
     im = Image.new('L', (size * scale, size * scale))
-    return im, ImageDraw.Draw(im), scale
+    k = size * scale / grid
+    return im, ImageDraw.Draw(im), lambda *v: [x * k for x in v], k
 
 
-def icon(size, draw):
-    im, d, s = canvas(size)
-    draw(d, lambda *v: [x * s for x in v], s)
+def shrink(im, size):
     return im.resize((size, size), Image.LANCZOS)
 
 
+# The mark Spotify asks for beside its content, from its own published shape.
+LOGO = ('M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101'
+        '-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44'
+        '-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 '
+        '10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18'
+        '-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z')
+
+
+def logo(size, scale=8):
+    pen = DecomposingRecordingPen({})
+    parse_path(LOGO, pen)
+    k, shapes, points = size * scale / 24, [], []
+    for name, args in pen.value:
+        if name == 'moveTo':
+            points = [args[0]]
+        elif name == 'lineTo':
+            points.append(args[0])
+        elif name == 'curveTo':
+            p0, (p1, p2, p3) = points[-1], args
+            for t in np.linspace(0, 1, 25)[1:]:
+                points.append(tuple((1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d
+                                    for a, b, c, d in zip(p0, p1, p2, p3)))
+        elif name in ('closePath', 'endPath'):
+            shapes.append(points)
+    out = Image.new('L', (size * scale, size * scale))
+    for shape in shapes:                                  # the waves are holes in the circle
+        one = Image.new('L', out.size)
+        ImageDraw.Draw(one).polygon([(x * k, y * k) for x, y in shape], 255)
+        out = ImageChops.difference(out, one)
+    return shrink(out, size)
+
+
 def icons():
-    """16 px icons on a 16-unit grid, stroke 1.6."""
-    def line(d, p, pts, w=1.6):
-        q = [tuple(p(*xy)) for xy in pts]
-        d.line(q, 255, round(p(w)[0]), joint='curve')
+    """Every icon, on a grid of 16 units, stroke 1.5, then the round shapes."""
+    def line(d, p, pts, w=1.5, ink=255):
+        d.line([tuple(p(*xy)) for xy in pts], ink, round(p(w)[0]), joint='curve')
         r = p(w / 2)[0]
-        for x, y in q:
-            d.ellipse((x - r, y - r, x + r, y + r), 255)
+        for x, y in (p(*xy) for xy in pts):
+            d.ellipse((x - r, y - r, x + r, y + r), ink)
 
-    def ring(d, p, cx, cy, r, w=1.6):
-        d.ellipse(p(cx - r - w / 2, cy - r - w / 2, cx + r + w / 2, cy + r + w / 2), 255)
-        d.ellipse(p(cx - r + w / 2, cy - r + w / 2, cx + r - w / 2, cy + r - w / 2), 0)
+    def ring(d, p, cx, cy, r, w=1.5, ink=255, hole=0):
+        d.ellipse(p(cx - r - w / 2, cy - r - w / 2, cx + r + w / 2, cy + r + w / 2), ink)
+        d.ellipse(p(cx - r + w / 2, cy - r + w / 2, cx + r - w / 2, cy + r - w / 2), hole)
 
-    def library(d, p, s):
-        line(d, p, [(2.4, 2.6), (2.4, 13.4)])
-        line(d, p, [(6.2, 2.6), (6.2, 13.4)])
-        line(d, p, [(9.8, 3.2), (13.4, 13.2)])
+    def poly(d, p, pts, ink=255):
+        d.polygon([tuple(p(*xy)) for xy in pts], ink)
 
-    def search(d, p, s):
-        ring(d, p, 6.8, 6.8, 4.3)
-        line(d, p, [(10.2, 10.2), (13.8, 13.8)])
+    house = [(8, 1.4), (14.2, 5), (14.2, 14.4), (1.8, 14.4), (1.8, 5)]
 
-    def queue(d, p, s):
-        line(d, p, [(2, 3.6), (13.8, 3.6)])
-        line(d, p, [(2, 8), (7.6, 8)])
-        line(d, p, [(2, 12.4), (7.6, 12.4)])
-        d.polygon([tuple(p(10.2, 7)), tuple(p(14.6, 10.2)), tuple(p(10.2, 13.4))], 255)
+    def home(d, p, k):
+        line(d, p, [(6.1, 14), (2.2, 14), (2.2, 5.3), (8, 2), (13.8, 5.3), (13.8, 14), (9.9, 14), (9.9, 9.8), (6.1, 9.8), (6.1, 14)], 1.4)
 
-    def settings(d, p, s):
-        for y, x in ((3.8, 10.6), (8, 5.2), (12.2, 9)):
-            line(d, p, [(1.8, y), (14.2, y)])
-            d.ellipse(p(x - 2.3, y - 2.3, x + 2.3, y + 2.3), 255)
-            d.ellipse(p(x - .9, y - .9, x + .9, y + .9), 0)
+    def home_on(d, p, k):
+        poly(d, p, house)
+        d.rectangle(p(6.2, 9.6, 9.8, 15), 0)
 
-    def cross(d, p, s):
-        line(d, p, [(3.6, 3.6), (12.4, 12.4)], 1.7)
-        line(d, p, [(12.4, 3.6), (3.6, 12.4)], 1.7)
+    def search(d, p, k):
+        ring(d, p, 7, 7, 5)
+        line(d, p, [(10.8, 10.8), (14.2, 14.2)])
 
-    def circle(d, p, s):
-        ring(d, p, 8, 8, 5, 1.7)
+    def library(d, p, k):
+        for x in (2.4, 6.4):
+            line(d, p, [(x, 2), (x, 14)], 1.6)
+        poly(d, p, [(9.6, 1.2), (14.8, 4.2), (14.8, 14.8), (9.6, 14.8)])
+        poly(d, p, [(11.2, 4), (13.2, 5.15), (13.2, 13.2), (11.2, 13.2)], 0)
 
-    def square(d, p, s):
-        line(d, p, [(3.6, 3.6), (12.4, 3.6), (12.4, 12.4), (3.6, 12.4), (3.6, 3.6)], 1.7)
+    def queue(d, p, k):
+        d.rounded_rectangle(p(1, 1.4, 15, 6.4), 2.5 * k, outline=255, width=round(1.5 * k))
+        for y in (9.8, 13.9):
+            line(d, p, [(1.7, y), (14.3, y)])
 
-    def triangle(d, p, s):
-        line(d, p, [(8, 2.9), (13.6, 12.4), (2.4, 12.4), (8, 2.9)], 1.7)
+    def settings(d, p, k):
+        for i in range(8):
+            a = i * math.pi / 4
+            line(d, p, [(8 + 4.6 * math.cos(a), 8 + 4.6 * math.sin(a)), (8 + 6.1 * math.cos(a), 8 + 6.1 * math.sin(a))], 2.5)
+        d.ellipse(p(2.7, 2.7, 13.3, 13.3), 255)
+        d.ellipse(p(4.1, 4.1, 11.9, 11.9), 0)
+        ring(d, p, 8, 8, 2.1, 1.4)
 
-    def key(letter):
-        def draw(d, p, s):
-            d.rounded_rectangle(p(1, 3, 15, 13.4), 3 * s, outline=255, width=round(1.4 * s))
-            f = ImageFont.truetype(str(HERE / 'SairaSemiCondensed-SemiBold.ttf'), round(9.4 * s))
-            d.text(p(8, 8.1), letter, 255, f, anchor='mm')
+    def play(d, p, k):
+        poly(d, p, [(3.4, 2), (13.6, 8), (3.4, 14)])
+        line(d, p, [(3.4, 2), (13.6, 8), (3.4, 14), (3.4, 2)], .8)
+
+    def pause(d, p, k):
+        d.rounded_rectangle(p(2.8, 2, 6.6, 14), .7 * k, 255)
+        d.rounded_rectangle(p(9.4, 2, 13.2, 14), .7 * k, 255)
+
+    def following(d, p, k):
+        poly(d, p, [(2.8, 2.2), (11.8, 7.8), (11.8, 8.2), (2.8, 13.8)])
+        line(d, p, [(2.8, 2.4), (11.8, 8), (2.8, 13.6), (2.8, 2.4)], .7)
+        d.rounded_rectangle(p(11.6, 1.9, 13.5, 14.1), .6 * k, 255)
+
+    def shuffle(d, p, k):
+        line(d, p, [(1.4, 4), (3.4, 4), (4.9, 4.8), (10.2, 11.2), (11.6, 12), (14, 12)], 1.4)
+        line(d, p, [(1.4, 12), (3.4, 12), (4.9, 11.2), (6, 9.9)], 1.4)
+        line(d, p, [(8.9, 6.4), (10.2, 4.8), (11.6, 4), (14, 4)], 1.4)
+        for y in (4, 12):
+            line(d, p, [(12, y - 2.4), (14.4, y), (12, y + 2.4)], 1.4)
+
+    def repeat(d, p, k):
+        d.rounded_rectangle(p(1, 3, 15, 12.6), 3.4 * k, outline=255, width=round(1.4 * k))
+        d.rectangle(p(5.2, 10.6, 10, 14), 0)
+        line(d, p, [(8.9, 9.2), (6.2, 11.9), (8.9, 14.6)], 1.4)
+
+    def repeat_one(d, p, k):
+        repeat(d, p, k)
+        d.ellipse(p(8.4, -1.2, 17.6, 8), 0)
+        d.ellipse(p(9.4, -.2, 16.6, 7), 255)
+        line(d, p, [(12.1, 2.5), (13.2, 1.8), (13.2, 5.2)], 1.2, 0)
+
+    def heart(d, p, k):
+        poly(d, p, [(8 + 6.6 * (math.sin(t) ** 3), 7.4 - .41 * (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)))
+                    for t in np.linspace(0, 2 * math.pi, 120)])
+
+    def note(d, p, k):
+        line(d, p, [(5.6, 12), (5.6, 2.6), (13.4, 1.5), (13.4, 10.6)], 1.4)
+        for x, y in ((3.8, 12.2), (11.6, 10.9)):
+            ring(d, p, x, y, 1.9, 1.4)
+
+    def person(d, p, k):
+        ring(d, p, 8, 4.8, 3, 1.5)
+        d.arc(p(1.9, 9.2, 14.1, 21.4), 180, 360, 255, round(1.5 * k))
+        line(d, p, [(2.6, 14.4), (13.4, 14.4)], 1.4)
+
+    def disc(d, p, k):
+        ring(d, p, 8, 8, 6.4, 1.4)
+        ring(d, p, 8, 8, 1.8, 1.4)
+
+    def device(d, p, k):
+        d.rounded_rectangle(p(.8, 2.4, 10.6, 10.4), 1.4 * k, outline=255, width=round(1.4 * k))
+        line(d, p, [(3, 13.4), (6.6, 13.4)], 1.4)
+        d.rounded_rectangle(p(7.6, 4.2, 15.6, 15), 1.6 * k, 0)
+        d.rounded_rectangle(p(8.6, 5.2, 15, 14.4), 1.3 * k, 255)
+        d.ellipse(p(10.1, 9, 13.5, 12.4), 0)
+        d.ellipse(p(11.1, 6.4, 12.5, 7.8), 0)
+
+    def pin(d, p, k):
+        poly(d, p, [(9.4, 1.2), (14.8, 6.6), (13.6, 7.4), (12.8, 7.2), (10, 10), (9.8, 12.6), (8.8, 13.4), (2.6, 7.2), (3.4, 6.2), (6, 6), (8.8, 3.2), (8.6, 2.4)])
+        line(d, p, [(5.6, 10.4), (2, 14)], 1.4)
+
+    def order(d, p, k):
+        for y in (3.4, 8, 12.6):
+            line(d, p, [(5.6, y), (14.4, y)], 1.4)
+            d.ellipse(p(1.2, y - .95, 3.1, y + .95), 255)
+
+    def expand(d, p, k):
+        line(d, p, [(9.8, 1.9), (14.1, 1.9), (14.1, 6.2)], 1.4)
+        line(d, p, [(14.1, 1.9), (9.6, 6.4)], 1.4)
+        line(d, p, [(6.2, 14.1), (1.9, 14.1), (1.9, 9.8)], 1.4)
+        line(d, p, [(1.9, 14.1), (6.4, 9.6)], 1.4)
+
+    def back(d, p, k):
+        line(d, p, [(10.6, 2.4), (5, 8), (10.6, 13.6)], 1.7)
+
+    def down(d, p, k):
+        line(d, p, [(2.4, 5.4), (8, 11), (13.6, 5.4)], 1.7)
+
+    # The console's buttons: a disc with the shape cut out of it.
+    def button(shape):
+        def draw(d, p, k):
+            d.ellipse(p(1, 1, 15, 15), 255)
+            shape(d, p)
         return draw
 
-    def play(d, p, s):
-        d.polygon([tuple(p(4, 2.4)), tuple(p(13.6, 8)), tuple(p(4, 13.6))], 255)
+    def cross(d, p):
+        line(d, p, [(5.3, 5.3), (10.7, 10.7)], 1.5, 0)
+        line(d, p, [(10.7, 5.3), (5.3, 10.7)], 1.5, 0)
 
-    def pause(d, p, s):
-        d.rounded_rectangle(p(3.6, 2.6, 6.8, 13.4), .7 * s, 255)
-        d.rounded_rectangle(p(9.2, 2.6, 12.4, 13.4), .7 * s, 255)
+    def circle(d, p):
+        ring(d, p, 8, 8, 3.2, 1.5, 0, 255)
 
-    def shuffle(d, p, s):
-        line(d, p, [(1.6, 4.4), (4.6, 4.4), (9.4, 11.6), (13.2, 11.6)], 1.5)
-        line(d, p, [(1.6, 11.6), (4.6, 11.6), (5.9, 9.7)], 1.5)
-        line(d, p, [(8.2, 6.2), (9.4, 4.4), (13.2, 4.4)], 1.5)
-        for y in (4.4, 11.6):
-            line(d, p, [(11.6, y - 2), (13.8, y), (11.6, y + 2)], 1.5)
+    def square(d, p):
+        line(d, p, [(5.2, 5.2), (10.8, 5.2), (10.8, 10.8), (5.2, 10.8), (5.2, 5.2)], 1.5, 0)
 
-    def repeat(d, p, s):
-        line(d, p, [(2.4, 7.6), (2.4, 4.6), (13, 4.6)], 1.5)
-        line(d, p, [(13.6, 8.4), (13.6, 11.4), (3, 11.4)], 1.5)
-        line(d, p, [(11.2, 2.4), (13.4, 4.6), (11.2, 6.8)], 1.5)
-        line(d, p, [(4.8, 9.2), (2.6, 11.4), (4.8, 13.6)], 1.5)
+    def triangle(d, p):
+        line(d, p, [(8, 4.2), (11.7, 10.3), (4.3, 10.3), (8, 4.2)], 1.4, 0)
 
-    def heart(d, p, s):
-        d.polygon([tuple(p(8 + 6.2 * (math.sin(t) ** 3), 7.4 - .385 * (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))))
-                   for t in np.linspace(0, 2 * math.pi, 120)], 255)
+    def key(letter):
+        def draw(d, p, k):
+            d.rounded_rectangle(p(1, 2.8, 15, 13.2), 3 * k, 255)
+            f = ImageFont.truetype(str(HERE / 'Figtree-Bold.ttf'), round(9.6 * k))
+            d.text(p(8, 8), letter, 0, f, anchor='mm')
+        return draw
 
-    def note(d, p, s):
-        d.ellipse(p(2.2, 10, 7, 14), 255)
-        line(d, p, [(6.2, 11.6), (6.2, 2.8), (12.6, 2)], 1.6)
-        d.ellipse(p(8.6, 9, 13.4, 13), 255)
-        line(d, p, [(12.6, 10.8), (12.6, 2)], 1.6)
+    def one(draw, size=16):
+        im, d, p, k = canvas(size)
+        draw(d, p, k)
+        return shrink(im, size)
 
-    def person(d, p, s):
-        d.ellipse(p(5, 1.8, 11, 7.8), 255)
-        d.pieslice(p(2, 9.2, 14, 21), 180, 360, 255)
+    def flip(im):
+        return im.transpose(Image.FLIP_LEFT_RIGHT)
 
-    def disc(d, p, s):
-        ring(d, p, 8, 8, 5.8, 1.5)
-        d.ellipse(p(6.4, 6.4, 9.6, 9.6), 255)
-
-    def folder(d, p, s):
-        d.rounded_rectangle(p(1.6, 4.4, 14.4, 13), 1.4 * s, 255)
-        d.rounded_rectangle(p(1.6, 2.8, 7.4, 7), 1.2 * s, 255)
-
-    def device(d, p, s):
-        d.rounded_rectangle(p(1, 4.4, 15, 11.8), 3 * s, outline=255, width=round(1.4 * s))
-        d.rectangle(p(4.6, 6.4, 11.4, 9.8), 255)
-
-    def check(d, p, s):
-        line(d, p, [(3, 8.6), (6.6, 12), (13.2, 4.4)], 1.9)
-
-    names = [library, search, queue, settings, cross, circle, square, triangle, key('L'), key('R'), play, pause,
-             shuffle, repeat, heart, note, person, disc, folder, device, check]
-    cell = Image.new('L', (256, 32))
-    for i, f in enumerate(names):
-        cell.paste(icon(16, f), (i % 16 * 16, i // 16 * 16))
-    # Discs of 16, 12, 8 and 4 px: the round corners. Then a plain white cell:
-    # filled rectangles share the icons' texture, so they need no state change.
-    for i, d in enumerate((16, 12, 8, 4)):
-        im, dr, k = canvas(16)
-        dr.ellipse((0, 0, d * k - 1, d * k - 1), 255)
-        cell.paste(im.resize((16, 16), Image.LANCZOS), (80 + i * 16, 16))
-    cell.paste(255, (240, 16, 256, 32))
-    cell.save('/tmp/icons.png')
-    a = np.rint((np.asarray(cell, np.float32) / 255) ** .85 * 15).astype(np.uint8)
+    images = dict(Home=one(home), HomeOn=one(home_on), Search=one(search), Library=one(library), Queue=one(queue), Settings=one(settings),
+                  Cross=one(button(cross)), Circle=one(button(circle)), Square=one(button(square)), Triangle=one(button(triangle)),
+                  KeyL=one(key('L')), KeyR=one(key('R')), Play=one(play), Pause=one(pause), Next=one(following), Previous=flip(one(following)),
+                  Shuffle=one(shuffle), Repeat=one(repeat), RepeatOne=one(repeat_one), Heart=one(heart), Note=one(note), Person=one(person),
+                  Disc=one(disc), Device=one(device), Pin=one(pin, 12), Order=one(order), Expand=one(expand), Back=one(back), Down=one(down),
+                  PlayBig=one(play, 22), PauseBig=one(pause, 22), NextBig=one(following, 24), PreviousBig=flip(one(following, 24)),
+                  ShuffleBig=one(shuffle, 20), RepeatBig=one(repeat, 20), RepeatOneBig=one(repeat_one, 20),
+                  HeartBig=one(heart, 40), NoteBig=one(note, 40), Logo=logo(20), LogoBig=logo(48))
+    names = list(images)
+    for r in RADII:
+        im, d, p, k = canvas(2 * r)
+        d.ellipse((0, 0, *(v - 1 for v in im.size)), 255)
+        images[r] = shrink(im, 2 * r)
+    # Filled rectangles share the icons' texture, so they need no state change.
+    images['white'] = Image.new('L', (6, 6), 255)
+    places, height = pack({str(k): v for k, v in images.items()}, 256)
+    assert height <= 256
+    sheet = Image.new('L', (256, height))
+    for name, im in images.items():
+        sheet.paste(im, places[str(name)])
+    sheet.save('/tmp/icons.png')
+    a = np.rint((np.asarray(sheet, np.float32) / 255) ** .85 * 15).astype(np.uint8)
     (OUT / 'icons.t4').write_bytes(swizzle((a[:, 0::2] | a[:, 1::2] << 4).tobytes(), 128))
 
-
-# The disc: a cover printed on a UMD-like disc in a clear shell. Geometry in
-# texels of a 256 px texture; the program draws every layer over the same square.
-RADIUS, HUB, HOLE = 108.0, 21.0, 8.0
-S = 3
-
-
-def grid():
-    n = 256 * S
-    y, x = np.mgrid[0:n, 0:n].astype(np.float32)
-    return (x + .5) / S - 128, (y + .5) / S - 128
-
-
-def cover(d):
-    """Antialiased coverage of a signed distance in texels."""
-    return np.clip(.5 - d * S, 0, 1)
-
-
-def down(rgb, a):
-    """Averages the supersampled image, colours weighted by their alpha."""
-    n = 256
-    rgb = np.broadcast_to(np.asarray(rgb, np.float32), a.shape + (3,)) if np.ndim(rgb) < 3 else rgb
-    pa = a.reshape(n, S, n, S).mean((1, 3))
-    prgb = (rgb * a[..., None]).reshape(n, S, n, S, 3).mean((1, 3)) / np.maximum(pa, 1e-6)[..., None]
-    return prgb, pa
-
-
-def over(base, rgb, a):
-    b_rgb, b_a = base
-    rgb = np.asarray(rgb, np.float32)
-    out_a = a + b_a * (1 - a)
-    out = (rgb * a[..., None] + b_rgb * (b_a * (1 - a))[..., None]) / np.maximum(out_a, 1e-6)[..., None]
-    return out, out_a
-
-
-def save(name, layer):
-    """256 colours with their alpha: 64 KB instead of 256 KB."""
-    rgb, a = down(*layer)
-    rng = np.random.default_rng(1)
-    px = np.concatenate([np.clip(rgb, 0, 1), np.clip(a, 0, 1)[..., None]], 2) * 255
-    im = np.clip(px + rng.uniform(-.5, .5, px.shape), 0, 255).round().astype(np.uint8)
-    im[im[..., 3] == 0] = 0
-    flat = im.reshape(-1, 4).astype(np.float32)
-    flat[:, :3] *= flat[:, 3:] / 255                    # what the eye sees is premultiplied
-    seen = np.unique(flat[flat[:, 3] > 0], axis=0)
-    centres = seen[rng.choice(len(seen), 255, replace=len(seen) < 255)]
-    sample = seen[rng.choice(len(seen), min(len(seen), 12000), replace=False)]
-    for _ in range(18):
-        near = ((sample[:, None] - centres[None]) ** 2).sum(2).argmin(1)
-        for k in range(255):
-            hit = sample[near == k]
-            if len(hit):
-                centres[k] = hit.mean(0)
-    centres = np.concatenate([np.zeros((1, 4), np.float32), centres])
-    index = np.concatenate([((part[:, None] - centres[None]) ** 2).sum(2).argmin(1) for part in np.array_split(flat, 64)])
-    colours = centres.copy()
-    colours[:, :3] = np.clip(colours[:, :3] * 255 / np.maximum(colours[:, 3:], 1), 0, 255)
-    table = colours.round().astype(np.uint8)
-    (OUT / f'{name}.t8').write_bytes(table.tobytes() + swizzle(index.astype(np.uint8).tobytes(), 256))
-    Image.fromarray(table[index].reshape(256, 256, 4)).save(f'/tmp/{name}.png')
-
-
-def layers():
-    """Shell, gloss and blank label, before they are reduced to 256 px."""
-    x, y = grid()
-    r = np.hypot(x, y)
-    angle = np.arctan2(y, x)
-    light = np.clip(.5 + .5 * np.cos(angle + math.radians(125)), 0, 1)      # from the upper left
-
-    # Shell: a circle that ends in a flat foot, as on a UMD.
-    foot = np.maximum(np.abs(x) - 84 - (y - 20) * -.10, np.abs(y - 62) - 58)
-    corner = np.hypot(np.maximum(np.abs(x) - 72, 0), np.maximum(y - 104, 0)) - 14
-    foot = np.where((np.abs(x) > 72) & (y > 104), corner, foot)
-    foot = np.where(y < 20, 1e3, foot)
-    d = np.minimum(r - 117.5, foot)
-    inside = cover(d)
-    face = inside * (.13 + .10 * light)
-    layer = (np.broadcast_to(np.float32([.86, .89, .96]), r.shape + (3,)), face)
-    rim = cover(np.abs(d + 1.1) - .9)
-    layer = over(layer, np.broadcast_to(np.float32([1, 1, 1]), r.shape + (3,)), rim * (.22 + .5 * light))
-    well = cover(np.abs(r - 111.5) - 1.1)
-    layer = over(layer, np.broadcast_to(np.float32([0, 0, 0]), r.shape + (3,)), well * .30)
-    for sx in (-1, 1):                                                       # two moulded notches
-        q = np.maximum(np.abs(x - sx * 82) - 5, np.abs(y - 98) - 5)
-        layer = over(layer, np.broadcast_to(np.float32([0, 0, 0]), r.shape + (3,)), cover(np.abs(q) - .8) * .35 * (d < -3))
-    shell = layer
-
-    # Gloss: what stays still while the label turns. Sheen, rim, hub and hole.
-    ring = cover(r - RADIUS)
-    fan = np.clip(np.cos(2 * (angle + math.radians(62))), 0, 1) ** 10
-    sheen = ring * fan * np.clip((r - HUB) / 60, 0, 1) * .20
-    layer = (np.broadcast_to(np.float32([1, 1, 1]), r.shape + (3,)), sheen)
-    layer = over(layer, np.broadcast_to(np.float32([0, 0, 0]), r.shape + (3,)), ring * np.clip((r - 98) / 10, 0, 1) ** 2 * .30)
-    layer = over(layer, np.broadcast_to(np.float32([1, 1, 1]), r.shape + (3,)), cover(np.abs(r - RADIUS + 1) - .7) * (.15 + .55 * light))
-    shadow = np.exp(-np.maximum(r - HUB, 0) / 4) * (r > HUB) * .45
-    layer = over(layer, np.broadcast_to(np.float32([0, 0, 0]), r.shape + (3,)), shadow)
-    steel = .56 + .30 * np.cos(2 * (angle + math.radians(125))) + .10 * np.cos(6 * angle + 1)
-    steel = np.clip(steel - .10 * (np.abs(r - 15) < 1.2), .12, .97)[..., None] * np.float32([.97, .98, 1.0])
-    layer = over(layer, steel, cover(r - HUB))
-    layer = over(layer, np.broadcast_to(np.float32([.05, .05, .06]), r.shape + (3,)), cover(r - HOLE))
-    layer = over(layer, np.broadcast_to(np.float32([1, 1, 1]), r.shape + (3,)), cover(np.abs(r - HOLE) - .6) * .5)
-    gloss = layer
-
-    # Blank label: bare metal with the colours a data side throws.
-    hue = (angle / math.pi * 2 + r / 80) % 1
-    tint = np.stack([.5 + .5 * np.cos(2 * math.pi * (hue + k)) for k in (0, .33, .67)], 2)
-    band = np.clip(np.cos(2 * (angle + math.radians(62))), 0, 1)[..., None] ** 3
-    metal = (.40 + .10 * light + .03 * np.sin(r * 1.1))[..., None] * np.float32([.94, .96, 1.0])
-    return shell, gloss, (np.clip(metal + band * (tint - .35) * .28, 0, 1), cover(r - RADIUS))
-
-
-def disc():
-    for name, layer in zip(('shell', 'gloss', 'blank'), layers()):
-        save(name, layer)
+    def cell(name):
+        return '{%d,%d,%d,%d}' % (*places[str(name)], *images[name].size)
+    u, v = places['white']
+    lines = ['#pragma once', '#include <cstdint>', '// Written by tools/ui/bake.py with assets/ui/icons.t4. Do not edit.', 'namespace Draw {',
+             'enum Icon { ' + ', '.join(names) + ' };', 'struct Cell { uint8_t u,v,w,h; };',
+             'constexpr Cell iconCells[]={' + ','.join(cell(n) for n in names) + '};',
+             '// Full discs: circles, and the corners of rounded rectangles.', 'struct DiscCell { int radius; Cell cell; };',
+             'constexpr DiscCell discCells[]={' + ','.join('{%d,%s}' % (r, cell(r)) for r in RADII) + '};',
+             f'constexpr int SheetHeight={1 << (height - 1).bit_length()},WhiteU={u + 1},WhiteV={v + 1};', '}']
+    (HERE.parents[1] / 'include/Sheet.h').write_text('\n'.join(lines) + '\n')
 
 
 def menu():
     """What the PSP's own menu shows: the icon, and the picture behind it."""
-    shell, gloss, blank = layers()
-    x, y = grid()
+    def ground(width, height, top, bottom):
+        t = np.linspace(0, 1, height)[:, None, None]
+        a = np.float32(top) * (1 - t) + np.float32(bottom) * t
+        a = np.broadcast_to(a, (height, width, 3)) + np.random.default_rng(1).uniform(-.5, .5, (height, width, 1))
+        return Image.fromarray(a.clip(0, 255).round().astype(np.uint8))
 
-    def picture(width, height, cx, cy, size, label, wash):
-        rgb, a = over(over(shell, *label), *gloss)
-        art = Image.fromarray((np.concatenate([rgb * a[..., None], a[..., None]], 2) * 255).clip(0, 255).round().astype(np.uint8), 'RGBa').convert('RGBA')
-        art = art.resize((size, size), Image.LANCZOS)
-        v, u = np.mgrid[0:height, 0:width].astype(np.float32)
-        u, v = u / width, v / height
-        base = (wash[0] * (1 - u)[..., None] + wash[1] * u[..., None]) * (1.15 - .75 * v)[..., None] + 14
-        base += np.random.default_rng(1).uniform(-.5, .5, base.shape[:2] + (1,))
-        out = Image.fromarray(base.clip(0, 255).round().astype(np.uint8)).convert('RGBA')
-        whole = Image.new('RGBA', out.size)
-        whole.paste(art, (cx - size // 2, cy - size // 2))
-        return Image.alpha_composite(out, whole).convert('RGB')
-
-    violet, plum = np.float32([58, 46, 92]), np.float32([96, 48, 78])
     XMB.mkdir(parents=True, exist_ok=True)
-    picture(480, 272, 486, 138, 279, blank, (violet * .8, plum * .8)).save(XMB / 'PIC1.PNG', optimize=True)
-    # Small, the disc needs a printed label: a sun over water.
-    label = np.empty(x.shape + (3,), np.float32)
-    t = ((y + 108) / 216)[..., None]
-    label[:] = np.float32([.98, .86, .66]) * (1 - t) + np.float32([.93, .60, .48]) * t
-    label = np.where((np.hypot(x - 34, y + 48) < 38)[..., None], np.float32([1, .96, .84]), label)
-    for level, colour in ((18, [.42, .70, .66]), (46, [.20, .52, .54]), (76, [.10, .34, .42])):
-        crest = level + 9 * np.sin(x / 23 + level) + 5 * np.sin(x / 11 + level * 2)
-        label = np.where((y > crest)[..., None], np.float32(colour), label)
-    picture(144, 80, 78, 44, 104, (label, blank[1]), (violet * 1.5, plum * 1.5)).save(XMB / 'ICON0.PNG', optimize=True)
+    green, white = (30, 215, 96), (255, 255, 255)
+    icon0 = ground(144, 80, (31, 31, 31), (18, 18, 18))
+    icon0.paste(green, (12, 20), logo(40))
+    d = ImageDraw.Draw(icon0)
+    for y, text, file, size, ink in ((40, 'spoti', 'Bold', 19, white), (60, 'PSP', 'ExtraBold', 19, green)):
+        d.text((61, y), text, ink, ImageFont.truetype(str(HERE / f'Figtree-{file}.ttf'), size), anchor='ls')
+    icon0.save(XMB / 'ICON0.PNG', optimize=True)
+    picture = ground(480, 272, (24, 74, 44), (18, 18, 18))
+    mark = logo(300)
+    picture.paste((30, 96, 56), (270, -6), mark.point(lambda v: v * 150 // 255))
+    picture.save(XMB / 'PIC1.PNG', optimize=True)
 
+
+RADII = (2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 22)
 
 if __name__ == '__main__':
     OUT.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor() as pool:
-        jobs = [pool.submit(bake_font, *f) for f in FONTS] + [pool.submit(icons), pool.submit(disc), pool.submit(menu)]
+        jobs = [pool.submit(bake_font, *f) for f in FONTS] + [pool.submit(icons), pool.submit(menu)]
         for job in jobs:
             job.result()
     for f in sorted(OUT.iterdir()):

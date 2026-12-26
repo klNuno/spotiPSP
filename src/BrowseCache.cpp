@@ -35,7 +35,7 @@ size_t metadataSize(const std::string &uri,const TrackMeta &m){
 }
 }
 const char *librarySortLabel(LibrarySort mode){
-    switch(mode){case LibrarySort::Ascending:return "A-Z";case LibrarySort::Descending:return "Z-A";case LibrarySort::Folder:return "Folder";default:return "Spotify order";}
+    switch(mode){case LibrarySort::Ascending:return "Alphabetical";case LibrarySort::Descending:return "Z to A";case LibrarySort::Folder:return "Folder";default:return "Custom order";}
 }
 void sortLibrary(std::vector<CatalogItem> &rows,LibrarySort mode){
     if(mode==LibrarySort::Spotify||rows.size()<2)return;
@@ -52,7 +52,7 @@ void sortLibrary(std::vector<CatalogItem> &rows,LibrarySort mode){
     rows=std::move(sorted);
 }
 const char *trackSortLabel(TrackSort mode){
-    switch(mode){case TrackSort::TitleAscending:return "Title A-Z";case TrackSort::TitleDescending:return "Title Z-A";case TrackSort::Artist:return "Artist A-Z";default:return "Spotify order";}
+    switch(mode){case TrackSort::TitleAscending:return "Title";case TrackSort::TitleDescending:return "Title, Z to A";case TrackSort::Artist:return "Artist";default:return "Custom order";}
 }
 void sortTracks(std::vector<CatalogItem> &rows,TrackSort mode){
     if(mode==TrackSort::Spotify){

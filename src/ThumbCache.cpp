@@ -10,7 +10,7 @@
 namespace ThumbCache {
 namespace {
 constexpr const char *Path="thumbs.bin";
-constexpr uint32_t Magic=0x31424854;            // "THB1"
+constexpr uint32_t Magic=0x32424854;            // "THB2"
 constexpr int Bytes=Pixels*3,Data=8+Count*4;
 struct { uint32_t magic,written,keys[Count]; } head;
 FILE *file=nullptr;bool opened=false;

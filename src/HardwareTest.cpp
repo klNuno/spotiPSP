@@ -1,8 +1,8 @@
 #include "HardwareTest.h"
-#include "Ambient.h"
 #include "Art.h"
 #include "Draw.h"
 #include "PspAudio.h"
+#include "Theme.h"
 #include "Utils.h"
 #include <CryptoMbedTLS.h>
 #include <TaskPriority.h>
@@ -13,6 +13,7 @@
 #include <psppower.h>
 #include <pspthreadman.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -21,8 +22,8 @@
 #include <vector>
 
 using Draw::Font;
+using namespace Theme;
 namespace {
-constexpr uint32_t Paper=0xfff9f2f5,Muted=0xffc0abb3,Dim=0xff947d85,Lilac=0xffffbbd2,Good=0xffb4dc73,Bad=0xff8585ff,Base=0xff1c1518;
 struct Line { std::string name,value; int verdict; };        // 1 good, -1 bad, 0 neither
 std::vector<Line> lines;
 std::string json,doing;
@@ -70,15 +71,16 @@ Decoded decode(const std::vector<uint8_t> &data){
 
 void frame(){
     Draw::begin();
-    Draw::rect(0,0,480,272,Base);
-    Draw::turned(Draw::disc(0),486,138,279,0);Draw::turned(Draw::disc(2),486,138,279,angle);Draw::turned(Draw::disc(1),486,138,279,0);
-    Draw::text(Font::Head,14,24,"Hardware test",Paper);
-    int y=48,first=std::max(0,int(lines.size())-10);
+    Draw::rect(0,0,480,272,Black);Draw::round(4,4,472,264,8,rgb(0x1e3264));Draw::gradient(4,16,472,150,rgb(0x1e3264),Base);Draw::rect(4,166,472,94,Base);Draw::round(4,244,472,24,8,Base);
+    Draw::icon(Draw::Logo,28,26,White);Draw::text(Font::Head,46,32,"Hardware test",White);
+    // While music plays the screen changes at every frame.
+    if(angle>0)for(int i=0;i<3;i++)Draw::circle(440+i*9,26,3,alpha(White,.3f+.7f*std::max(0.f,sinf(angle-i*.9f))));
+    int y=60,first=std::max(0,int(lines.size())-9);
     for(size_t i=first;i<lines.size();i++,y+=18){
-        Draw::text(Font::Body,14,y,lines[i].name,Muted,190);
-        Draw::text(Font::Body,206,y,lines[i].value,lines[i].verdict>0?Good:lines[i].verdict<0?Bad:Paper,150);
+        Draw::text(Font::Body,18,y,lines[i].name,Grey,220);
+        Draw::text(Font::Body,250,y,lines[i].value,lines[i].verdict>0?Green:lines[i].verdict<0?Red:White,210);
     }
-    if(!doing.empty())Draw::paragraph(Font::Body,14,std::min(y+8,236),326,doing,Lilac,2);
+    if(!doing.empty())Draw::paragraph(Font::Body,18,std::min(y+10,240),440,doing,White,2);
     Draw::end();
 }
 void show(const std::string &text){doing=text;frame();frame();}
@@ -162,7 +164,7 @@ void listening(bool ask){
     uint64_t start=nowMicros(),last=start;uint32_t worst=0,late=0,frames=0,cpu=0,ge=0;uint32_t lowest=~0u;
     constexpr unsigned Length=20;
     while(nowMicros()-start<Length*1000000ull){
-        angle+=.043f;frame();scePowerTick(PSP_POWER_TICK_ALL);
+        angle+=.08f;frame();scePowerTick(PSP_POWER_TICK_ALL);
         auto d=Draw::profile();cpu+=d.cpuUs;ge+=d.geUs;
         uint64_t t=nowMicros();uint32_t took=uint32_t(t-last);last=t;
         if(++frames>30){worst=std::max(worst,took);if(took>17500)late++;if(audio->bytes>Length*20000u)lowest=std::min(lowest,uint32_t(audio->buffered()));}
