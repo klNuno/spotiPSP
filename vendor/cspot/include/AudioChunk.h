@@ -29,6 +29,8 @@ public:
     std::vector<uint8_t> decryptedData;
     std::vector<uint8_t> audioKey;
     bool keepInMemory = false;
+    // steady_clock milliseconds of the request, to spot an unanswered one.
+    int64_t requestedAt = 0;
     pthread_mutex_t loadingMutex;
     std::mutex dataAccessMutex;
     uint32_t startPosition;

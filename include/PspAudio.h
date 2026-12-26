@@ -5,13 +5,29 @@
 #include <condition_variable>
 #include <array>
 class PspAudio : public AudioSink {
-    static constexpr size_t Capacity=256*1024;
+public:
+    // 512 KiB: about three seconds of 44.1 kHz stereo between the decoder and
+    // the output, enough to ride out a Wi-Fi stall or a list being parsed.
+    static constexpr size_t Capacity=512*1024;
+    static constexpr size_t Start=64*1024;
+    static constexpr size_t Frames=1024, Block=Frames*4;
+private:
     std::array<uint8_t,Capacity> ring{};
     size_t readAt=0,writeAt=0,used=0;
     std::mutex mutex;
     std::condition_variable cv;
     std::atomic<bool> paused{true};
     std::atomic<unsigned> generation{0};
+    std::atomic<int> gain{0x8000};
+    std::atomic<uint32_t> fed{0},heard{0};      // bytes, wrapping
+    std::atomic<bool> ending{false};
+    // Filling three seconds takes the CPU about half a second at 320 kbit/s.
+    // With Comfort buffered the decoder yields to the interface; under Low it
+    // passes in front again. The output thread decides, since a decoder that
+    // gets no time could not raise itself.
+    static constexpr size_t Comfort=192*1024, Low=96*1024;
+    int decoder=-1;bool ahead=false;
+    void decoderAhead(bool);
     static void *run(void*);
 public:
     std::atomic<uint32_t> blocks{0},underruns{0},bytes{0};
@@ -19,7 +35,16 @@ public:
     std::atomic<bool> buffering{false};
     PspAudio();
     void feedPCMFrames(const uint8_t*,size_t) override;
+    // Spotify's 0..65535 volume, applied by the console's mixer: the decoder's
+    // samples stay untouched.
+    void volumeChanged(uint16_t) override;
     void setPaused(bool);
     void flush();
+    // Nothing follows what is buffered: play it to the end without waiting for more.
+    void finish(){ending=true;}
+    // Position in the stream of the next byte to be buffered, and whether the
+    // listener has got there.
+    uint32_t mark() const {return fed;}
+    bool reached(uint32_t mark) const {return int32_t(mark-heard)<int32_t(Block);}
     size_t buffered(){std::lock_guard<std::mutex> g(mutex);return used;}
 };

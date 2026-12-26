@@ -15,7 +15,9 @@ jobs:
       - name: Check playlist sorting and bounded browsing caches
         run: sh tests/browse_cache.sh
       - name: Check PCM recovery after starvation
-        run: sh tests/psp_audio.sh
+        run: |
+          sh tests/psp_audio.sh
+          sh tests/psp_audio_output.sh
       - name: Check semaphore timeouts used by chunk waits
         run: sh tests/semaphore.sh
       - name: Install pairing test dependencies
@@ -27,6 +29,8 @@ jobs:
       - name: Check audio chunk boundaries and account API recovery
         run: |
           sh tests/audio_chunk.sh
+          sh tests/read_ahead.sh
+          sh tests/audio_stream.sh
           sh tests/api_retry.sh
       - name: Install pinned PSPDEV
         shell: bash

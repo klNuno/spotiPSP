@@ -1,6 +1,7 @@
 #include "AudioChunkManager.h"
 #include "BellUtils.h"
 #include "Logger.h"
+#include "TaskPriority.h"
 
 #ifdef SPOTIPSP_DEVKIT
 #include <atomic>
@@ -62,13 +63,14 @@ void AudioChunkManager::close() {
 }
 
 void AudioChunkManager::runTask() {
+    setTaskPriority(TaskPriority::Chunks);
     std::scoped_lock lock(this->runningMutex);
     this->isRunning = true;
     std::pair<std::vector<uint8_t>, bool> audioPair;
     while (isRunning) {
         if (this->audioChunkDataQueue.wtpop(audioPair, 100)) {
             std::scoped_lock lock(this->chunkMutex);
-            auto data = audioPair.first;
+            const auto &data = audioPair.first;
             auto failed = audioPair.second;
             uint16_t seqId = ntohs(extract<uint16_t>(data, 0));
 #ifdef SPOTIPSP_DEVKIT

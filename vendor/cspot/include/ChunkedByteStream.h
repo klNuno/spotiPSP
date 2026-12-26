@@ -15,6 +15,9 @@ private:
     // Spotify internal fileId
     std::vector<uint8_t> fileId;
 
+    // The head of the file, on its way
+    std::shared_ptr<AudioChunk> beginChunk;
+
     // Buffer for storing currently read chunks
     std::vector<std::shared_ptr<AudioChunk>> chunks;
 
@@ -52,6 +55,11 @@ private:
     std::shared_ptr<AudioChunk> requestChunk(uint16_t position);
 
     /**
+     * Keeps the chunks after the one being read on their way.
+     */
+    void requestAhead(size_t chunkIndex);
+
+    /**
      * Tries to read data from a given audio chunk.
      * @param buffer destination buffer
      * @param bytes number of bytes to read
@@ -64,7 +72,12 @@ public:
     ~ChunkedByteStream() {};
 
     /**
-     * Requests first chunk from the file, and then fills file information based on its header
+     * Asks for the head of the file, which holds its size. Does not wait.
+     */
+    void requestFileInformation();
+
+    /**
+     * Waits for the head of the file, then asks for its end and the rest of its first chunk.
      */
     void fetchFileInformation();
 
@@ -78,6 +91,7 @@ public:
      * Ends pending and future reads; used when the track is cancelled.
      */
     void abort();
+    bool isAborted() const { return aborted; }
 
     /**
      * Sets information about given spotify file, necessary for chunk request

@@ -26,7 +26,8 @@ enum class CSpotEventType {
     SEEK,
 	LOAD,
     PLAYBACK_START,
-    LOAD_FAILED
+    LOAD_FAILED,
+    QUEUE_END
 };
 
 struct CSpotEvent {
@@ -61,6 +62,8 @@ private:
     void handleFrame(std::vector<uint8_t> &data);
     void loadTrack(uint32_t position_ms = 0, bool isPaused = 0);
     void skipTo();
+    bool queueTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index);
+    void reportQueue();
 public:
     /**
      * @brief Drops the PCM already queued in the sink
@@ -76,6 +79,12 @@ public:
      * next part of its list. Repeat-all does not wrap such a queue.
      */
     std::function<void()> queueEnded = []() {};
+
+    /**
+     * @brief Another device sent its own queue: the tracks' gids, and the one
+     * that plays. Runs on the cspot thread.
+     */
+    std::function<void(std::vector<std::vector<uint8_t>>, uint32_t)> queueTaken = nullptr;
 
     SpircController(std::shared_ptr<MercuryManager> manager, std::string username, std::shared_ptr<AudioSink> audioSink);
     ~SpircController();
@@ -146,6 +155,13 @@ public:
      */
     void playTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index,
                     bool continues = false);
+
+    /**
+     * @brief Replaces the queue around the playing track, which goes on
+     *
+     * For shuffle, repeat and edits. The playing track is looked up in `uris`.
+     */
+    void updateQueue(const std::vector<std::string> &uris, const std::string &contextUri, bool continues);
 
     /**
      * @brief Seeks the current track and notifies spotify SPIRC

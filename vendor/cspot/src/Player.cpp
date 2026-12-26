@@ -1,10 +1,11 @@
 #include "Player.h"
 #include "Logger.h"
-#ifdef __PSP__
-#include <pspthreadman.h>
-#endif
+#include "TaskPriority.h"
 
 // #include <valgrind/memcheck.h>
+
+// ov_read returns at most one Vorbis block, 1024 frames at 44.1 kHz.
+static constexpr size_t PCM_BLOCK = 4096;
 
 Player::Player(std::shared_ptr<MercuryManager> manager, std::shared_ptr<AudioSink> audioSink): bell::Task("player", 10 * 1024, -2, 1)
 {
@@ -103,12 +104,10 @@ void Player::feedPCM(uint8_t *data, size_t len)
 
 void Player::runTask()
 {
-#ifdef __PSP__
-    // bell::Task ignores priorities off ESP32, so Tremor ran at the GUI's
-    // priority. Decode ahead of the GUI (0x20), below PCM output (0x18).
-    sceKernelChangeThreadPriority(0, 0x1C);
-#endif
-    uint8_t *pcmOut = (uint8_t *) malloc(4096 / 4);
+    // bell::Task ignores priorities off ESP32. The PCM output then lowers this
+    // one while its buffer is comfortable.
+    setTaskPriority(TaskPriority::Decode);
+    uint8_t *pcmOut = (uint8_t *) malloc(PCM_BLOCK);
     std::scoped_lock lock(this->runningMutex);
     this->isRunning = true;
     while (isRunning)
@@ -123,7 +122,7 @@ void Player::runTask()
             this->nextTrackMutex.unlock();
 
             try {
-                currentTrack->audioStream->startPlaybackLoop(pcmOut, 4096 / 4);
+                currentTrack->audioStream->startPlaybackLoop(pcmOut, PCM_BLOCK);
             } catch (const std::exception &e) {
                 CSPOT_LOG(error, "Audio stream failed: %s", e.what());
                 if (loadFailedCallback) loadFailedCallback(-1);
@@ -171,12 +170,9 @@ void Player::cancelCurrentTrack()
     currentTrackMutex.lock();
     if (currentTrack != nullptr)
     {
-        if (currentTrack->audioStream != nullptr && currentTrack->audioStream->isRunning)
+        if (currentTrack->audioStream != nullptr)
         {
-            currentTrack->audioStream->isRunning = false;
-            // A read waiting for a chunk would otherwise hold the skip.
-            if (currentTrack->audioStream->byteStream != nullptr)
-                currentTrack->audioStream->byteStream->abort();
+            currentTrack->audioStream->cancel();
         }
     }
     currentTrackMutex.unlock();

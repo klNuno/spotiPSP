@@ -1,4 +1,5 @@
 #include "PspAudio.h"
+#include <pspthreadman.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -16,11 +17,13 @@ bool start_pthread(void *(*fn)(void *),void *arg,size_t){worker=fn;argument=arg;
 void logLine(const char *,...){}
 void spotipsp_diagnostic(const char *){}
 int sceKernelDelayThread(unsigned){return 0;}
-int sceKernelChangeThreadPriority(int,int){return 0;}
+static int decoderPriority=0;
+int sceKernelChangeThreadPriority(int thread,int priority){if(thread==7)decoderPriority=priority;return 0;}
+int sceKernelGetThreadId(){return 7;}
 int sceAudioChReserve(int,int,int){return 0;}
 int sceAudioOutputBlocking(int,int,void *data){
     auto pcm=static_cast<uint8_t*>(data);
-    bool real=std::any_of(pcm,pcm+4096,[](uint8_t x){return x!=0;});
+    bool real=pcm[4095]!=0;   // the fade to silence ends in zeros
     outputs++;
     if(real){
         realOutputs++;
@@ -42,10 +45,11 @@ int main(){
     check(realOutputs==17&&gaps==2,"Buffering must resume after a complete refill");
     check(audio.rebufferings==1&&audio.underruns==2,"Rebuffer diagnostics must count the episode and silent output blocks");
     audio.flush();
-    std::vector<uint8_t> full(256*1024,1),block(4096,1);
+    std::vector<uint8_t> full(PspAudio::Capacity,1),block(4096,1);
     audio.feedPCMFrames(full.data(),full.size());
+    check(decoderPriority==0x24,"A full buffer must let the interface pass in front of the decoder");
     auto blocked=std::async(std::launch::async,[&]{audio.feedPCMFrames(block.data(),block.size());});
     check(blocked.wait_for(std::chrono::milliseconds(30))==std::future_status::timeout,"Producer must wait on a full ring");
-    audio.flush();blocked.get();check(audio.buffered()==0,"Flush must discard a blocked producer's obsolete PCM");
+    audio.flush();blocked.get();check(decoderPriority==0x1c,"An empty buffer must put the decoder back in front");check(audio.buffered()==0,"Flush must discard a blocked producer's obsolete PCM");
     std::puts("PASS audio: starvation rebuffering, diagnostics and blocked-producer flush");
 }

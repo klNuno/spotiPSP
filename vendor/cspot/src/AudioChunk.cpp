@@ -1,4 +1,5 @@
 #include "AudioChunk.h"
+#include <chrono>
 #include <stdexcept>
 
 std::vector<uint8_t> audioAESIV({0x72, 0xe0, 0x67, 0xfb, 0xdd, 0xcb, 0xcf, 0x77, 0xeb, 0xe8, 0xbc, 0x64, 0x3f, 0x63, 0x0d, 0x93});
@@ -10,9 +11,14 @@ AudioChunk::AudioChunk(uint16_t seqId, std::vector<uint8_t> &audioKey, uint32_t 
     this->audioKey = audioKey;
     this->startPosition = startPosition;
     this->endPosition = predictedEndPosition;
-    this->decryptedData = std::vector<uint8_t>();
+    // Growing packet by packet copied each chunk about five times and left holes
+    // in the heap of a 64 MB console.
+    if (predictedEndPosition > startPosition && predictedEndPosition - startPosition <= 256 * 1024)
+        this->decryptedData.reserve(predictedEndPosition - startPosition);
     this->isHeaderFileSizeLoadedSemaphore = std::make_unique<WrappedSemaphore>(5);
     this->isLoadedSemaphore = std::make_unique<WrappedSemaphore>(5);
+    this->requestedAt = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 AudioChunk::~AudioChunk()

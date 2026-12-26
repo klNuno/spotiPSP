@@ -21,6 +21,9 @@ SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
             queueEnded();   // the app sends the next part of a long list
         } else if (repeatQueue) {
             loadTrack();
+        } else {
+            sendEvent(CSpotEventType::QUEUE_END);
+            notify();
         }
     };
 
@@ -120,12 +123,19 @@ void SpircController::skipTo() {
 
 void SpircController::nextSong() {
     skipTo();
-    if (state->nextTrack()) {
+    // "Repeat this track" holds at its end, not against a skip.
+    bool repeatTrack = state->innerFrame.state.repeat;
+    state->setRepeat(false);
+    bool more = state->nextTrack();
+    state->setRepeat(repeatTrack);
+    if (more) {
         loadTrack();
     } else if (queueContinues) {
         queueEnded();
     } else if (repeatQueue) {
         loadTrack();
+    } else {
+        sendEvent(CSpotEventType::QUEUE_END);
     }
     notify();
 }
@@ -225,6 +235,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
         loadTrack(state->remoteFrame.state.position_ms,
                   state->remoteFrame.state.status != PlayStatus_kPlayStatusPlay);
         state->updatePositionMs(state->remoteFrame.state.position_ms);
+        reportQueue();
 
         this->notify();
         break;
@@ -232,12 +243,15 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
     case MessageType_kMessageTypeReplace: {
         CSPOT_LOG(debug, "Got replace frame!");
         state->updateTracks();
+        queueContinues = false;
+        reportQueue();
         this->notify();
         break;
     }
     case MessageType_kMessageTypeShuffle: {
         CSPOT_LOG(debug, "Got shuffle frame");
         state->setShuffle(state->remoteFrame.state.shuffle);
+        reportQueue();
         this->notify();
         break;
     }
@@ -276,10 +290,19 @@ static std::vector<uint8_t> trackGid(const std::string &uri) {
     return gid;
 }
 
-void SpircController::playTracks(const std::vector<std::string> &uris,
-                                 const std::string &contextUri, uint32_t index,
-                                 bool continues) {
-    queueContinues = continues;
+void SpircController::reportQueue() {
+    if (!queueTaken) return;
+    std::vector<std::vector<uint8_t>> gids;
+    auto &s = state->innerFrame.state;
+    for (pb_size_t i = 0; i < s.track_count; i++) {
+        auto gid = s.track[i].gid;
+        gids.push_back(gid ? std::vector<uint8_t>(gid->bytes, gid->bytes + gid->size) : std::vector<uint8_t>());
+    }
+    queueTaken(std::move(gids), s.playing_track_index);
+}
+
+bool SpircController::queueTracks(const std::vector<std::string> &uris,
+                                  const std::string &contextUri, uint32_t index) {
     std::vector<std::pair<std::string, std::vector<uint8_t>>> tracks;
     uint32_t start = 0;
     for (size_t i = 0; i < uris.size(); i++) {
@@ -289,8 +312,8 @@ void SpircController::playTracks(const std::vector<std::string> &uris,
         tracks.push_back({uris[i], gid});
     }
     if (tracks.empty()) {
-        CSPOT_LOG(error, "playTracks: no playable track");
-        return;
+        CSPOT_LOG(error, "queue: no playable track");
+        return false;
     }
 
     // Build the queue in remoteFrame and let updateTracks copy it, the same
@@ -312,7 +335,30 @@ void SpircController::playTracks(const std::vector<std::string> &uris,
     rs.context_uri = strdup(contextUri.c_str());
     rs.has_playing_track_index = true;
     rs.playing_track_index = start;
+    return true;
+}
 
+void SpircController::updateQueue(const std::vector<std::string> &uris,
+                                  const std::string &contextUri, bool continues) {
+    auto &s = state->innerFrame.state;
+    if (s.track_count == 0 || s.playing_track_index >= s.track_count) return;
+    auto playing = s.track[s.playing_track_index].gid;
+    uint32_t index = 0;
+    for (size_t i = 0; playing && i < uris.size(); i++) {
+        auto gid = trackGid(uris[i]);
+        if (gid.size() == playing->size && memcmp(gid.data(), playing->bytes, gid.size()) == 0) { index = i; break; }
+    }
+    if (!queueTracks(uris, contextUri, index)) return;
+    queueContinues = continues;
+    state->updateTracks();
+    notify();
+}
+
+void SpircController::playTracks(const std::vector<std::string> &uris,
+                                 const std::string &contextUri, uint32_t index,
+                                 bool continues) {
+    if (!queueTracks(uris, contextUri, index)) return;
+    queueContinues = continues;
     state->setActive(true);
     skipTo();
     state->updateTracks();

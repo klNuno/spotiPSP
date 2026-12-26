@@ -1,3 +1,4 @@
+#include "TaskPriority.h"
 #include "MercuryManager.h"
 #include <iostream>
 #include "Logger.h"
@@ -132,10 +133,11 @@ std::shared_ptr<AudioChunk> MercuryManager::fetchAudioChunk(std::vector<uint8_t>
     uint16_t sequence = this->audioChunkSequence;
     this->audioChunkSequence += 1;
     auto chunk = this->audioChunkManager->registerNewChunk(sequence, audioKey, startPos, endPos);
-    this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_CHUNK_REQUEST_COMMAND), buffer);
 
-    // Used for broken connection detection
+    // Used for broken connection detection. Set before sending: an answer that
+    // came first was forgotten, and the link was dropped for its silence.
     this->lastRequestTimestamp = this->timeProvider->getSyncedTimestamp();
+    this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_CHUNK_REQUEST_COMMAND), buffer);
     return chunk;
 }
 
@@ -196,6 +198,7 @@ bool MercuryManager::dropLink(bool writeOnly)
 
 void MercuryManager::runTask()
 {
+    setTaskPriority(TaskPriority::Receive);
     std::scoped_lock lock(this->runningMutex);
     // Listen for mercury replies and handle them accordingly
     isRunning = true;

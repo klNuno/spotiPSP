@@ -7,6 +7,7 @@
 #include <array>
 #include <unistd.h>
 #include <atomic>
+#include <functional>
 #include "ivorbisfile.h"
 #include "MercuryManager.h"
 #include "AudioSink.h"
@@ -59,6 +60,8 @@ public:
     std::vector<uint8_t> read(size_t bytes);
     void seekMs(uint32_t positionMs);
     void seek(size_t pos, Whence whence);
+    /** Ends the playback loop, now or as soon as it starts. The song does not count as finished. */
+    void cancel();
     void startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len);
 };
 

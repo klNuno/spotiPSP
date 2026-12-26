@@ -64,7 +64,9 @@ ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<
 
     this->byteStream = std::make_shared<ChunkedByteStream>(manager);
     this->byteStream->setFileInfo(fileId, audioKey);
-    this->byteStream->fetchFileInformation();
+    // Only asks. The answer is awaited in the playback loop: this constructor
+    // runs on the thread that handles the buttons and Connect.
+    this->byteStream->requestFileInformation();
     vorbisFile = { };
     vorbisCallbacks =
         {
@@ -73,6 +75,14 @@ ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<
             (decltype(ov_callbacks::close_func)) & vorbisCloseCb,
             (decltype(ov_callbacks::tell_func)) & vorbisTellCb,
         };
+}
+
+// In this order: the loop checks for an abort after it sets isRunning, so a
+// cancel is never lost, even one that arrives before the loop starts.
+void ChunkedAudioStream::cancel()
+{
+    byteStream->abort();
+    isRunning = false;
 }
 
 void ChunkedAudioStream::seekMs(uint32_t positionMs)
@@ -94,8 +104,10 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
 #endif
     try {
         isRunning = true;
+        if (byteStream->isAborted()) isRunning = false;
 
         byteStream->setEnableLoadAhead(false);
+        byteStream->fetchFileInformation();
         int32_t r = ov_open_callbacks(this, &vorbisFile, NULL, 0, vorbisCallbacks);
     #ifdef __PSP__
         spotipsp_diagnostic("decoder open end");
@@ -171,7 +183,8 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
         CSPOT_LOG(debug, "Track finished");
         finished = true;
 
-        if (eof)
+        // A read cut short by a skip looks like the end of the song.
+        if (eof && !byteStream->isAborted())
         {
             this->streamFinishedCallback();
         }

@@ -46,14 +46,15 @@ SpotifyTrack::~SpotifyTrack()
 // empty fileId used to stall playback with no error.
 static int pickAudioFile(const AudioFile *files, pb_size_t count, AudioFormat want)
 {
-    const AudioFormat order[] = {want,
-                                 AudioFormat_OGG_VORBIS_160, AudioFormat_OGG_VORBIS_96};
+    const AudioFormat order[] = {want, AudioFormat_OGG_VORBIS_160,
+                                 AudioFormat_OGG_VORBIS_96, AudioFormat_OGG_VORBIS_320};
+    auto rate = [](AudioFormat f) { return f == AudioFormat_OGG_VORBIS_96 ? 96 : f == AudioFormat_OGG_VORBIS_160 ? 160 : 320; };
     for (AudioFormat f : order)
     {
         for (int x = 0; x < count; x++)
         {
             if (files[x].format == f){
-                CSPOT_LOG(info,"audio bitrate requested=%d selected=%d",want==AudioFormat_OGG_VORBIS_96?96:160,f==AudioFormat_OGG_VORBIS_96?96:160);
+                CSPOT_LOG(info,"audio bitrate requested=%d selected=%d",rate(want),rate(f));
                 return x;
             }
         }
