@@ -114,7 +114,7 @@ void Runtime::transport(const std::string &action,int value){
     }
     if(action=="skip_next"){next();return;}
     uint32_t end;
-    if(action=="seek_to"&&tail(end)){
+    if(action=="seek_to"&&(ended||tail(end))){
         command([value,paused=model.snapshot().paused](SpircController &p){p.seekPrevious(value,paused);});return;
     }
     command([action,value](SpircController &p){
@@ -252,7 +252,7 @@ void *Runtime::run(void *arg){
         case CSpotEventType::LOAD_FAILED:
             if(auto code=std::get_if<int>(&e.data)){
                 logLine("playback load failed code=%d",*code);
-                r.whenHeard([&r,text=*code<0?std::string("Audio stream failed. Select a track to retry."):"Audio key refused ("+std::to_string(*code)+"). Select a track to retry."]{r.model.setLoading(false);r.model.setError(text);});
+                r.whenHeard([&r,text=*code<0?std::string("Audio stream failed. Press Start to retry."):"Audio key refused ("+std::to_string(*code)+"). Press Start to retry."]{r.model.setLoading(false);r.model.setError(text);});
             }break;
         default:break;
         }

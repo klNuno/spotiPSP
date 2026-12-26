@@ -24,14 +24,15 @@ template <class T> static void until(T ready, const char *message) {
 static std::string song(int n) { std::string id(22, '0'); id[20] = '0' + n / 10; id[21] = '0' + n % 10; return "spotify:track:" + id; }
 static int number(const std::vector<uint8_t> &gid) { int v = gid[14] * 256 + gid[15]; return v / 62 * 10 + v % 62; }
 
-static int flushes = 0, ends = 0;
+static int flushes = 0, ends = 0, failures = 0;
 static Stream *hear(int n) {
     SpotifyTrack *track = nullptr;
     until([&] { track = SpotifyTrack::newest.exchange(nullptr); return track; }, "a song is asked for");
     check(number(track->gid) == n, "the right song is asked for");
     track->key();
-    until([&] { Stream *s = Stream::playing; return s && number(s->gid) == n; }, "the song starts");
-    return Stream::playing;
+    Stream *stream = track->audioStream.get();
+    until([&] { return Stream::playing == stream; }, "the song starts");
+    return stream;
 }
 
 int main() {
@@ -42,7 +43,7 @@ int main() {
     std::atomic<bool> queueEnded{false};
     player.flushAudio = [] { flushes++; };
     player.queueEnded = [&] { queueEnded = true; };
-    player.setEventHandler([](CSpotEvent &e) { if (e.eventType == CSpotEventType::QUEUE_END) ends++; });
+    player.setEventHandler([](CSpotEvent &e) { if (e.eventType == CSpotEventType::QUEUE_END) ends++; if (e.eventType == CSpotEventType::LOAD_FAILED) failures++; });
 
     player.playTracks({song(1), song(2)}, "", 0, true);
     check(flushes == 1, "choosing a song stops the one before");
@@ -68,6 +69,31 @@ int main() {
     again = hear(5);
     check(again->startMs == 2000, "also at the end of the queue");
 
+    again->ended = true;
+    until([] { return ends == 2; }, "the end again");
+    player.setPause(false);
+    hear(3);
+
+    // R on the last song leaves it on the screen: a jump goes there.
+    player.nextSong();
+    hear(4);
+    player.nextSong();
+    hear(5);
+    player.nextSong();
+    check(ends == 3, "next on the last song ends the queue");
+    player.seekPrevious(3000, true);
+    again = hear(5);
+    check(again->startMs == 3000 && again->isPaused, "a jump after the end stays on the song shown");
+    player.playTracks({song(3), song(4), song(5)}, "", 0);
+    hear(3);
+
+    // Play after a refused key asks for the same song again.
+    player.nextSong();
+    SpotifyTrack::newest.exchange(nullptr)->failedTrackCallback(2);
+    check(failures == 1, "a refused key is announced");
+    player.playToggle();
+    check(!hear(4)->isPaused, "play tries the same song again");
+
     // Keys arrive while the player looks for its next song, and are overtaken.
     for (int round = 0; round < 20000; round++) {
         player.nextSong();
@@ -80,7 +106,7 @@ int main() {
             check(!stream->cancelled, "the last song asked for keeps playing");
         }
     }
-    std::puts("PASS player: list parts without a cut, jump back at the end of a song, 20000 skips");
+    std::puts("PASS player: list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips");
     std::fflush(stdout);
     std::_Exit(0);
 }

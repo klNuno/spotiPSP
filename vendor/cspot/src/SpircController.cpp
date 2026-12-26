@@ -23,6 +23,7 @@ SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
         } else if (repeatQueue) {
             loadTrack();
         } else {
+            stopped = true;
             sendEvent(CSpotEventType::QUEUE_END);
             notify();
         }
@@ -34,6 +35,7 @@ SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
         pausedWhileLoading = true;
         flushAudio();
         setPause(true);
+        stopped = true;
         sendEvent(CSpotEventType::LOAD_FAILED, code);
     };
     subscribe();
@@ -62,6 +64,11 @@ void SpircController::setPause(bool isPaused, bool notifyPlayer) {
     // Playing again after yieldPlayback: claim the active slot back, so Spotify
     // stops the device that took it.
     if (!isPaused && !state->isActive()) state->setActive(true);
+    if (!isPaused && stopped) {
+        loadTrack();
+        notify();
+        return;
+    }
     sendEvent(CSpotEventType::PLAY_PAUSE, isPaused);
     if (isPaused) {
         CSPOT_LOG(debug, "External pause command");
@@ -127,6 +134,7 @@ void SpircController::nextSong() {
     // "Repeat this track" holds at its end, not against a skip.
     bool repeatTrack = state->innerFrame.state.repeat;
     state->setRepeat(false);
+    int left = state->innerFrame.state.playing_track_index;
     bool more = state->nextTrack();
     state->setRepeat(repeatTrack);
     if (more) {
@@ -136,6 +144,8 @@ void SpircController::nextSong() {
     } else if (repeatQueue) {
         loadTrack();
     } else {
+        previousIndex = left;   // still the song shown
+        stopped = true;
         sendEvent(CSpotEventType::QUEUE_END);
     }
     notify();
@@ -415,6 +425,7 @@ void SpircController::loadTrack(uint32_t position_ms, bool isPaused) {
     sendEvent(CSpotEventType::LOAD, (int) position_ms);
     state->setPlaybackState(PlaybackState::Loading);
     pausedWhileLoading = false;
+    stopped = false;
     loading = true;
     loadPositionMs = position_ms;
     loadPaused = isPaused;

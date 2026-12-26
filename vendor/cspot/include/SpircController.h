@@ -44,11 +44,12 @@ private:
     bool firstFrame = true;
     bool repeatQueue = false;
     bool queueContinues = false;   // the app has more of the list after this queue
-    std::atomic<int> previousIndex{-1};   // last song played to its end, -1 once its queue is replaced
+    std::atomic<int> previousIndex{-1};   // last song heard to its end, or left at the end of the queue; -1 once the queue is replaced
     // PlayerState reports "paused" for every loading track, so a toggle during a
     // load reads these instead, and a pause asked then holds once it loads.
     std::atomic<bool> loading{false};
     std::atomic<bool> pausedWhileLoading{false};
+    std::atomic<bool> stopped{false};   // the queue ended or its song failed: play loads the current one
     uint32_t loadPositionMs = 0;   // arguments of the running load, for reloadAfterReconnect
     bool loadPaused = false;
     std::unique_ptr<Player> player;
