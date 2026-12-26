@@ -15,7 +15,9 @@ int spclient_get(const char *url, const std::string &bearer, uint8_t **out,
     long *status = nullptr, const char *accept = nullptr,
     const std::string *body = nullptr, const char *contentType = nullptr);
 int image_get(const char *url, uint8_t **out);
+// Joins the Wi-Fi of the first saved connection unless it already has it.
 bool init_network();
+bool network_up();
 void logLine(const char *format, ...);
 // Writes buffered log lines now; called before exit.
 void logFlush();

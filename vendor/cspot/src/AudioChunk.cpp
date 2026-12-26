@@ -17,8 +17,15 @@ AudioChunk::AudioChunk(uint16_t seqId, std::vector<uint8_t> &audioKey, uint32_t 
         this->decryptedData.reserve(predictedEndPosition - startPosition);
     this->isHeaderFileSizeLoadedSemaphore = std::make_unique<WrappedSemaphore>(5);
     this->isLoadedSemaphore = std::make_unique<WrappedSemaphore>(5);
-    this->requestedAt = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
+    this->heardAt = clockMs();
+}
+
+std::atomic<uint32_t> AudioChunk::linkHeardAt{0};
+
+uint32_t AudioChunk::clockMs()
+{
+    return uint32_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
 AudioChunk::~AudioChunk()
@@ -27,7 +34,7 @@ AudioChunk::~AudioChunk()
 
 void AudioChunk::appendData(const std::vector<uint8_t> &data)
 {
-    //if (this == nullptr) return;
+    this->heardAt = clockMs();
     this->decryptedData.insert(this->decryptedData.end(), data.begin(), data.end());
 }
 

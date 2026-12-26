@@ -11,6 +11,7 @@
 #include <SpircController.h>
 #include <cJSON.h>
 #include <malloc.h>
+#include <pspnet_apctl.h>
 #include <pspkernel.h>
 #include <algorithm>
 #include <cstdio>
@@ -100,12 +101,20 @@ CatalogItem itemOf(cJSON *j,const std::string &uri){
 }
 }
 unsigned Devkit::takeButtons(){return std::exchange(buttons,0);}
-// fetch.flag: one address per line, the outcome of each in the log.
+// fetch.flag: one address per line, the outcome of each in the log. "wifi-off"
+// loses the Wi-Fi as a sleep does, then joins it again.
 void Devkit::fetch(){
     FILE *f=fopen("fetch.flag","rb");if(!f)return;
     char line[256];init_network();
     while(fgets(line,sizeof(line),f)){
-        line[strcspn(line,"\r\n")]=0;uint8_t *body=nullptr;long status=0;uint64_t t=nowMicros();
+        line[strcspn(line,"\r\n")]=0;
+        if(!strcmp(line,"wifi-off")){
+            sceNetApctlDisconnect();
+            for(int i=0;i<50&&network_up();i++)sceKernelDelayThread(100000);
+            bool lost=!network_up();
+            logLine("wifi-off lost=%d joined=%d",lost,init_network());continue;
+        }
+        uint8_t *body=nullptr;long status=0;uint64_t t=nowMicros();
         int n=download(line,&body,"GET","",{},&status);free(body);
         logLine("fetch %s status=%ld bytes=%d ms=%u",line,status,n,unsigned((nowMicros()-t)/1000));
     }

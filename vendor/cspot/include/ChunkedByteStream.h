@@ -36,7 +36,12 @@ private:
     std::shared_ptr<MercuryManager> mercuryManager;
 
     /**
-     * Waits for a chunk to load or fail. Returns false on timeout or abort.
+     * Whether the answer to this request will not come: silence, or a later one complete.
+     */
+    bool isLost(const AudioChunk &chunk);
+
+    /**
+     * Waits for a chunk to load or fail. Returns false when it is lost, or on abort.
      */
     bool waitForChunk(const std::shared_ptr<AudioChunk> &chunk);
 

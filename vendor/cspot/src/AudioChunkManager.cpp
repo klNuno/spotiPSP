@@ -38,6 +38,7 @@ AudioChunkManager::registerNewChunk(uint16_t seqId,
 }
 void AudioChunkManager::handleChunkData(std::vector<uint8_t> &data,
                                         bool failed) {
+    AudioChunk::linkHeardAt = AudioChunk::clockMs();
     auto audioPair = std::pair(data, failed);
     audioChunkDataQueue.push(audioPair);
 }

@@ -1,5 +1,6 @@
 """Offline: the program accepts a server signed by its root store, and refuses
-an unknown authority, another name and an expired certificate.
+an unknown authority, another name and an expired certificate. A connection is
+kept for the next request, but not across a loss of the Wi-Fi.
 
     PPSSPP_HEADLESS=... python3 tools/check_tls.py        (needs a dev build and openssl)
 """
@@ -31,10 +32,14 @@ def certificates(folder):
     return 'good', 'unknown', 'wrongname', 'expired'
 
 
+clients = []
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
 
     def do_GET(self):
+        clients.append(self.client_address[1])
         self.send_response(200)
         self.send_header('Content-Length', '5')
         self.end_headers()
@@ -64,13 +69,16 @@ def main():
         shutil.copytree(ROOT / 'assets', eboot.parent / 'assets')
         with open(eboot.parent / 'assets/cacert.pem', 'a') as store:
             store.write('\n' + (folder / 'known.pem').read_text())
-        urls = '\n'.join(f'https://localhost:{ports[n]}/{n}' for n in (*names, 'good'))
+        good = f'https://localhost:{ports["good"]}/good'
+        urls = '\n'.join([*(f'https://localhost:{ports[n]}/{n}' for n in names), good, good, 'wifi-off', good])
         game = psp.run(eboot, app, 8, flags=[f'fetch={urls}\n', 'ui-demo=library'], timeout=30, realtime=True, network=True)
     log = (game / 'spotipsp.log').read_text()
-    print('\n'.join(line for line in log.splitlines() if re.search('certificates|fetch|transport|HTTP', line)))
+    print('\n'.join(line for line in log.splitlines() if re.search('certificates|fetch|transport|HTTP|wifi', line)))
     status = re.findall(r'fetch \S+/(\w+) status=(\d+)', log)
-    assert status == [('good', '200'), ('unknown', '0'), ('wrongname', '0'), ('expired', '0'), ('good', '200')], status
-    print('PASS TLS: known root accepted; unknown authority, wrong name and expired certificate refused')
+    assert status == [('good', '200'), ('unknown', '0'), ('wrongname', '0'), ('expired', '0')] + [('good', '200')] * 3, status
+    assert 'wifi-off lost=1 joined=1' in log, 'the Wi-Fi is joined again'
+    assert clients[-3] == clients[-2] != clients[-1], f'one connection kept, a new one after the Wi-Fi came back: {clients}'
+    print('PASS TLS: known root accepted; unknown authority, wrong name and expired certificate refused; new connection after a Wi-Fi loss')
 
 
 if __name__ == '__main__':

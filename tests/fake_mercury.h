@@ -1,5 +1,6 @@
 // Stands in for vendor/cspot/include/MercuryManager.h: serves one encrypted
-// file from memory, 10 ms per chunk, and can lose an answer.
+// file from memory, 10 ms per chunk or in order over a slow link, and can lose
+// an answer.
 #pragma once
 #include "AudioChunk.h"
 #include <chrono>
@@ -19,6 +20,8 @@ public:
     int64_t loseStart = -1;
     bool loseForever = false;
     int lost = 0, mostAhead = 0;
+    int slowMs = 0;   // per 128 KB; 0: every answer takes 10 ms
+    std::chrono::steady_clock::time_point linkFree;
     static std::vector<uint8_t> noise(size_t size) {
         std::vector<uint8_t> bytes(size);
         for (size_t i = 0; i < size; i++) bytes[i] = uint8_t(i * 7 + i / 251);
@@ -40,12 +43,22 @@ public:
         counts[start * 4]++;
         if (int64_t(start) * 4 == loseStart) { if (!loseForever) loseStart = -1; lost++; return chunk; }
         if (size_t(start) * 4 >= encrypted.size()) return chunk;   // the server does not answer either
-        replies.emplace_back([this, chunk, start] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        auto begin = std::max(linkFree, std::chrono::steady_clock::now());
+        size_t stop = std::min(size_t(end) * 4, encrypted.size());
+        const int packets = 16;
+        auto step = std::chrono::microseconds(slowMs ? int64_t(slowMs) * 1000 * (stop - start * 4) / AUDIO_CHUNK_SIZE / packets : 10000);
+        if (slowMs) linkFree = begin + step * packets;
+        replies.emplace_back([=] {
+            std::this_thread::sleep_until(begin + step);
             chunk->headerFileSize = encrypted.size();
             chunk->isHeaderFileSizeLoadedSemaphore->give();
             if (chunk->endPosition > encrypted.size()) chunk->endPosition = encrypted.size();
-            chunk->appendData(std::vector<uint8_t>(encrypted.begin() + start * 4, encrypted.begin() + chunk->endPosition));
+            size_t from = start * 4, size = stop - from;
+            for (int i = 0; i < packets; i++) {
+                if (slowMs) std::this_thread::sleep_until(begin + step * (i + 1));
+                AudioChunk::linkHeardAt = AudioChunk::clockMs();
+                chunk->appendData(std::vector<uint8_t>(encrypted.begin() + from + size * i / packets, encrypted.begin() + from + size * (i + 1) / packets));
+            }
             chunk->finalize();
             chunk->isLoadedSemaphore->give();
         });

@@ -198,7 +198,9 @@ void *Runtime::run(void *arg){
     }
     r.credentialsSaved=files->writeFile("authBlob.json",blob->toJson());
     logLine("credentials saved=%d",r.credentialsSaved.load());
-    auto mercury=std::make_shared<MercuryManager>(std::move(session));mercury->startTask();
+    auto mercury=std::make_shared<MercuryManager>(std::move(session));
+    mercury->networkUp=network_up;mercury->connectNetwork=[]{init_network();};
+    mercury->startTask();
     while(!mercury->isRunning)sceKernelDelayThread(10000);
     auto drainMercury=[&]{
         try{mercury->updateQueue();}

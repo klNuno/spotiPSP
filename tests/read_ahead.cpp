@@ -6,10 +6,13 @@
 #include "BellLogger.h"
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
+#include <unistd.h>
 
 static void check(bool ok, const char *message) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::exit(1); } }
 
 int main() {
+    alarm(40);   // a lost chunk must not hang the test either
     bell::setDefaultLogger();
     std::vector<uint8_t> id(20, 1), key(16, 0x42);
     auto manager = std::make_shared<MercuryManager>(MercuryManager::noise(10 * AUDIO_CHUNK_SIZE + 4321), key);
@@ -24,6 +27,9 @@ int main() {
     uint8_t block[1024];
     stream.seek(0);
     double worst = 0;
+    // The link is never silent: only a later chunk tells that this one is lost.
+    std::atomic<bool> busy{true};
+    std::thread others([&] { while (busy) { AudioChunk::linkHeardAt = AudioChunk::clockMs(); std::this_thread::sleep_for(std::chrono::milliseconds(5)); } });
     while (out.size() < manager->plain.size()) {
         auto began = std::chrono::steady_clock::now();
         size_t n = stream.read(block, sizeof(block));
@@ -34,6 +40,8 @@ int main() {
         std::this_thread::sleep_for(std::chrono::microseconds(700));
         check(manager->inFlight() <= 2, "two requests at most on the way");
     }
+    busy = false;
+    others.join();
     check(out == manager->plain, "the audio must arrive whole and in order");
     check(manager->lost == 1 && manager->requests(5 * AUDIO_CHUNK_SIZE) == 2, "the lost chunk must be asked for again");
     std::printf("longest read %.1f ms, most chunks ahead %d\n", worst, manager->mostAhead);
@@ -46,5 +54,29 @@ int main() {
     size_t n = stream.read(block, sizeof(block));
     check(n == sizeof(block) && std::equal(block, block + n, manager->plain.begin() + 100 * 1024), "seek back to the first chunk");
     check(std::chrono::steady_clock::now() - began < std::chrono::milliseconds(100), "seeking near the start must not wait for a lost request");
-    std::puts("PASS read-ahead: early requests, lost chunk, seek near the start");
+
+    // A link that brings a chunk in 3/4 of the time after which silence means a
+    // lost answer: the second of two requests takes longer than that to come.
+    auto slow = std::make_shared<MercuryManager>(MercuryManager::noise(6 * AUDIO_CHUNK_SIZE), key);
+    slow->slowMs = 150;
+    auto play = [&](size_t bytes) {
+        ChunkedByteStream song(slow);
+        song.setFileInfo(id, key);
+        song.fetchFileInformation();
+        check(song.size() == slow->plain.size(), "file size over a slow link");
+        song.setEnableLoadAhead(true);
+        song.seek(0);
+        for (size_t at = 0; at < bytes; at += n) {
+            n = song.read(block, sizeof(block));
+            check(n > 0 && std::equal(block, block + n, slow->plain.begin() + at), "the audio over a slow link");
+            std::this_thread::sleep_for(std::chrono::microseconds(1200));   // a little slower than the link
+        }
+    };
+    play(slow->plain.size());
+    for (int i = 0; i < 6; i++) check(slow->requests(i * AUDIO_CHUNK_SIZE) == 1, "a slow answer must not be asked for again");
+    // A skip: the next song waits behind what the last one had asked for.
+    play(AUDIO_CHUNK_SIZE + 1024);
+    play(1024);
+    check(slow->requests(0) == 3, "nor the start of the next song");
+    std::puts("PASS read-ahead: early requests, lost chunk, seek near the start, slow link");
 }

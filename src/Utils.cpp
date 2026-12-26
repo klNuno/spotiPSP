@@ -121,6 +121,10 @@ bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
     pthread_t t; int r=pthread_create(&t,&attr,fn,arg);
     pthread_attr_destroy(&attr); return r==0;
 }
+// Counts the times the Wi-Fi was joined: a connection kept from before is dead,
+// and nothing says so until it times out.
+static std::atomic<unsigned> networkJoined{0};
+bool network_up() {int state=0;return sceNetApctlGetState(&state)>=0&&state==4;}
 bool init_network() {
     static bool initialized=false;
     if(!initialized){
@@ -131,16 +135,15 @@ bool init_network() {
     sceNetInetInit(); sceNetResolverInit(); sceNetApctlInit(32*1024,48);
     initialized=true;
     }
-    int state=0;sceNetApctlGetState(&state);
-    if(state==4)return true;
+    if(network_up())return true;
     sceNetApctlDisconnect();
-    int r=sceNetApctlConnect(1);
-    logLine("network profile 1 connect=%08x",r);
+    int r=-1;
     uint64_t begin=nowMicros();
     while(nowMicros()-begin<30000000) {
-        int state=0; sceNetApctlGetState(&state);
-        if(state==4) { logLine("network connected"); return true; }
-        sceKernelDelayThread(100000);
+        // Refused while the last connection is still closing.
+        if(r<0){r=sceNetApctlConnect(1);logLine("network profile 1 connect=%08x",r);}
+        if(network_up()) { networkJoined++;logLine("network connected"); return true; }
+        sceKernelDelayThread(r<0?1000000:100000);
     }
     logLine("network connection timed out"); return false;
 }
@@ -189,13 +192,18 @@ static size_t writeBody(char *data,size_t size,size_t count,void *ctx) {
 }
 // Each worker owns its easy handle; reset preserves TLS sessions and connections.
 struct HttpSession {
-    CURL *handle=curl_easy_init();
+    CURL *handle=nullptr;unsigned joined=0;
+    CURL *get(){
+        if(handle&&joined!=networkJoined){curl_easy_cleanup(handle);handle=nullptr;}
+        if(!handle){joined=networkJoined;handle=curl_easy_init();}
+        return handle;
+    }
     ~HttpSession(){if(handle)curl_easy_cleanup(handle);}
 };
 int download(const char *url,uint8_t **out,const char *method,std::string body,Headers headers,long *status) {
     *out=nullptr; if(status) *status=0;
     static thread_local HttpSession session;
-    CURL *h=session.handle; if(!h) return 0;
+    CURL *h=session.get(); if(!h) return 0;
     curl_easy_reset(h);curl_easy_setopt(h,CURLOPT_MAXCONNECTS,2L);
     char error[CURL_ERROR_SIZE]={0};
     curl_easy_setopt(h,CURLOPT_ERRORBUFFER,error);

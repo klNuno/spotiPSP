@@ -29,8 +29,12 @@ public:
     std::vector<uint8_t> decryptedData;
     std::vector<uint8_t> audioKey;
     bool keepInMemory = false;
-    // steady_clock milliseconds of the request, to spot an unanswered one.
-    int64_t requestedAt = 0;
+    // Milliseconds, wrapping. When this chunk last got data, or was asked for,
+    // and when the link last brought audio for any song: a slow answer is not a
+    // lost one.
+    static uint32_t clockMs();
+    static std::atomic<uint32_t> linkHeardAt;
+    std::atomic<uint32_t> heardAt{0};
     pthread_mutex_t loadingMutex;
     std::mutex dataAccessMutex;
     uint32_t startPosition;

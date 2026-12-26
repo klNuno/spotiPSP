@@ -55,6 +55,11 @@ extern std::map<MercuryType, std::string> MercuryTypeMap;
 
 class MercuryManager : public bell::Task
 {
+public:
+  // The Wi-Fi goes away while the console sleeps and nothing brings it back.
+  // connectNetwork does, before each attempt to reach Spotify again.
+  std::function<bool()> networkUp;
+  std::function<void()> connectNetwork;
 private:
   Header tempMercuryHeader;
   std::map<uint64_t, mercuryCallback> callbacks;

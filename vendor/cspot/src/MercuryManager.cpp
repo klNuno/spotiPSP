@@ -44,7 +44,8 @@ MercuryManager::~MercuryManager()
 bool MercuryManager::timeoutHandler()
 {
     if (!isRunning) return true;
-        
+    if (networkUp && !networkUp()) return true;
+
     auto currentTimestamp = timeProvider->getSyncedTimestamp();
 
     if (this->lastRequestTimestamp != -1 && currentTimestamp - this->lastRequestTimestamp > AUDIOCHUNK_TIMEOUT_MS)
@@ -160,6 +161,7 @@ RECONNECT:
         {
             this->lastAuthBlob = this->session->authBlob;
         }
+        if (connectNetwork) connectNetwork();
         this->session = std::make_unique<Session>();
         this->session->connectWithRandomAp();
         this->session->authenticate(this->lastAuthBlob);

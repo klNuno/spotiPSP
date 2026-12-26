@@ -1,6 +1,5 @@
 #include "ChunkedByteStream.h"
 #include <algorithm>
-#include <chrono>
 
 // Requests per read before giving up on a chunk that keeps failing.
 #define CHUNK_RETRIES 4
@@ -11,6 +10,7 @@
 #define CHUNK_WAIT_SLICE_MS 200
 #endif
 #define CHUNK_WAIT_SLICES 40
+#define CHUNK_SILENCE_MS (CHUNK_WAIT_SLICE_MS * CHUNK_WAIT_SLICES)
 // Chunks kept ready past the one being read: 128 KB is 3.3 s at 320 kbit/s, so
 // four of them ride out a 13 s Wi-Fi stall. Two requests at most are on the
 // way, which keeps the link busy without delaying a skip.
@@ -35,13 +35,26 @@ void ChunkedByteStream::abort() {
     this->aborted = true;
 }
 
+// Counting from the request threw away what a slow link was still bringing, and
+// asked for it again behind the rest: two chunks take 13 s at 20 KB/s.
+bool ChunkedByteStream::isLost(const AudioChunk &chunk) {
+    // Read before the clock, which could otherwise be behind them.
+    uint32_t heard = chunk.heardAt, linkHeard = AudioChunk::linkHeardAt, now = AudioChunk::clockMs();
+    if (now - heard > CHUNK_SILENCE_MS && now - linkHeard > CHUNK_SILENCE_MS) return true;
+    // Answers come in the order of the requests: a later one that is complete
+    // means this one will not come. A quarter of the limit leaves room for doubt.
+    if (now - heard <= CHUNK_SILENCE_MS / 4) return false;
+    return std::any_of(chunks.begin(), chunks.end(), [&](const std::shared_ptr<AudioChunk> &other) {
+        return other->isLoaded && int16_t(other->seqId - chunk.seqId) > 0;
+    });
+}
+
 bool ChunkedByteStream::waitForChunk(const std::shared_ptr<AudioChunk> &chunk) {
-    for (int slice = 0; slice < CHUNK_WAIT_SLICES; slice++) {
-        if (chunk->isLoaded || chunk->isFailed) return true;
-        if (aborted) return false;
+    while (!chunk->isLoaded && !chunk->isFailed) {
+        if (aborted || isLost(*chunk)) return false;
         chunk->isLoadedSemaphore->twait(CHUNK_WAIT_SLICE_MS);
     }
-    return chunk->isLoaded || chunk->isFailed;
+    return true;
 }
 
 void ChunkedByteStream::requestFileInformation() {
@@ -55,7 +68,7 @@ void ChunkedByteStream::fetchFileInformation() {
     bool headerLoaded = false;
     for (int attempt = 0; attempt < CHUNK_RETRIES && !aborted; attempt++) {
         if (attempt || !beginChunk) requestFileInformation();
-        for (int slice = 0; slice < CHUNK_WAIT_SLICES && !aborted; slice++) {
+        while (!aborted && !isLost(*beginChunk)) {
             if (beginChunk->isHeaderFileSizeLoadedSemaphore->twait(CHUNK_WAIT_SLICE_MS) == 0) {
                 headerLoaded = true;
                 break;
@@ -174,15 +187,13 @@ size_t ChunkedByteStream::read(uint8_t *buf, size_t nbytes) {
 }
 
 void ChunkedByteStream::requestAhead(size_t chunkIndex) {
-    auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
-        std::chrono::steady_clock::now().time_since_epoch()).count();
     // An answer that never comes, or that a reconnect failed, is asked for
     // again here, while the chunks before it still play.
-    chunks.erase(std::remove_if(chunks.begin(), chunks.end(), [&](const std::shared_ptr<AudioChunk> &chunk) {
-        if (chunk->startPosition <= pos || chunk->keepInMemory) return false;
-        bool lost = !chunk->isLoaded && now - chunk->requestedAt > CHUNK_WAIT_SLICE_MS * CHUNK_WAIT_SLICES;
-        return lost || chunk->isFailed;
-    }), chunks.end());
+    std::vector<std::shared_ptr<AudioChunk>> gone;
+    for (auto &chunk : chunks)
+        if (chunk->startPosition > pos && !chunk->keepInMemory && (chunk->isFailed || (!chunk->isLoaded && isLost(*chunk))))
+            gone.push_back(chunk);
+    for (auto &chunk : gone) chunks.erase(std::remove(chunks.begin(), chunks.end(), chunk), chunks.end());
 
     size_t inFlight = std::count_if(chunks.begin(), chunks.end(), [](const std::shared_ptr<AudioChunk> &chunk) {
         return !chunk->isLoaded && !chunk->isFailed;
