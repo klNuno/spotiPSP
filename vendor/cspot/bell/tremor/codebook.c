@@ -732,6 +732,11 @@ static ogg_int32_t *book_values(codebook *s,int point){
 
 /* Adds whole vectors of interleaved pairs to l and r while the codes are in the quick
    table and eight bytes remain. Returns how many of the n pairs are done. */
+#ifdef TREMOR_BLOOD
+extern ogg_uint32_t bl_residue(quick_book *q,const unsigned char *data,ogg_uint32_t len,
+			       ogg_int32_t *l,ogg_uint32_t nl,ogg_int32_t *r,ogg_uint32_t nr);
+#define quick_pairs(q,data,len,l,r,n) bl_residue(q,data,len,l,n,r,n)
+#else
 static inline __attribute__((always_inline)) ogg_uint32_t quick_vectors(quick_book *q,const unsigned char *data,ogg_uint32_t len,
 			       ogg_int32_t *restrict l,ogg_int32_t *restrict r,ogg_uint32_t n,ogg_uint32_t pairs){
   const ogg_int32_t *restrict value=q->value;
@@ -762,6 +767,7 @@ static __attribute__((noinline)) ogg_uint32_t quick_pairs(quick_book *q,const un
   }
   return 0;
 }
+#endif
 
 static int decode_map(codebook *s, oggpack_buffer *b, ogg_int32_t *v, int point){
   ogg_uint32_t entry = decode_packed_entry_number(s,b);

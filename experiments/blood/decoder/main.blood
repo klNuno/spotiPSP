@@ -1,0 +1,21 @@
+namespace vorbis
+
+/// `--emit ir` starts from an entry without parameters, so this one keeps the exports alive.
+pub fn main() -> u8 {
+    let x = Long { v: [0.0; 1024] }
+    let z = Long { v: [0.0; 1024] }
+    back_long(mut x, mut z)
+    let s = Short { v: [0.0; 128] }
+    let t = Short { v: [0.0; 128] }
+    back_short(mut s, mut t)
+    let p = Pcm { v: [0; 2047] }
+    lap_long(Half { v: [0.0; 512] }, Half { v: [0.0; 512] }, mut p)
+    let q = PcmShort { v: [0; 255] }
+    lap_short(Eighth { v: [0.0; 64] }, Eighth { v: [0.0; 64] }, mut q)
+    let b = Book { pos: 0, bits: 1, dim: 2, fast: [0; 256], value: [0; 256] }
+    let l: [i32; 16] = [0; 16]
+    let r: [i32; 16] = [0; 16]
+    if residue(mut b, [0u8; 16], mut l, mut r) > 16 { return 1 }
+    let d: [f32; 64] = [0.0; 64]
+    floor(Posts { count: 0, v: [0; 65] }, mut d).to_u8()
+}

@@ -26,13 +26,13 @@ file(GLOB TREMOR CONFIGURE_DEPENDS vendor/cspot/bell/tremor/*.c)
 set_source_files_properties(${TREMOR} PROPERTIES COMPILE_OPTIONS -O3)
 # Runs for every new cover: 17% fewer cycles than -O2, for 480 bytes.
 set_source_files_properties(src/Ambient.cpp PROPERTIES COMPILE_OPTIONS -O3)
-# The folder of the blood.o that experiments/blood/build.sh makes: its wash replaces the C++ one.
-set(SPOTIPSP_BLOOD "" CACHE PATH "Folder of the Blood object")
+# The hot kernels of the decoder written in Blood instead of C: same samples, but 4% more cycles
+# on the cycle model, hence OFF (experiments/blood/README.md).
+option(SPOTIPSP_BLOOD "Use the Blood kernels of the Vorbis decoder" OFF)
 if(SPOTIPSP_BLOOD)
   enable_language(ASM)
-  list(REMOVE_ITEM APP ${CMAKE_SOURCE_DIR}/src/Ambient.cpp)
-  set_target_properties(spotipsp PROPERTIES SOURCES "${APP}")
-  target_sources(spotipsp PRIVATE experiments/blood/Ambient.cpp experiments/blood/harness/abi.S ${SPOTIPSP_BLOOD}/blood.o)
+  target_sources(cspot PRIVATE experiments/blood/vorbis.s)
+  target_compile_definitions(cspot PRIVATE TREMOR_BLOOD)
 endif()
 option(SPOTIPSP_DEVKIT "Enable local diagnostic command files" OFF)
 if(SPOTIPSP_DEVKIT)

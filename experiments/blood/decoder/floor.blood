@@ -1,0 +1,83 @@
+/// Floor 1: draws the spectral envelope and applies it, from integer residue to float.
+namespace vorbis
+
+/// Up to 65 posts of `x << 8 | y`, in order.
+@repr(C) @derive(Copy)
+pub struct Posts { count: u32, v: [u32; 65] }
+
+/// 0 to -140 dB in 256 steps, as the format defines it, at the scale of the transform.
+priv fn levels() -> [f32; 256] {
+    let t: [f32; 256] = [0.0; 256]
+    for y in 0u32..256 {
+        t[y] = (65536.0 * ((1.0 - y.to_f64() / 255.0) * (1.0649863e-07f64).ln()).exp()).to_f32()
+    }
+    t
+}
+const LEVEL: [f32; 256] = levels()
+
+@inline(always)
+priv fn scaled(v: f32, level: f32) -> f32 { v.to_bits().to_i32().to_f32() * level }
+
+/// One segment, over `d[from..end]`. The line is `y0 +- floor(rise * i / run)`: 24 fractional
+/// bits give the exact floor while `i` and `run` stay under 4096, and the top byte is always a
+/// valid level.
+@inline(always)
+@overflow(wrap)
+priv fn segment(mut d: [f32], from: u32, end: u32, run: u32, y0: u32, y1: u32) {
+    let up = y1 >= y0
+    let rise = if up { y1 - y0 } else { y0 - y1 }
+    let slope = if run == 0 { 0 } else { ((rise << 24) + run - 1) / run }
+    let step = if up { slope } else { 0 - slope }
+    let at = if up { y0 << 24 } else { y0 << 24 | 0xffffff }
+    let i = from
+    while i < end && end - i >= 4 {
+        four(mut d[i..i + 4], at, step)
+        at += 4 * step
+        i += 4
+    }
+    while i < end {
+        d[i] = scaled(d[i], LEVEL[at >> 24])
+        at += step
+        i += 1
+    }
+}
+
+/// Four values together: the FPU answers late, so their work is interleaved.
+@inline(always)
+@overflow(wrap)
+priv fn four(mut d: [f32], at: u32, step: u32) {
+    let e0 = LEVEL[at >> 24]
+    let e1 = LEVEL[at + step >> 24]
+    let e2 = LEVEL[at + 2 * step >> 24]
+    let e3 = LEVEL[at + 3 * step >> 24]
+    let v0 = scaled(d[0], e0)
+    let v1 = scaled(d[1], e1)
+    let v2 = scaled(d[2], e2)
+    let v3 = scaled(d[3], e3)
+    d[0] = v0
+    d[1] = v1
+    d[2] = v2
+    d[3] = v3
+}
+
+/// Every post has `x` no smaller than the one before; what lies past the block is dropped.
+/// Returns where the last post ends.
+@overflow(wrap)
+@export("bl_floor")
+pub fn floor(posts: Posts, mut d: [f32]) -> u32 {
+    if d.len() > 4096 || posts.count == 0 { return 0 }
+    let n = d.len().to_u32()
+    let x0: u32 = 0
+    let y0 = posts.v[0] & 255
+    let k: u32 = 1
+    while k < posts.count && k < 65 {
+        let x1 = posts.v[k] >> 8
+        let y1 = posts.v[k] & 255
+        let end = std.num.min(x1, n)
+        if x0 < end { segment(mut d, x0, end, x1 - x0, y0, y1) }
+        x0 = x1
+        y0 = y1
+        k += 1
+    }
+    std.num.min(x0, n)
+}

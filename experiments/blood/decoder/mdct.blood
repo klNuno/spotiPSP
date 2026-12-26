@@ -1,0 +1,272 @@
+/// Inverse MDCT, window and overlap in single precision, for the 256 and 2048 blocks.
+/// A transform of 4M samples is one complex FFT of M points between two rotations:
+/// 8 x 8 x 8 for 2048, 8 x 8 for 256.
+namespace vorbis
+
+const PI: f64 = 3.14159265358979323846
+const HALF_ROOT: f32 = 0.707106781
+
+@derive(Copy)
+priv struct Cx { r: f32, i: f32 }
+
+/// Buffers as C sees them: one pointer each, the size is part of the type.
+@repr(C) @derive(Copy)
+pub struct Long { v: [f32; 1024] }
+@repr(C) @derive(Copy)
+pub struct Short { v: [f32; 128] }
+@repr(C) @derive(Copy)
+pub struct Half { v: [f32; 512] }
+@repr(C) @derive(Copy)
+pub struct Eighth { v: [f32; 64] }
+/// Every other sample, so the last one of the other channel stays out.
+@repr(C) @derive(Copy)
+pub struct Pcm { v: [i16; 2047] }
+@repr(C) @derive(Copy)
+pub struct PcmShort { v: [i16; 255] }
+
+/// `e^(i pi (j + J m + 1/8) / L)`, the eight of each `j` together.
+priv fn rotations(mut t: [f32], len: u32) {
+    let rows = len / 16
+    for j in 0..rows {
+        for m in 0u32..8 {
+            let a = PI * ((j + rows * m).to_f64() + 0.125) / len.to_f64()
+            t[(j * 8 + m) * 2] = a.cos().to_f32()
+            t[(j * 8 + m) * 2 + 1] = a.sin().to_f32()
+        }
+    }
+}
+
+/// `e^(2 i pi j m / points)` for `m` from 1 to 7, the seven of each `j` together.
+priv fn twiddles(mut t: [f32], points: u32) {
+    for j in 0..points / 8 {
+        for m in 1u32..8 {
+            let a = 2.0 * PI * (j * m).to_f64() / points.to_f64()
+            t[(j * 7 + m - 1) * 2] = a.cos().to_f32()
+            t[(j * 7 + m - 1) * 2 + 1] = a.sin().to_f32()
+        }
+    }
+}
+
+/// Half of the Vorbis window, over 512: the transform is 9 bits above the samples.
+priv fn window(mut t: [f32], n: u32) {
+    for i in 0..n {
+        let s = (PI * (i.to_f64() + 0.5) / (2 * n).to_f64()).sin()
+        t[i] = ((PI / 2.0 * s * s).sin() / 512.0).to_f32()
+    }
+}
+
+priv fn long_rotations() -> [f32; 1024] { let t: [f32; 1024] = [0.0; 1024]; rotations(mut t, 1024); t }
+priv fn short_rotations() -> [f32; 128] { let t: [f32; 128] = [0.0; 128]; rotations(mut t, 128); t }
+priv fn long_twiddles() -> [f32; 896] { let t: [f32; 896] = [0.0; 896]; twiddles(mut t, 512); t }
+priv fn short_twiddles() -> [f32; 112] { let t: [f32; 112] = [0.0; 112]; twiddles(mut t, 64); t }
+priv fn long_window() -> [f32; 1024] { let t: [f32; 1024] = [0.0; 1024]; window(mut t, 1024); t }
+priv fn short_window() -> [f32; 128] { let t: [f32; 128] = [0.0; 128]; window(mut t, 128); t }
+
+const LONG_ROT: [f32; 1024] = long_rotations()
+const SHORT_ROT: [f32; 128] = short_rotations()
+const LONG_TW: [f32; 896] = long_twiddles()
+const SHORT_TW: [f32; 112] = short_twiddles()
+const LONG_WIN: [f32; 1024] = long_window()
+const SHORT_WIN: [f32; 128] = short_window()
+
+@inline(always)
+priv fn add(a: Cx, b: Cx) -> Cx { Cx { r: a.r + b.r, i: a.i + b.i } }
+@inline(always)
+priv fn sub(a: Cx, b: Cx) -> Cx { Cx { r: a.r - b.r, i: a.i - b.i } }
+/// `a - i b` and `a + i b`.
+@inline(always)
+priv fn sub_i(a: Cx, b: Cx) -> Cx { Cx { r: a.r + b.i, i: a.i - b.r } }
+@inline(always)
+priv fn add_i(a: Cx, b: Cx) -> Cx { Cx { r: a.r - b.i, i: a.i + b.r } }
+
+/// The value at `t[at]` as a complex number.
+@inline(always)
+@overflow(wrap)
+priv fn pair(t: [f32], at: u32) -> Cx { Cx { r: t[at], i: t[at + 1] } }
+
+/// `a` times the conjugate of `w`.
+@inline(always)
+priv fn turn(a: Cx, w: Cx) -> Cx { Cx { r: a.r * w.r + a.i * w.i, i: a.i * w.r - a.r * w.i } }
+
+/// Forward transform of eight points.
+@inline(always)
+priv fn fft8(x: [Cx; 8]) -> [Cx; 8] {
+    let a0 = add(x[0], x[4])
+    let a4 = sub(x[0], x[4])
+    let a2 = add(x[2], x[6])
+    let a6 = sub(x[2], x[6])
+    let b0 = add(a0, a2)
+    let b2 = sub(a0, a2)
+    let c0 = sub_i(a4, a6)
+    let c2 = add_i(a4, a6)
+    let a1 = add(x[1], x[5])
+    let a5 = sub(x[1], x[5])
+    let a3 = add(x[3], x[7])
+    let a7 = sub(x[3], x[7])
+    let b1 = add(a1, a3)
+    let b3 = sub(a1, a3)
+    let c1 = sub_i(a5, a7)
+    let c3 = add_i(a5, a7)
+    let d1 = Cx { r: (c1.r + c1.i) * HALF_ROOT, i: (c1.i - c1.r) * HALF_ROOT }
+    let d3 = Cx { r: (c3.i - c3.r) * HALF_ROOT, i: (c3.r + c3.i) * HALF_ROOT }
+    [
+        add(b0, b1),
+        add(c0, d1),
+        sub_i(b2, b3),
+        Cx { r: c2.r + d3.r, i: c2.i - d3.i },
+        sub(b0, b1),
+        sub(c0, d1),
+        add_i(b2, b3),
+        Cx { r: c2.r - d3.r, i: c2.i + d3.i },
+    ]
+}
+
+/// First pass: folds the coefficients, turns them, and leaves `points / 8` columns in `z`.
+@inline(always)
+@overflow(wrap)
+priv fn first(x: [f32], mut z: [f32], rot: [f32], tw: [f32], points: u32) {
+    let s = points / 8
+    for j in 0..s {
+        let a: [Cx; 8] = [Cx { r: 0.0, i: 0.0 }; 8]
+        for m in 0u32..8 {
+            let at = 2 * (j + s * m)
+            a[m] = turn(Cx { r: x[at], i: x[2 * points - 1 - at] }, pair(rot, 16 * j + 2 * m))
+        }
+        column(fft8(a), mut z, tw, j, s)
+    }
+}
+
+/// Stores one column, each value turned by its twiddle.
+@inline(always)
+@overflow(wrap)
+priv fn column(y: [Cx; 8], mut z: [f32], tw: [f32], j: u32, s: u32) {
+    z[2 * j] = y[0].r
+    z[2 * j + 1] = y[0].i
+    for m in 1u32..8 {
+        let v = turn(y[m], pair(tw, 14 * j + 2 * m - 2))
+        z[2 * (j + s * m)] = v.r
+        z[2 * (j + s * m) + 1] = v.i
+    }
+}
+
+/// Second pass of the long block: 64 points in place.
+@inline(always)
+@overflow(wrap)
+priv fn middle(mut z: [f32]) {
+    for j in 0u32..8 {
+        let a: [Cx; 8] = [Cx { r: 0.0, i: 0.0 }; 8]
+        for m in 0u32..8 { a[m] = pair(z, 2 * (j + 8 * m)) }
+        column(fft8(a), mut z, SHORT_TW, j, 8)
+    }
+}
+
+/// Last pass, output `k` and its seven companions: the first half of `out` is what this
+/// block adds now, the second half is kept for the next one.
+@inline(always)
+@overflow(wrap)
+priv fn last(z: [f32], at: u32, mut out: [f32], rot: [f32], k: u32, points: u32) {
+    let a: [Cx; 8] = [Cx { r: 0.0, i: 0.0 }; 8]
+    // The masks change nothing: they show the compiler that no index can be out of range.
+    let from = at & 2 * points - 16
+    for m in 0u32..8 { a[m] = pair(z, from + 2 * m) }
+    let y = fft8(a)
+    let lo = 2 * (k & points / 8 - 1)
+    for m in 0u32..4 {
+        let w = pair(rot, 8 * lo + 2 * m)
+        let to = lo + points / 4 * m
+        out[to] = y[m].r * w.i - y[m].i * w.r
+        out[points + to] = -(y[m].r * w.r + y[m].i * w.i)
+    }
+    for m in 4u32..8 {
+        let v = turn(y[m], pair(rot, 8 * lo + 2 * m))
+        let to = points - 1 - (lo + points / 4 * (m - 4))
+        out[to] = v.r
+        out[points + to] = v.i
+    }
+}
+
+/// `x`: 1024 coefficients in, two halves of 512 out. `z`: scratch.
+@overflow(wrap)
+@export("bl_back_long")
+pub fn back_long(mut x: Long, mut z: Long) {
+    first(x.v, mut z.v, LONG_ROT, LONG_TW, 512)
+    for m in 0u32..8 { middle(mut z.v[128 * m..128 * m + 128]) }
+    for b in 0u32..8 {
+        for a in 0u32..8 { last(z.v, 128 * a + 16 * b, mut x.v, LONG_ROT, a + 8 * b, 512) }
+    }
+}
+
+@overflow(wrap)
+@export("bl_back_short")
+pub fn back_short(mut x: Short, mut z: Short) {
+    first(x.v, mut z.v, SHORT_ROT, SHORT_TW, 64)
+    for a in 0u32..8 { last(z.v, 16 * a, mut x.v, SHORT_ROT, a, 64) }
+}
+
+/// 1.5 * 2^23: once added, the low bits of the float are the rounded sample.
+const ROUND: f32 = 12582912.0
+const LOW: i32 = 0x4b400000 - 32768
+const TOP: i32 = 0x4b400000 + 32767
+
+/// To the sample a quarter below, which keeps every sample within one step of the
+/// integer decoder that rounds down.
+@inline(always)
+priv fn clip(v: f32) -> i16 {
+    let bits = v.to_bits().to_i32()
+    std.num.min(std.num.max(bits, LOW), TOP).to_i16()
+}
+
+/// Overlap of two halves of `n` samples: four reads give two samples.
+@inline(always)
+@overflow(wrap)
+priv fn lap(l: [f32], r: [f32], mut out: [i16], win: [f32], n: u32) {
+    let up: u32 = 0
+    let dn = n - 1
+    let rise = n
+    let late = 2 * n
+    let early = 2 * n - 2
+    // These conditions all say the same thing; together they prove every index below.
+    while up < n && rise >= n && rise < 2 * n - 3 && dn < n && dn >= 3 && late < 4 * n - 7 && early < 2 * n && early >= 6 {
+        // By stages: four values pass each one before the first is needed by the next.
+        let e: [f32; 4] = [0.0; 4]
+        let f: [f32; 4] = [0.0; 4]
+        let g: [f32; 4] = [0.0; 4]
+        let h: [f32; 4] = [0.0; 4]
+        for k in 0u32..4 {
+            let a = win[dn - k]
+            let b = win[rise + k]
+            let x = l[up + k]
+            let y = r[up + k]
+            e[k] = y * b
+            f[k] = x * a
+            g[k] = y * a
+            h[k] = x * b
+        }
+        for k in 0u32..4 {
+            e[k] = e[k] + f[k]
+            g[k] = g[k] - h[k]
+        }
+        for k in 0u32..4 {
+            e[k] = e[k] - 0.25
+            g[k] = g[k] - 0.25
+        }
+        for k in 0u32..4 {
+            e[k] = e[k] + ROUND
+            g[k] = g[k] + ROUND
+        }
+        for k in 0u32..4 {
+            out[early - 2 * k] = clip(e[k])
+            out[late + 2 * k] = clip(g[k])
+        }
+        up += 4
+        rise += 4
+        dn -= 4
+        late += 8
+        early -= 8
+    }
+}
+
+@export("bl_lap_long")
+pub fn lap_long(l: Half, r: Half, mut out: Pcm) { lap(l.v, r.v, mut out.v, LONG_WIN, 512) }
+@export("bl_lap_short")
+pub fn lap_short(l: Eighth, r: Eighth, mut out: PcmShort) { lap(l.v, r.v, mut out.v, SHORT_WIN, 64) }

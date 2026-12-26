@@ -1,0 +1,52 @@
+/// Residue: codes to pairs of values, added to two interleaved channels.
+namespace vorbis
+
+/// One codebook, as `quick_book` in codebook.h. `pos` counts the bits read from `data`,
+/// `bits` is the width of a quantized number, at most 8. `fast` gives, for the next eight
+/// bits, the length of the code in its top five bits and the entry below, or 0.
+@repr(C) @derive(Copy)
+pub struct Book { pos: u32, bits: u32, dim: u32, fast: [u32; 256], value: [i32; 256] }
+
+@inline(always)
+@overflow(wrap)
+priv fn vectors(mut book: Book, data: [u8], mut l: [i32], mut r: [i32], pairs: u32) -> u32 {
+    let n = l.len().to_u32()
+    let len = data.len().to_u32()
+    let bits = book.bits
+    let mask = (1 << bits) - 1 & 255
+    let pos = book.pos
+    let i: u32 = 0
+    // A vector is whole or not started: n is a multiple of pairs.
+    while i < n && n - i >= pairs {
+        let at = pos >> 3
+        if at + 8 > len || at >= len { break }
+        let d = data[at..at + 4]
+        let word = d[0].to_u32() | d[1].to_u32() << 8 | d[2].to_u32() << 16 | d[3].to_u32() << 24
+        let entry = book.fast[word >> (pos & 7) & 255]
+        if entry == 0 { break }
+        pos += entry >> 27
+        for _k in 0..pairs {
+            l[i] = l[i] + book.value[entry & mask]
+            entry = entry >> bits
+            r[i] = r[i] + book.value[entry & mask]
+            entry = entry >> bits
+            i += 1
+        }
+    }
+    book.pos = pos
+    i
+}
+
+/// Adds vectors to `l` and `r` while the codes are in the quick table and eight bytes remain.
+/// Returns how many pairs are done; the caller reads the next code the long way.
+@overflow(wrap)
+@export("bl_residue")
+pub fn residue(mut book: Book, data: [u8], mut l: [i32], mut r: [i32]) -> u32 {
+    if l.len() != r.len() || l.len() > 8192 || data.len() > 0xffffff { return 0 }
+    match book.dim {
+        2 => vectors(mut book, data, mut l, mut r, 1),
+        4 => vectors(mut book, data, mut l, mut r, 2),
+        8 => vectors(mut book, data, mut l, mut r, 4),
+        _ => 0,
+    }
+}
