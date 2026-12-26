@@ -30,7 +30,7 @@
 #ifndef RECONNECTION_RETRY_MS
 #define RECONNECTION_RETRY_MS (5 * 1000)
 #endif
-#define PING_TIMEOUT_MS 2 * 60 * 1000 + 5000
+#define PING_TIMEOUT_MS (2 * 60 * 1000 + 5000)
 
 typedef std::function<void(std::unique_ptr<MercuryResponse>)> mercuryCallback;
 typedef std::function<void(bool, std::vector<uint8_t>)> audioKeyCallback;

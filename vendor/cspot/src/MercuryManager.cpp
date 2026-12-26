@@ -48,14 +48,16 @@ bool MercuryManager::timeoutHandler()
     if (!isRunning) return true;
     if (networkUp && !networkUp()) return true;
 
-    uint32_t asked = this->lastRequestAt, now = AudioChunk::clockMs();   // read before the clock
-    if (asked != 0 && now - asked > AUDIOCHUNK_TIMEOUT_MS)
+    // Signed: the other threads write these dates, and "| 1" puts one up to a
+    // millisecond ahead of the clock. Unsigned, that was a wait of 49 days.
+    uint32_t asked = this->lastRequestAt, pinged = this->lastPingAt, now = AudioChunk::clockMs();
+    if (asked != 0 && int32_t(now - asked) > AUDIOCHUNK_TIMEOUT_MS)
     {
         CSPOT_LOG(debug, "Reconnection required, no mercury response");
         return true;
     }
 
-    if (now - this->lastPingAt > PING_TIMEOUT_MS)
+    if (int32_t(now - pinged) > PING_TIMEOUT_MS)
     {
         CSPOT_LOG(debug, "Reconnection required, no ping received");
         return true;

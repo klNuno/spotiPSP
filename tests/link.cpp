@@ -105,7 +105,13 @@ int main() {
     free(gid.gid);
     auto lost = std::make_unique<SpotifyTrack>(manager, ref, 0, false);
     take();
-    check(!silent(), "a song is given time to come");
+    // At every millisecond, odd or even: the date is never ahead of the clock.
+    mercuryCallback none = [](std::unique_ptr<MercuryResponse>) {};
+    for (auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(20); std::chrono::steady_clock::now() < end;) {
+        manager->execute(MercuryType::GET, "hm://metadata/3/track/00", none);
+        check(!silent(), "a song is given time to come");
+    }
+    Server::change([] { Server::sent.clear(); });
     wait();
     check(silent(), "a song that never comes means a dead link");
     lost.reset();
