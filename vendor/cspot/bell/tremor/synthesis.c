@@ -30,8 +30,8 @@ extern void bl_back_short(float *x,float *z);
 extern void bl_lap_long(const float *l,const float *r,ogg_int16_t *out);
 extern void bl_lap_short(const float *l,const float *r,ogg_int16_t *out);
 extern ogg_uint32_t bl_floor(const floor_posts *posts,ogg_int32_t *d,ogg_uint32_t n);
-#define back_long(x) bl_back_long(x,zz)
-#define back_short(x) bl_back_short(x,zz)
+#define back_long bl_back_long
+#define back_short bl_back_short
 #define lap_long bl_lap_long
 #define lap_short bl_lap_short
 #define floor_curve bl_floor
