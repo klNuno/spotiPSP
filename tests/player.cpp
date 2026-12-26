@@ -73,6 +73,7 @@ int main() {
     player.setEventHandler([&](CSpotEvent &e) { if (e.eventType == CSpotEventType::LOAD || (e.eventType == CSpotEventType::PLAY_PAUSE && !std::get<bool>(e.data))) plays++; });
     everything();
     check(!SpotifyTrack::newest && !plays, "nothing plays without a song");
+    check(!MercuryManager::active, "nor takes the sound from another device");
     ends = flushes = 0;
     player.setEventHandler([](CSpotEvent &e) { if (e.eventType == CSpotEventType::QUEUE_END) ends++; if (e.eventType == CSpotEventType::LOAD_FAILED) failures++; });
 
@@ -119,6 +120,34 @@ int main() {
     player.playTracks({song(3), song(4), song(5)}, "", 0);
     hear(3);
 
+    // R twice before the last song has loaded: the queue is over, its key comes too late.
+    player.nextSong();
+    hear(4);
+    player.nextSong();
+    SpotifyTrack *late = SpotifyTrack::newest.exchange(nullptr);
+    player.nextSong();
+    check(ends == 4, "R while the last song loads ends the queue");
+    SpotifyTrack::lateKey(late);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    controller->update();
+    check(!SpotifyTrack::newest && !Stream::playing, "a song that loads after the end stays silent");
+    player.playToggle();
+    hear(3);
+
+    // The last song ends as R is pressed: over, once.
+    player.nextSong();
+    hear(4);
+    player.nextSong();
+    hear(5)->ended = true;
+    auto over = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (Stream::playing) check(std::chrono::steady_clock::now() < over, "the last song ends");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    player.nextSong();
+    controller->update();
+    check(ends == 5 && !SpotifyTrack::newest, "R as the last song ends does not start the queue again");
+    player.playToggle();
+    hear(3);
+
     // Play after a refused key asks for the same song again.
     player.nextSong();
     SpotifyTrack::newest.exchange(nullptr)->failedTrackCallback(2);
@@ -144,7 +173,7 @@ int main() {
     until([] { return failures == 2; }, "a song asked for that cannot play is announced");
     player.nextSong();
     hear(4)->ended = true;
-    until([] { return ends == 4; }, "the end of this queue");
+    until([] { return ends == 6; }, "the end of this queue");
     player.prevSong();
     refuse(3);
     until([] { return failures == 3; }, "L after the end goes to the song before the last");

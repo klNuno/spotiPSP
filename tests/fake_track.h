@@ -12,6 +12,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <thread>
 #include <unistd.h>
 #define usleep(us) std::this_thread::yield()   // the player's idle wait, too slow for thousands of skips
@@ -30,7 +31,14 @@ struct MercuryManager {
     std::shared_ptr<TimeProvider> timeProvider = std::make_shared<TimeProvider>();
     static inline mercuryCallback frames;   // what the account's other devices say comes through here
     uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryCallback &subscription) { onCommandThread(); frames = subscription; return 0; }
-    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryParts &) { onCommandThread(); return 0; }
+    static inline bool active = false;      // what this one last told them: it has the sound
+    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryParts &parts) {
+        onCommandThread();
+        auto frame = pbDecode<Frame>(Frame_fields, parts[0]);
+        active = frame.device_state.is_active;
+        pb_release(Frame_fields, &frame);
+        return 0;
+    }
 };
 
 struct TrackInfo { std::string name, album, artist, imageUrl; int duration; std::string gid; };
@@ -69,8 +77,19 @@ struct SpotifyTrack {
     std::unique_ptr<ChunkedAudioStream> audioStream;
     trackChangedCallback trackInfoReceived;
     SpotifyTrack(std::shared_ptr<MercuryManager>, std::shared_ptr<TrackReference> track, uint32_t ms, bool paused)
-        : gid(track->gid), startMs(ms), paused(paused) { onCommandThread(); newest = this; }
-    ~SpotifyTrack() { std::lock_guard<std::recursive_mutex> guard(callbackMutex); }
+        : gid(track->gid), startMs(ms), paused(paused) {
+        onCommandThread();
+        std::lock_guard<std::recursive_mutex> guard(callbackMutex);
+        asked.insert(this);
+        newest = this;
+    }
+    ~SpotifyTrack() { std::lock_guard<std::recursive_mutex> guard(callbackMutex); asked.erase(this); }
+    static inline std::set<SpotifyTrack *> asked;
+    // A key for a song given up finds nobody: its request went with it.
+    static void lateKey(SpotifyTrack *track) {
+        std::lock_guard<std::recursive_mutex> guard(callbackMutex);
+        if (asked.count(track)) track->key();
+    }
     void key() {
         std::lock_guard<std::recursive_mutex> guard(callbackMutex);
         audioStream = std::make_unique<ChunkedAudioStream>(gid, startMs, paused);

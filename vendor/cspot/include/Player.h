@@ -29,8 +29,8 @@ private:
 
 public:
     Player(std::shared_ptr<MercuryManager> manager, std::shared_ptr<AudioSink> audioSink);
-    // Counts handleLoad calls. The two callbacks below say which load they are
-    // about: a later one, started meanwhile, makes them void.
+    // Changes with every load asked for or given up. The two callbacks below say
+    // which one they are about: a later one, started meanwhile, makes them void.
     uint32_t loads = 0;
     std::function<void(uint32_t load)> endOfFileCallback;            // on the player thread
     std::function<void(uint32_t load, int code)> loadFailedCallback; // on either thread
@@ -44,6 +44,8 @@ public:
     void handleLoad(std::shared_ptr<TrackReference> track, std::function<bool()> trackLoadedCallback, uint32_t position_ms, bool isPaused);
     void pause();
     void cancelCurrentTrack();
+    // Gives up the song that loads, if any. Returns the number of the next load.
+    uint32_t dropLoad();
     void seekMs(size_t positionMs);
     void feedPCM(uint8_t *data, size_t len);
     void play();

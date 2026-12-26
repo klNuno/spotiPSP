@@ -175,14 +175,8 @@ void Player::cancelCurrentTrack()
     currentTrackMutex.unlock();
 }
 
-void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::function<bool()> trackLoadedCallback, uint32_t position_ms, bool isPaused)
+uint32_t Player::dropLoad()
 {
-    std::lock_guard<std::mutex> guard(loadTrackMutex);
-
-    pcmDataCallback framesCallback = [=](uint8_t *frames, size_t len) {
-        this->feedPCM(frames, len);
-     };
-
     // The track being replaced is deleted outside nextTrackMutex: its
     // destructor waits for its Mercury callback, which takes that mutex in
     // loadedTrackCallback. Skipping fast used to delete it under the callback
@@ -193,7 +187,18 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
     uint32_t load = ++loads;
     this->nextTrackMutex.unlock();
     delete replaced;
+    return load;
+}
 
+void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::function<bool()> trackLoadedCallback, uint32_t position_ms, bool isPaused)
+{
+    std::lock_guard<std::mutex> guard(loadTrackMutex);
+
+    pcmDataCallback framesCallback = [=](uint8_t *frames, size_t len) {
+        this->feedPCM(frames, len);
+     };
+
+    uint32_t load = dropLoad();
     SpotifyTrack *track = new SpotifyTrack(this->manager, trackReference, position_ms, isPaused);
     track->trackInfoReceived = this->trackChanged;
     track->failedTrackCallback = [this, track, load](int code) {

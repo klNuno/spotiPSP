@@ -143,7 +143,11 @@ void SpircController::setRemoteVolume(int volume) {
 // A skip asked by a user (here or on another device): stop the current track and
 // its buffered audio now instead of letting them play while the next one loads.
 // The end of a track takes endOfFileCallback instead and stays gapless.
+// So does a song still loading: past the end of the queue nothing replaces it,
+// and it started the queue again once loaded.
 void SpircController::skipTo() {
+    player->dropLoad();
+    loading = false;
     player->cancelCurrentTrack();
     flushAudio();
 }
