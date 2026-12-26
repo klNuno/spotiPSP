@@ -189,6 +189,7 @@ void PlayerState::updateTracks()
     innerFrame.state.track_count = remoteFrame.state.track_count;
     innerFrame.state.has_playing_track_index = true;
     innerFrame.state.playing_track_index = remoteFrame.state.playing_track_index;
+    if (innerFrame.state.playing_track_index >= innerFrame.state.track_count) innerFrame.state.playing_track_index = 0;
 
     if (remoteFrame.state.repeat)
     {
@@ -211,7 +212,7 @@ void PlayerState::setVolume(uint32_t volume)
 void PlayerState::setShuffle(bool shuffle)
 {
     innerFrame.state.shuffle = shuffle;
-    if (shuffle)
+    if (shuffle && innerFrame.state.track_count > 0)
     {
         // Put current song at the begining
         std::swap(innerFrame.state.track[0], innerFrame.state.track[innerFrame.state.playing_track_index]);

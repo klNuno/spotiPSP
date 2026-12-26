@@ -36,10 +36,12 @@ static Stream *hear(int n) {
 }
 
 // A frame from the phone of the same account.
-static void phone(MessageType type, bool active) {
+static void phone(MessageType type, bool active, bool on = false) {
     Frame frame = {};
     frame.has_typ = true; frame.typ = type; frame.ident = strdup("phone");
     frame.has_device_state = true; frame.device_state.has_is_active = true; frame.device_state.is_active = active;
+    frame.has_state = frame.state.has_shuffle = frame.state.has_repeat = true;
+    frame.state.shuffle = frame.state.repeat = on;
     auto part = pbEncode(Frame_fields, &frame);
     pb_release(Frame_fields, &frame);
     std::vector<uint8_t> data(15);
@@ -57,6 +59,21 @@ int main() {
     std::atomic<bool> queueEnded{false};
     player.flushAudio = [] { flushes++; };
     player.queueEnded = [&] { queueEnded = true; };
+
+    // Every button and every frame of a phone before a song was ever chosen.
+    int plays = 0;
+    auto everything = [&] {
+        for (bool on : {true, false}) {
+            for (auto type : {MessageType_kMessageTypeShuffle, MessageType_kMessageTypeRepeat, MessageType_kMessageTypeNext,
+                              MessageType_kMessageTypePrev, MessageType_kMessageTypePlay, MessageType_kMessageTypeLoad}) phone(type, false, on);
+            player.prevSong(); player.nextSong(); player.playToggle(); player.playToggle(); player.seek(1000);
+        }
+        player.reloadAfterReconnect();
+    };
+    player.setEventHandler([&](CSpotEvent &e) { if (e.eventType == CSpotEventType::LOAD || (e.eventType == CSpotEventType::PLAY_PAUSE && !std::get<bool>(e.data))) plays++; });
+    everything();
+    check(!SpotifyTrack::newest && !plays, "nothing plays without a song");
+    ends = flushes = 0;
     player.setEventHandler([](CSpotEvent &e) { if (e.eventType == CSpotEventType::QUEUE_END) ends++; if (e.eventType == CSpotEventType::LOAD_FAILED) failures++; });
 
     player.playTracks({song(1), song(2)}, "", 0, true);
@@ -150,6 +167,11 @@ int main() {
     player.playToggle();
     check(hear(4)->isPaused, "pause while a song loads");
 
+    // A phone sends an empty list: the song here goes on.
+    Stream *kept = Stream::playing;
+    phone(MessageType_kMessageTypeLoad, false);
+    check(Stream::playing == kept && !kept->cancelled, "an empty list from a phone changes nothing");
+
     // Another device takes over: play here goes on where it was left.
     player.setPause(false);
     Stream *left = Stream::playing;
@@ -190,7 +212,7 @@ int main() {
         }
     }
     check(!trespassed, "one thread owns the queue");
-    std::puts("PASS player: list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips");
+    std::puts("PASS player: buttons without a song, list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips");
     std::fflush(stdout);
     std::_Exit(0);
 }

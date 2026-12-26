@@ -86,6 +86,7 @@ void SpircController::subscribe() {
 }
 
 void SpircController::setPause(bool isPaused, bool notifyPlayer) {
+    if (!isPaused && !state->innerFrame.state.track_count) return;   // nothing was chosen yet
     if (loading) pausedWhileLoading = isPaused;
     // Playing again after yieldPlayback: claim the active slot back, so Spotify
     // stops the device that took it.
@@ -266,6 +267,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
         break;
     case MessageType_kMessageTypeLoad: {
         CSPOT_LOG(debug, "Load frame!");
+        if (!state->remoteFrame.state.track_count) break;
 
         state->setActive(true);
         skipTo();
@@ -448,6 +450,7 @@ void SpircController::reloadAfterReconnect() {
 }
 
 void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follows) {
+    if (!state->innerFrame.state.track_count) return;   // L before any song was chosen
     sendEvent(CSpotEventType::LOAD, (int) position_ms);
     state->setPlaybackState(PlaybackState::Loading);
     pausedWhileLoading = isPaused;
