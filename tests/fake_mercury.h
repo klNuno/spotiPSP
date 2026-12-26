@@ -20,6 +20,8 @@ public:
     int64_t loseStart = -1;
     bool loseForever = false;
     std::atomic<int> lost{0};
+    std::atomic<bool> connected{true};
+    bool isConnected() { return connected; }
     int mostAhead = 0;
     int slowMs = 0;   // per 128 KB; 0: every answer takes 10 ms
     std::chrono::steady_clock::time_point linkFree;
@@ -38,6 +40,7 @@ public:
         return fetchAudioChunk(id, key, index * AUDIO_CHUNK_SIZE / 4, (index + 1) * AUDIO_CHUNK_SIZE / 4);
     }
     std::shared_ptr<AudioChunk> fetchAudioChunk(std::vector<uint8_t>, std::vector<uint8_t> &key, uint32_t start, uint32_t end) {
+        while (!connected) std::this_thread::yield();
         std::lock_guard<std::mutex> guard(mutex);
         auto chunk = std::make_shared<AudioChunk>(sequence++, key, start * 4, end * 4);
         asked.push_back(chunk);

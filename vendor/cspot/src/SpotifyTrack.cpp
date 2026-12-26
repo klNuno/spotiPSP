@@ -1,8 +1,6 @@
 #include "SpotifyTrack.h"
 #include "unistd.h"
 #include "MercuryManager.h"
-#include <cassert>
-#include "CspotAssert.h"
 #include "Logger.h"
 #include "ConfigJSON.h"
 
@@ -62,6 +60,22 @@ static int pickAudioFile(const AudioFile *files, pb_size_t count, AudioFormat wa
     return -1;
 }
 
+// Spotify leaves out what it does not know: a cover, an artist, a name.
+static std::string text(const char *s) { return s == nullptr ? "" : s; }
+static std::vector<uint8_t> bytes(pb_bytes_array_t *b) { return b == nullptr ? std::vector<uint8_t>() : pbArrayToVector(b); }
+static std::string coverUrl(const ImageGroup *covers)
+{
+    if (covers == nullptr || covers->image_count == 0) return "";
+    auto id = bytes(covers->image[0].file_id);
+    return id.empty() ? "" : "https://i.scdn.co/image/" + bytesToHexString(id);
+}
+
+void SpotifyTrack::unavailable(const char *reason)
+{
+    CSPOT_LOG(error, "This song cannot play: %s", reason);
+    if (failedTrackCallback) failedTrackCallback(Unavailable);
+}
+
 bool SpotifyTrack::countryListContains(char *countryList, char *country)
 {
     uint16_t countryList_length = strlen(countryList);
@@ -114,70 +128,47 @@ void SpotifyTrack::trackInformationCallback(std::unique_ptr<MercuryResponse> res
 {
     if (this->fileId.size() != 0)
         return;
-    CSPOT_ASSERT(response->parts.size() > 0, "response->parts.size() must be greater than 0");
+    if (response->parts.empty() || response->parts[0].empty()) return unavailable("Spotify does not know it");
 
     pb_release(Track_fields, &trackInfo);
+    trackInfo = {};
     pbDecode(trackInfo, Track_fields, response->parts[0]);
 
-    CSPOT_LOG(info, "Track name: %s", trackInfo.name);
+    CSPOT_LOG(info, "Track name: %s", text(trackInfo.name).c_str());
     CSPOT_LOG(info, "Track duration: %d", trackInfo.duration);
     CSPOT_LOG(debug, "trackInfo.restriction.size() = %d", trackInfo.restriction_count);
 
     int altIndex = -1;
-    while (!canPlayTrack(altIndex))
+    bool playable = true;
+    while (playable && !canPlayTrack(altIndex))
     {
         altIndex++;
         CSPOT_LOG(info, "Trying alternative %d", altIndex);
-    
-        if(altIndex >= trackInfo.alternative_count) {
-            // no alternatives for song
-            CSPOT_LOG(error, "Track not playable in this country");
-            return;
-        }
+        playable = altIndex < trackInfo.alternative_count;
     }
 
-    std::vector<uint8_t> trackId;
-    this->fileId = std::vector<uint8_t>();
-
-    if(altIndex < 0)
-    {
-        trackId = pbArrayToVector(trackInfo.gid);
-        int x = pickAudioFile(trackInfo.file, trackInfo.file_count, configMan->format);
-        if (x >= 0)
-        {
-            this->fileId = pbArrayToVector(trackInfo.file[x].file_id);
-        }
-    }
-    else
-    {
-        trackId = pbArrayToVector(trackInfo.alternative[altIndex].gid);
-        const Track &alt = trackInfo.alternative[altIndex];
-        int x = pickAudioFile(alt.file, alt.file_count, configMan->format);
-        if (x >= 0)
-        {
-            this->fileId = pbArrayToVector(alt.file[x].file_id);
-        }
-    }
-    if (this->fileId.empty())
-    {
-        CSPOT_LOG(error, "No Vorbis file for this track");
-    }
-
+    // Said even of a song that cannot play: the screen names what is refused.
     if (trackInfoReceived != nullptr)
     {
-        auto imageId = pbArrayToVector(trackInfo.album.cover_group.image[0].file_id);
-        auto gid = pbArrayToVector(trackInfo.gid);
+        auto gid = bytes(trackInfo.gid);
         TrackInfo simpleTrackInfo = {
-            .name = std::string(trackInfo.name),
-            .album = std::string(trackInfo.album.name),
-            .artist = std::string(trackInfo.artist[0].name),
-            .imageUrl = "https://i.scdn.co/image/" + bytesToHexString(imageId),
+            .name = text(trackInfo.name),
+            .album = text(trackInfo.album.name),
+            .artist = trackInfo.artist_count > 0 ? text(trackInfo.artist[0].name) : "",
+            .imageUrl = coverUrl(&trackInfo.album.cover_group),
             .duration = trackInfo.duration,
             .gid = bytesToHexString(gid),
         };
 
         trackInfoReceived(simpleTrackInfo);
     }
+    if (!playable) return unavailable("not in this country");
+
+    const Track &version = altIndex < 0 ? trackInfo : trackInfo.alternative[altIndex];
+    auto trackId = bytes(version.gid);
+    int file = pickAudioFile(version.file, version.file_count, configMan->format);
+    if (file >= 0) this->fileId = bytes(version.file[file].file_id);
+    if (this->fileId.empty()) return unavailable("no Vorbis file");
 
     this->requestAudioKey(this->fileId, trackId, trackInfo.duration, position_ms, isPaused);
 }
@@ -187,40 +178,39 @@ void SpotifyTrack::episodeInformationCallback(std::unique_ptr<MercuryResponse> r
     if (this->fileId.size() != 0)
         return;
     CSPOT_LOG(debug, "Got to episode");
-    CSPOT_ASSERT(response->parts.size() > 0, "response->parts.size() must be greater than 0");
+    if (response->parts.empty() || response->parts[0].empty()) return unavailable("Spotify does not know it");
     pb_release(Episode_fields, &episodeInfo);
+    episodeInfo = {};
     pbDecode(episodeInfo, Episode_fields, response->parts[0]);
 
-    CSPOT_LOG(info, "--- Episode name: %s", episodeInfo.name);
-
-    this->fileId = std::vector<uint8_t>();
+    CSPOT_LOG(info, "--- Episode name: %s", text(episodeInfo.name).c_str());
 
     // TODO: option to set file quality
     for (int x = 0; x < episodeInfo.audio_count; x++)
     {
         if (episodeInfo.audio[x].format == AudioFormat_OGG_VORBIS_96)
         {
-            this->fileId = pbArrayToVector(episodeInfo.audio[x].file_id);
+            this->fileId = bytes(episodeInfo.audio[x].file_id);
             break; // If file found stop searching
         }
     }
 
     if (trackInfoReceived != nullptr)
     {
-        auto imageId = pbArrayToVector(episodeInfo.covers->image[0].file_id);
         TrackInfo simpleTrackInfo = {
-            .name = std::string(episodeInfo.name),
+            .name = text(episodeInfo.name),
             .album = "",
             .artist = "",
-            .imageUrl = "https://i.scdn.co/image/" + bytesToHexString(imageId),
-            .duration = trackInfo.duration,
+            .imageUrl = coverUrl(episodeInfo.covers),
+            .duration = episodeInfo.duration,
 
         };
 
         trackInfoReceived(simpleTrackInfo);
     }
 
-    this->requestAudioKey(this->fileId, pbArrayToVector(episodeInfo.gid), episodeInfo.duration, position_ms, isPaused);
+    if (this->fileId.empty()) return unavailable("no Vorbis file");
+    this->requestAudioKey(this->fileId, bytes(episodeInfo.gid), episodeInfo.duration, position_ms, isPaused);
 }
 
 void SpotifyTrack::requestAudioKey(std::vector<uint8_t> fileId, std::vector<uint8_t> trackId, int32_t trackDuration, uint32_t position_ms, bool isPaused)
@@ -230,15 +220,8 @@ void SpotifyTrack::requestAudioKey(std::vector<uint8_t> fileId, std::vector<uint
         {
             CSPOT_LOG(info, "Successfully got audio key!");
             auto audioKey = std::vector<uint8_t>(res.begin() + 4, res.end());
-            if (this->fileId.size() > 0)
-            {
-                this->audioStream = std::make_unique<ChunkedAudioStream>(this->fileId, audioKey, trackDuration, this->manager, position_ms, isPaused);
-                loadedTrackCallback();
-            }
-            else
-            {
-                CSPOT_LOG(error, "Error while fetching audiokey...");
-            }
+            this->audioStream = std::make_unique<ChunkedAudioStream>(this->fileId, audioKey, trackDuration, this->manager, position_ms, isPaused);
+            loadedTrackCallback();
         }
         else
         {

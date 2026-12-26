@@ -43,6 +43,20 @@ int main(int, char **argv) {
         check(heard.sum == 0xcd5919c9, "the samples the hardware test expects");
     }
     {
+        // The Wi-Fi is away when the song opens. The other thread stands for
+        // the decoder's: only that one may wait.
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        manager->connected = false;
+        std::thread back([&] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); manager->connected = true; });
+        auto began = Clock::now();
+        ChunkedAudioStream stream(id, key, 0, manager, 0, false);
+        check(since(began) < 100, "opening a track must not wait for the link");
+        Heard heard; listen(stream, heard);
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        back.join();
+        check(heard.bytes == 8 * 44100 * 4 && heard.finished == 1, "the whole song once the link is back");
+    }
+    {
         // The end of the file, which the decoder reads to open, is late.
         auto manager = std::make_shared<MercuryManager>(song, key);
         manager->loseStart = (song.size() / 4 - 0x1000 + 3) / 4 * 16;
@@ -95,5 +109,5 @@ int main(int, char **argv) {
         stream.startPlaybackLoop(pcm.data(), pcm.size());
         check(heard.bytes == 0 && heard.finished == 0, "a track skipped before it starts stays silent");
     }
-    std::puts("PASS audio stream: lost header, exact samples, jump while opening and playing, skip during a stall, skip before the start");
+    std::puts("PASS audio stream: lost header, link down, exact samples, jump while opening and playing, skip during a stall, skip before the start");
 }

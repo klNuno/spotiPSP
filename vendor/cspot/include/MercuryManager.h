@@ -6,6 +6,7 @@
 #include <functional>
 #include <vector>
 #include <mutex>
+#include <condition_variable>
 #include "ShannonConnection.h"
 #include "MercuryResponse.h"
 #include "Packet.h"
@@ -63,7 +64,11 @@ public:
 private:
   Header tempMercuryHeader;
   std::map<uint64_t, mercuryCallback> callbacks;
-  std::mutex reconnectionMutex;
+  // Guards session and connected. Never held while a new link is made: the
+  // thread of the buttons sends too, and must not wait for the Wi-Fi.
+  std::mutex sessionMutex;
+  std::condition_variable linked;
+  bool connected = true;
   std::mutex runningMutex;
   std::mutex stopMutex;
   std::map<std::string, mercuryCallback> subscriptions;
@@ -73,15 +78,17 @@ private:
   std::vector<std::unique_ptr<Packet>> queue;
   std::mutex queueMutex;
   std::unique_ptr<WrappedSemaphore> queueSemaphore;
-  unsigned long long lastRequestTimestamp = -1;
-  unsigned long long lastPingTimestamp = -1;
+  // AudioChunk::clockMs(): a ping changes the synced clock, and with it every
+  // date taken before.
+  std::atomic<uint32_t> lastRequestAt{0};   // 0: nothing is awaited
+  std::atomic<uint32_t> lastPingAt;
   uint64_t sequenceId;
   uint32_t audioKeySequence;
   audioKeyCallback keyCallback;
   const void *keyCallbackOwner = nullptr;
   // Spotivita: callbacks and keyCallback are called on the cspot thread
   // (updateQueue) while the player thread deletes a finished track, which
-  // unregisters them. Taken before reconnectionMutex, held while a callback
+  // unregisters them. Taken before sessionMutex, held while a callback
   // runs, so a track's destructor waits for its callback to return.
   std::recursive_mutex callbackMutex;
 
@@ -96,6 +103,8 @@ public:
   char countryCode[2];
 
   bool timeoutHandler();
+  // While the link is down these send nothing and return at once. Once it is
+  // back, reconnectedCallback has to ask again for what still matters.
   uint64_t execute(MercuryType method, std::string uri, mercuryCallback &callback, mercuryCallback &subscription, mercuryParts &payload);
   uint64_t execute(MercuryType method, std::string uri, mercuryCallback &callback, mercuryCallback &subscription);
   uint64_t execute(MercuryType method, std::string uri, mercuryCallback &callback, mercuryParts &payload);
@@ -104,6 +113,8 @@ public:
   void stop();
   void handleQueue();
   void requestAudioKey(std::vector<uint8_t> trackId, std::vector<uint8_t> fileId, audioKeyCallback &audioCallback, const void *owner = nullptr);
+  bool isConnected();
+  // These wait for the link: for the decoder's thread.
   std::shared_ptr<AudioChunk> fetchAudioChunk(std::vector<uint8_t> fileId, std::vector<uint8_t> &audioKey, uint16_t index);
   std::shared_ptr<AudioChunk> fetchAudioChunk(std::vector<uint8_t> fileId, std::vector<uint8_t> &audioKey, uint32_t startPos, uint32_t endPos);
   void unregisterAudioCallback(uint16_t seqId);

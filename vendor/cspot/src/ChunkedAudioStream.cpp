@@ -64,9 +64,10 @@ ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<
 
     this->byteStream = std::make_shared<ChunkedByteStream>(manager);
     this->byteStream->setFileInfo(fileId, audioKey);
-    // Only asks. The answer is awaited in the playback loop: this constructor
-    // runs on the thread that handles the buttons and Connect.
-    this->byteStream->requestFileInformation();
+    // Only asks. The answer is awaited in the playback loop, as is the link if
+    // it is down: this constructor runs on the thread that handles the buttons
+    // and Connect.
+    if (manager->isConnected()) this->byteStream->requestFileInformation();
     vorbisFile = { };
     vorbisCallbacks =
         {

@@ -30,6 +30,7 @@ jobs:
         run: sh tests/pairing.sh
       - name: Check audio chunk boundaries and account API recovery
         run: |
+          sh tests/link.sh
           sh tests/audio_chunk.sh
           sh tests/read_ahead.sh
           sh tests/audio_stream.sh
@@ -39,7 +40,7 @@ jobs:
       - name: Look for threads that touch the same data
         run: |
           export SANITIZE=-fsanitize=thread
-          for t in player read_ahead audio_stream; do setarch -R sh tests/$t.sh; done
+          for t in player link read_ahead audio_stream; do setarch -R sh tests/$t.sh; done
       - name: Install pinned PSPDEV
         shell: bash
         run: |

@@ -39,6 +39,7 @@ private:
     void requestAudioKey(std::vector<uint8_t> fileId, std::vector<uint8_t> trackId, int32_t trackDuration, uint32_t position_ms, bool isPaused);
     bool countryListContains(char *countryList, char *country);
     bool canPlayTrack(int altIndex);
+    void unavailable(const char *reason);
     Track trackInfo;
     Episode episodeInfo;
 
@@ -49,6 +50,7 @@ private:
 public:
     SpotifyTrack(std::shared_ptr<MercuryManager> manager, std::shared_ptr<TrackReference> trackRef, uint32_t position_ms, bool isPaused);
     ~SpotifyTrack();
+    static constexpr int Unavailable = -2;   // failedTrackCallback: withdrawn, not for this country, or without a file
     uint64_t reqSeqNum = -1;
     std::atomic<bool> loaded = false;
     std::function<void()> loadedTrackCallback;

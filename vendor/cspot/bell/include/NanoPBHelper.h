@@ -25,7 +25,7 @@ T pbDecode(const pb_msgdesc_t *fields, std::vector<uint8_t> &data)
 
     T result = {};
     // Create stream
-    pb_istream_t stream = pb_istream_from_buffer(&data[0], data.size());
+    pb_istream_t stream = pb_istream_from_buffer(data.data(), data.size());
 
     // Decode the message
     if (pb_decode(&stream, fields, &result) == false) {
@@ -38,7 +38,7 @@ template <typename T>
 void pbDecode(T &result, const pb_msgdesc_t *fields, std::vector<uint8_t> &data)
 {
     // Create stream
-    pb_istream_t stream = pb_istream_from_buffer(&data[0], data.size());
+    pb_istream_t stream = pb_istream_from_buffer(data.data(), data.size());
 
     // Decode the message
     if (pb_decode(&stream, fields, &result) == false) {

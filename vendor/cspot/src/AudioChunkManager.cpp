@@ -48,8 +48,9 @@ void AudioChunkManager::failAllChunks() {
     // Enumerate all the chunks and mark em all failed
     for (auto const &chunk : this->chunks) {
         if (!chunk->isLoaded) {
-            chunk->isLoaded = true;
+            // In this order: a reader between the two took it for a good one.
             chunk->isFailed = true;
+            chunk->isLoaded = true;
             chunk->isHeaderFileSizeLoadedSemaphore->give();
             chunk->isLoadedSemaphore->give();
         }
