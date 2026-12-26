@@ -34,6 +34,10 @@ jobs:
           sh tests/read_ahead.sh
           sh tests/audio_stream.sh
           sh tests/api_retry.sh
+      - name: Look for threads that touch the same data
+        run: |
+          export SANITIZE=-fsanitize=thread
+          for t in player read_ahead audio_stream; do setarch -R sh tests/$t.sh; done
       - name: Install pinned PSPDEV
         shell: bash
         run: |
