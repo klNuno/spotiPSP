@@ -331,9 +331,15 @@ void vorbis_book_clear(codebook *b){
      the static codebook belongs to the info struct */
   if(b->q_val)_ogg_free(b->q_val);
   if(b->dec_table)_ogg_free(b->dec_table);
+  if(b->fast)_ogg_free(b->fast);
+  if(b->values)_ogg_free(b->values);
 
   memset(b,0,sizeof(*b));
 }
+
+#define FAST_BITS 8
+
+static void build_fast(codebook *s);
 
 int vorbis_book_unpack(oggpack_buffer *opb,codebook *s){
   char         *lengthlist=NULL;
@@ -490,6 +496,7 @@ int vorbis_book_unpack(oggpack_buffer *opb,codebook *s){
 	if(oggpack_eop(opb))goto _eofout;
 
 	s->q_pack=_ilog(quantvals-1); 
+	s->q_count=quantvals;
 	s->dec_type=2;
 	s->dec_nodeb=_determine_node_bytes(s->used_entries,
 					   (_ilog(quantvals-1)*s->dim+8)/8); 
@@ -541,6 +548,7 @@ int vorbis_book_unpack(oggpack_buffer *opb,codebook *s){
 
   if(oggpack_eop(opb))goto _eofout;
 
+  build_fast(s);
   return 0;
  _errout:
  _eofout:
@@ -548,19 +556,11 @@ int vorbis_book_unpack(oggpack_buffer *opb,codebook *s){
   return -1;
 }
 
-static inline ogg_uint32_t decode_packed_entry_number(codebook *book, 
-						      oggpack_buffer *b){
+/* Follows the tree with the read low bits of lok. Returns the bits used, or
+   read+1 when they do not reach a leaf. */
+static int walk(const codebook *book, long lok, int read, ogg_uint32_t *entry){
   ogg_uint32_t chase=0;
-  int  read=book->dec_maxlength;
-  long lok = oggpack_look(b,read),i;
-  
-  while(lok<0 && read>1)
-    lok = oggpack_look(b, --read);
-
-  if(lok<0){
-    oggpack_adv(b,1); /* force eop */
-    return -1;
-  }
+  int i;
 
   /* chase the tree with the bits we got */
   if(book->dec_nodeb==1){
@@ -628,12 +628,72 @@ static inline ogg_uint32_t decode_packed_entry_number(codebook *book,
     }
   }
   
-  if(i<read){
-    oggpack_adv(b,i+1);
-    return chase;
+  *entry=chase;
+  return i+1;
+}
+
+static void build_fast(codebook *s){
+  int bits=s->dec_maxlength<FAST_BITS?s->dec_maxlength:FAST_BITS,i;
+  if(s->used_entries<1 || bits<1 || !s->dec_table)return;
+  s->fast=_ogg_malloc(sizeof(*s->fast)<<FAST_BITS);
+  if(!s->fast)return;
+  for(i=0;i<1<<FAST_BITS;i++){
+    ogg_uint32_t entry;
+    int used=walk(s,i,bits,&entry);
+    s->fast[i]=used<=bits && entry<(1u<<27) ? (ogg_uint32_t)used<<27|entry : 0;
   }
-  oggpack_adv(b,read+1);
-  return(-1);
+}
+
+/* The next 32 bits when at least that many are in this buffer. */
+static inline ogg_uint32_t peek(const oggpack_buffer *b){
+  ogg_uint32_t word;
+  memcpy(&word,b->headptr,sizeof(word));
+  return word>>b->headbit;
+}
+
+static inline void skip(oggpack_buffer *b,int bits){
+  bits+=b->headbit;
+  b->headbit=bits&7;
+  b->headend-=bits>>3;
+  b->headptr+=bits>>3;
+}
+
+static ogg_uint32_t decode_long_entry(codebook *book, oggpack_buffer *b){
+  int  read=book->dec_maxlength,used;
+  long lok;
+  ogg_uint32_t entry;
+
+  /* 25 bits are always there after the shift; 8 bytes also keep the end away. */
+  if(b->headend>=8 && read<=25){
+    used=walk(book,peek(b),read,&entry);
+    skip(b,used);
+    return used<=read ? entry : (ogg_uint32_t)-1;
+  }
+
+  lok = oggpack_look(b,read);
+  while(lok<0 && read>1)
+    lok = oggpack_look(b, --read);
+
+  if(lok<0){
+    oggpack_adv(b,1); /* force eop */
+    return -1;
+  }
+
+  used=walk(book,lok,read,&entry);
+  oggpack_adv(b,used);
+  return used<=read ? entry : (ogg_uint32_t)-1;
+}
+
+static inline ogg_uint32_t decode_packed_entry_number(codebook *book,
+						      oggpack_buffer *b){
+  if(b->headend>=8 && book->fast){
+    ogg_uint32_t found=book->fast[peek(b)&((1<<FAST_BITS)-1)];
+    if(found){
+      skip(b,found>>27);
+      return found&0x7ffffff;
+    }
+  }
+  return decode_long_entry(book,b);
 }
 
 /* returns the [original, not compacted] entry number or -1 on eof *********/
@@ -642,7 +702,31 @@ long vorbis_book_decode(codebook *book, oggpack_buffer *b){
  return decode_packed_entry_number(book,b);
 }
 
-int decode_map(codebook *s, oggpack_buffer *b, ogg_int32_t *v, int point){
+/* The value of every quantized number of a book, so that decoding looks one up
+   instead of multiplying. NULL when the book does not fit the table. */
+static ogg_int32_t *book_values(codebook *s,int point){
+  int bits=s->dec_type==1?s->q_bits:s->q_pack,shiftM=point-s->q_delp,i;
+  ogg_int32_t add=point-s->q_minp;
+
+  if(s->values && s->values_point==point)return s->values;
+  if((s->dec_type!=1 && s->dec_type!=2) || s->q_seq || bits>8)return NULL;
+  if(!s->values)s->values=_ogg_malloc(sizeof(*s->values)<<bits);
+  if(!s->values)return NULL;
+  add=add>0 ? s->q_min>>add : s->q_min<<-add;
+  for(i=0;i<1<<bits;i++){
+    ogg_int32_t v=i;
+    if(s->dec_type==2){
+      if(i>=s->q_count)v=0;
+      else v=s->q_bits<=8 ? ((unsigned char *)s->q_val)[i] : ((ogg_uint16_t *)s->q_val)[i];
+    }
+    v*=s->q_del;
+    s->values[i]=add+(shiftM>0 ? v>>shiftM : v<<-shiftM);
+  }
+  s->values_point=point;
+  return s->values;
+}
+
+static int decode_map(codebook *s, oggpack_buffer *b, ogg_int32_t *v, int point){
   ogg_uint32_t entry = decode_packed_entry_number(s,b);
   int i;
   if(oggpack_eop(b))return(-1);
@@ -780,6 +864,23 @@ long vorbis_book_decodevv_add(codebook *book,ogg_int32_t **a,
     long i,j;
     int chptr=0;
     long m=offset+n;
+    const ogg_int32_t *values=book_values(book,point);
+
+    /* The common case: two channels interleaved, whole vectors. */
+    if(values && ch==2 && !(book->dim&1) && !((n*2)%book->dim)){
+      ogg_int32_t *l=a[0]+offset,*r=a[1]+offset,*end=l+n;
+      int bits=book->dec_type==1?book->q_bits:book->q_pack;
+      ogg_uint32_t mask=(1<<bits)-1;
+      while(l<end){
+	ogg_uint32_t entry=decode_packed_entry_number(book,b);
+	if(oggpack_eop(b))return -1;
+	for(j=book->dim;j>0;j-=2){
+	  *l+++=values[entry&mask]; entry>>=bits;
+	  *r+++=values[entry&mask]; entry>>=bits;
+	}
+      }
+      return 0;
+    }
     
     for(i=offset;i<m;){
       if(decode_map(book,b,v,point))return -1;

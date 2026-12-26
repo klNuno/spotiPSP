@@ -41,7 +41,15 @@ typedef struct codebook{
   int         q_seq;
   int         q_bits;
   int         q_pack;
+  int         q_count;         /* values in q_val, dec_type 2 */
   void       *q_val;   
+
+  /* First bits of a code to its entry: length in the top 5 bits, 0 when the
+     code is longer than FAST_BITS or its entry too large. */
+  ogg_uint32_t *fast;
+  /* Dequantized values at fixed point values_point, one per quantized value. */
+  ogg_int32_t *values;
+  int          values_point;
 
 } codebook;
 

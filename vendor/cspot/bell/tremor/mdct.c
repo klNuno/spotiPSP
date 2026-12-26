@@ -257,8 +257,8 @@ STIN void mdct_step7(DATA_TYPE *x,int n,int step){
 
               r0     = w0[0]  + w1[0];
               r1     = w1[1]  - w0[1];	      
-	      r2     = MULT32(r0, T[1]) + MULT32(r1, T[0]);
-	      r3     = MULT32(r1, T[1]) - MULT32(r0, T[0]);
+	      r2     = SUM32(r0, T[1], r1, T[0]);
+	      r3     = DIF32(r1, T[1], r0, T[0]);
 	      T+=step;
 
 	      r0     = (w0[1] + w1[1])>>1;
@@ -276,8 +276,8 @@ STIN void mdct_step7(DATA_TYPE *x,int n,int step){
               r0     = w0[0]  + w1[0];
               r1     = w1[1]  - w0[1];	
 	      T-=step;
-	      r2     = MULT32(r0, T[0]) + MULT32(r1, T[1]);
-	      r3     = MULT32(r1, T[0]) - MULT32(r0, T[1]);      
+	      r2     = SUM32(r0, T[0], r1, T[1]);
+	      r3     = DIF32(r1, T[0], r0, T[1]);
 
 	      r0     = (w0[1] + w1[1])>>1;
               r1     = (w0[0] - w1[0])>>1;
@@ -450,9 +450,9 @@ void mdct_unroll_lap(int n0,int n1,
   wL    += off;
   end   -= n;
   while(r>post){
-    l-=2;
-    *out = CLIP_TO_15((MULT31(*--r,*--wR) + MULT31(*l,*wL++))>>9);
-    out+=step;
+    l-=2; --r; --wR;
+    *out = CLIP_TO_15(SUM32(r[0],wR[0],l[0],wL[0])>>8);
+    ++wL; out+=step;
   }
 
   n      = (end<halfLap?end:halfLap);
@@ -465,8 +465,9 @@ void mdct_unroll_lap(int n0,int n1,
   wR    -= off;
   wL    += off;
   while(r<post){
-    *out = CLIP_TO_15((MULT31(*r++,*--wR) - MULT31(*l,*wL++))>>9);
-    out+=step;
+    --wR;
+    *out = CLIP_TO_15(DIF32(r[0],wR[0],l[0],wL[0])>>8);
+    ++wL; ++r; out+=step;
     l+=2;
   }
 
