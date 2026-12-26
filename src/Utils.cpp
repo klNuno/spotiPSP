@@ -151,7 +151,8 @@ bool init_network() {
 // again for each connection, and each connection kept its own copy.
 // Threads share them without a lock: checking a signature writes one thing in a
 // root, the cached R^2 mod N of its key, and mbedTLS 2.28 stores its pointer
-// last, in one word. Two threads at once compute it twice, no more.
+// last, in one word. Two threads at once compute it twice, no more. An elliptic
+// curve key is copied before each check.
 static mbedtls_x509_crt *rootCertificates() {
     static mbedtls_x509_crt chain;static bool ready=false;static std::mutex mutex;
     std::lock_guard<std::mutex> guard(mutex);

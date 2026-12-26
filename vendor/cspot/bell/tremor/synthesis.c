@@ -9,7 +9,6 @@
 #include "synthesis.h"
 
 extern void mdct_backward_int(int n,DATA_TYPE *in);
-static float zz[1024] __attribute__((aligned(64)));
 
 /* One sample: 1.5*2^23 leaves the rounded value in the low bits. The quarter keeps every
  * sample within one step of the integer decoder, which rounds down. */
@@ -76,13 +75,13 @@ INL void group(int points,int k,const float *restrict z,float *restrict left,flo
 #define S (points/8)
   LO(0)LO(1)LO(2)LO(3)HI(4)HI(5)HI(6)HI(7) }
 }
-static __attribute__((noinline)) void back_long(float *out){
+static __attribute__((noinline)) void back_long(float *out,float *zz){
   int a,b;
   first(512,out,zz,rot1024,tw512);
   for(a=0;a<8;a++)middle(zz+128*a,tw64);
   for(b=0;b<8;b++)for(a=0;a<8;a++)group(512,a+8*b,zz+128*a+16*b,out,out+512,rot1024+16*(a+8*b));
 }
-static __attribute__((noinline)) void back_short(float *out){
+static __attribute__((noinline)) void back_short(float *out,float *zz){
   int a;
   first(64,out,zz,rot128,tw64);
   for(a=0;a<8;a++)group(64,a,zz+16*a,out,out+64,rot128+16*a);
@@ -132,9 +131,11 @@ void synthesis_to_float(ogg_int32_t *d,int n){
 
 void mdct_backward(int n,DATA_TYPE *in){
   float *out=(float *)in;
-  if(n==2048)back_long(out);
-  else if(n==256)back_short(out);
-  else{
+  /* On the stack: the hardware test may decode while a song still does. */
+  if(n==2048||n==256){
+    float zz[1024] __attribute__((aligned(64)));
+    if(n==2048)back_long(out,zz);else back_short(out,zz);
+  }else{
     float *t=(float *)alloca(n);int i;
     for(i=0;i<n/2;i++){float v=out[i];in[i]=v>2e9f?2000000000:v>-2e9f?(ogg_int32_t)v:-2000000000;}
     mdct_backward_int(n,in);

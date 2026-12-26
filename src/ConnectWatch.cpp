@@ -18,7 +18,7 @@ namespace {
 const int WATCH_STACK_SIZE = 0x80000;
 // The dealer drops a connection that stays silent; the web player pings
 // every 30 s.
-const uint64_t PING_US = 30ULL * 1000000ULL;
+const uint64_t PING_US = 30ULL * 1000000ULL, SILENCE_US = 75ULL * 1000000ULL;
 // A cluster with a long queue runs to a few hundred KB; anything past this is
 // not one.
 
@@ -114,11 +114,13 @@ bool ConnectWatch::session() {
         setStatus("connection failed"); return false;
     }
     setStatus("connected"); logLine("Connect dealer connected");
-    uint64_t ping=nowUs();
+    uint64_t ping=nowUs(),heard=ping;
     while(true) {
         std::string message;int result=socket.receive(message);
         if(result<0)break;
-        if(result==1&&!handleMessage(message))break;
+        if(result==1){heard=nowUs();if(!handleMessage(message))break;}
+        // Each ping is answered: this long without a word, the link is dead.
+        if(nowUs()-heard>SILENCE_US)break;
         if(nowUs()-ping>PING_US){if(!socket.send("{\"type\":\"ping\"}"))break;ping=nowUs();}
         sceKernelDelayThread(50000);
     }

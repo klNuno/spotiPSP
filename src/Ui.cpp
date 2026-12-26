@@ -60,7 +60,7 @@ void Ui::change(){
     if(setting==0)runtime.quality(runtime.bitrate==96?160:runtime.bitrate==160?320:96);
     else if(setting==1){if(!runtime.browsingOnly&&now.elsewhere)runtime.net.post([this]{runtime.connect.transfer(DEVICE_ID);},true);}
     else if(setting==2){at=Library;browser.library(true);}
-    else if(hardwareTest){runtime.transport("pause");hardwareTest();}
+    else if(hardwareTest){runtime.command([](SpircController &p){p.setPause(true);});hardwareTest();}
 }
 // Presses add up; the jump is made once the thumb rests.
 void Ui::seek(int by){
