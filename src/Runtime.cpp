@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "Login5.h"
 #include "Pairing.h"
+#include <TaskPriority.h>
 #include <SpircController.h>
 #include <Session.h>
 #include <LoginBlob.h>
@@ -58,7 +59,9 @@ LoginState Runtime::loginSnapshot(){
 }
 void Runtime::login(LoginAction action){
     int state=status;
-    if(state<0&&state!=WorkerFailed)loginRequest=action;
+    // Said while the Wi-Fi connects: the worker reads it once connected.
+    if(state==SavedAccount){if(action==LoginAction::Pair){loginRequest=action;if(!status.compare_exchange_strong(state,0))loginRequest=LoginAction::None;}}
+    else if(state<0&&state!=WorkerFailed)loginRequest=action;
 }
 void Runtime::command(std::function<void(SpircController&)> fn){
     if(status<2||browsingOnly)return;
@@ -67,42 +70,88 @@ void Runtime::command(std::function<void(SpircController&)> fn){
 void Runtime::play(std::vector<std::string> tracks,std::string context,int index,bool more){
     command([tracks=std::move(tracks),context,index,more](SpircController &p){p.playTracks(tracks,context,index,more);});
 }
+void Runtime::requeue(std::vector<std::string> tracks,std::string context,bool more){
+    command([tracks=std::move(tracks),context,more](SpircController &p){p.updateQueue(tracks,context,more);});
+}
+void Runtime::whenHeard(std::function<void()> fn){
+    std::lock_guard<std::mutex> g(laterMutex);later.push_back({audio->mark(),std::move(fn)});
+}
+bool Runtime::followSound(){
+    bool changed=false;
+    for(;;){
+        std::function<void()> fn;
+        {
+            std::lock_guard<std::mutex> g(laterMutex);
+            if(later.empty()||!audio->reached(later.front().mark))return changed;
+            fn=std::move(later.front().run);later.pop_front();
+        }
+        fn();changed=true;
+    }
+}
+bool Runtime::tail(){std::lock_guard<std::mutex> g(laterMutex);return !later.empty();}
+void Runtime::next(){
+    // In the last seconds of a track the decoder already holds the next one.
+    if(tail())audio->flush();else command([](SpircController &p){p.nextSong();});
+}
+Playing Runtime::playing(){
+    Playing p;auto s=connect.snapshot();p.version=s.version;
+    p.elsewhere=s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID;
+    if(!p.elsewhere){p.song=model.snapshot();return p;}
+    p.device=s.deviceName;p.song.name=s.title;p.song.artist=s.artist;p.song.imageUrl=s.imageUrl;p.song.uri=s.trackUri;
+    p.song.durationMs=s.durationMs;p.song.paused=!s.playing;
+    int64_t at=s.positionMs+(s.playing?(nowMicros()-s.receivedAtUs)/1000:0);
+    p.song.positionMs=int(s.durationMs>0&&at>s.durationMs?s.durationMs:at);
+    return p;
+}
+void Runtime::transport(const std::string &action,int value){
+    if(browsingOnly)return;
+    auto s=connect.snapshot();
+    if(s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID){
+        net.post([this,s,action,value]{connect.command(s.activeId,action=="toggle"?(s.playing?"pause":"resume"):action,value);},true);return;
+    }
+    if(action=="skip_next"){next();return;}
+    command([action,value](SpircController &p){
+        if(action=="toggle")p.playToggle();else if(action=="pause")p.setPause(true);else if(action=="resume")p.setPause(false);
+        else if(action=="skip_prev")p.prevSong();else if(action=="seek_to")p.seek(value);
+    });
+}
 void Runtime::quality(int value){
-    if(value!=96&&value!=160)return;
-    command([this,value](SpircController &){configMan->format=value==96?AudioFormat_OGG_VORBIS_96:AudioFormat_OGG_VORBIS_160;configMan->save();bitrate=value;});
+    if(value!=96&&value!=160&&value!=320)return;
+    command([this,value](SpircController &){configMan->format=value==96?AudioFormat_OGG_VORBIS_96:value==160?AudioFormat_OGG_VORBIS_160:AudioFormat_OGG_VORBIS_320;configMan->save();bitrate=value;});
 }
 void *Runtime::run(void *arg){
     auto &r=*static_cast<Runtime*>(arg);
+    // Handshakes and parsing until the player exists: the interface goes first.
+    setTaskPriority(TaskPriority::Network);
     if(FILE *flag=fopen("network-only.flag","rb")){fclose(flag);r.browsingOnly=true;}
     spotipsp_diagnostic("network worker start");
-    while(!init_network()){
-        r.status=-1;
-        while(r.loginRequest.exchange(LoginAction::None)!=LoginAction::Retry)sceKernelDelayThread(50000);
-        r.status=0;
-    }
-    curl_global_init(CURL_GLOBAL_DEFAULT);
+    uint64_t begin=nowMicros();
+    // Ready by the time the Wi-Fi is. A connection made sooner waits for it.
+    start_pthread([](void*)->void*{setTaskPriority(TaskPriority::Network);warm_tls();return nullptr;},nullptr,64*1024);
     auto files=std::make_shared<DiskFiles>();
     configMan=std::make_shared<ConfigJSON>("config.json",files);
-    configMan->deviceName=DEVICE_NAME;configMan->volume=65535;configMan->format=AudioFormat_OGG_VORBIS_96;
+    configMan->deviceName=DEVICE_NAME;configMan->volume=65535;configMan->format=AudioFormat_OGG_VORBIS_320;
     configMan->load();configMan->deviceName=DEVICE_NAME;configMan->volume=65535;
-    if(configMan->format!=AudioFormat_OGG_VORBIS_160)configMan->format=AudioFormat_OGG_VORBIS_96;
-    r.bitrate=configMan->format==AudioFormat_OGG_VORBIS_160?160:96;
+    if(configMan->format!=AudioFormat_OGG_VORBIS_160&&configMan->format!=AudioFormat_OGG_VORBIS_96)configMan->format=AudioFormat_OGG_VORBIS_320;
+    r.bitrate=configMan->format==AudioFormat_OGG_VORBIS_96?96:configMan->format==AudioFormat_OGG_VORBIS_160?160:320;
     std::string raw;
     std::shared_ptr<LoginBlob> saved;
     if(files->readFile("authBlob.json",raw)||files->readFile("authBlob.json.bak",raw))saved=PairingProtocol::stored(raw);
     raw.clear();
     {std::lock_guard<std::mutex> g(r.loginMutex);r.loginState.saved=bool(saved);}
-    auto blob=saved;
-    if(saved){
-        r.status=SavedAccount;
-        uint64_t until=nowMicros()+5000000;
-        while(nowMicros()<until){
-            auto action=r.loginRequest.exchange(LoginAction::None);
-            if(action==LoginAction::Pair){blob.reset();break;}
-            if(action==LoginAction::Saved||action==LoginAction::Retry)break;
-            sceKernelDelayThread(50000);
-        }
+    r.status=saved?SavedAccount:0;
+    while(!init_network()){
+        r.status=-1;
+        while(r.loginRequest.exchange(LoginAction::None)!=LoginAction::Retry)sceKernelDelayThread(50000);
+        r.status=saved?SavedAccount:0;
     }
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    // Another account can be asked for while the Wi-Fi connects, which takes
+    // longer than this: no wait is added.
+    while(r.status==SavedAccount&&nowMicros()-begin<2000000)sceKernelDelayThread(50000);
+    int waiting=SavedAccount;
+    if(saved)r.status.compare_exchange_strong(waiting,1);
+    auto blob=saved&&r.loginRequest.exchange(LoginAction::None)!=LoginAction::Pair?saved:nullptr;
     std::unique_ptr<Session> session;
     while(!session){
         if(!blob){
@@ -174,14 +223,23 @@ void *Runtime::run(void *arg){
     auto player=std::make_shared<SpircController>(mercury,blob->username,r.audio);
     player->flushAudio=[&r]{r.audio->flush();};
     player->queueEnded=[&r]{r.queueEnded=true;};
+    player->queueTaken=[&r](std::vector<std::vector<uint8_t>> gids,uint32_t index){
+        std::vector<std::string> uris;
+        for(auto &gid:gids){
+            std::string hex;char b[3];for(auto v:gid){snprintf(b,sizeof(b),"%02x",v);hex+=b;}
+            uris.push_back(SPOTIFY_TRACK_HEADER+spotify_hex_to_base62(hex));
+        }
+        r.net.deliver([&r,uris=std::move(uris),index]()mutable{if(r.queueTaken)r.queueTaken(std::move(uris),int(index));});
+    };
     player->setEventHandler([&r](CSpotEvent &e){
         switch(e.eventType){
         case CSpotEventType::TRACK_INFO:
-            if(auto t=std::get_if<TrackInfo>(&e.data)){r.model.setTrack(t->name,t->album,t->artist,t->imageUrl,t->duration,"spotify:track:"+spotify_hex_to_base62(t->gid));logLine("track loaded duration=%d",t->duration);}break;
+            if(auto t=std::get_if<TrackInfo>(&e.data)){logLine("track loaded duration=%d",t->duration);r.whenHeard([&r,t=*t]{r.model.setTrack(t.name,t.album,t.artist,t.imageUrl,t.duration,"spotify:track:"+spotify_hex_to_base62(t.gid));});}break;
         case CSpotEventType::PLAY_PAUSE:if(auto p=std::get_if<bool>(&e.data)){r.audio->setPaused(*p);r.model.setPaused(*p);logLine("paused=%d",*p);}break;
-        case CSpotEventType::SEEK:if(auto p=std::get_if<int>(&e.data))r.model.setPosition(*p);break;
-        case CSpotEventType::LOAD:r.model.setPosition(0);r.model.setLoading(true);break;
-        case CSpotEventType::PLAYBACK_START:r.model.setPosition(0);r.model.setLoading(false);logLine("playback started");break;
+        case CSpotEventType::SEEK:if(auto p=std::get_if<int>(&e.data))r.whenHeard([&r,p=*p]{r.model.setPosition(p);});break;
+        case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.whenHeard([&r,p=*p]{r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
+        case CSpotEventType::PLAYBACK_START:logLine("playback started");r.whenHeard([&r,p=r.loadPosition.load()]{r.model.setPosition(p);r.model.setLoading(false);});break;
+        case CSpotEventType::QUEUE_END:r.audio->finish();r.whenHeard([&r]{r.ended=true;r.audio->setPaused(true);r.model.setPaused(true);});break;
         case CSpotEventType::LOAD_FAILED:
             if(auto code=std::get_if<int>(&e.data)){r.model.setLoading(false);r.model.setError(*code<0?"Audio stream failed. Select a track to retry.":"Audio key refused ("+std::to_string(*code)+"). Select a track to retry.");logLine("playback load failed code=%d",*code);}break;
         default:break;
@@ -190,6 +248,7 @@ void *Runtime::run(void *arg){
     mercury->reconnectedCallback=[&r,player]{player->subscribe();r.command([](SpircController &p){p.reloadAfterReconnect();});};
     logLine("cspot ready");
     r.net.start();r.connect.start();r.status=3;
+    setTaskPriority(TaskPriority::Control);
     for(;;){
         try{
             std::deque<std::function<void(SpircController&)>> cmds;

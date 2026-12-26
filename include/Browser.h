@@ -3,16 +3,28 @@
 #include "Catalog.h"
 #include "BrowseCache.h"
 #include <atomic>
+#include <functional>
 #include <string>
 #include <vector>
+// The lists and the queue. GUI thread only.
 struct Browser {
+    // A page left behind, to come back to with Circle.
+    struct View {
+        std::vector<CatalogItem> rows;
+        std::vector<std::string> tracks;
+        std::string title,context,query;
+        int selected=0,searchKind=0,total=0;
+        bool isSearch=false,isArtist=false;
+    };
+    enum Repeat { RepeatOff, RepeatAll, RepeatTrack };
     Runtime &runtime;
     std::vector<CatalogItem> rows;
-    std::vector<std::string> tracks,playingQueue;
+    std::vector<std::string> tracks,playingQueue,playingOrder;   // the queue as it plays, and as the list had it
     std::string title="Library",context,playingContext,error,query;
-    int selected=0,page=0,queueOffset=0,searchKind=0;
+    int selected=0,total=0,queueOffset=0,searchKind=0,repeat=RepeatOff;
     std::atomic<unsigned> generation{0};
-    bool busy=false,metadataBusy=false,isSearch=false,isLibrary=false,sorting=false;
+    unsigned page=0;               // changes when another list is shown
+    bool busy=false,metadataBusy=false,isSearch=false,isLibrary=false,isQueue=false,isArtist=false,sorting=false,shuffled=false;
     LibrarySort librarySort=LibrarySort::Spotify;
     TrackSort trackSort=TrackSort::Spotify;
     size_t sortReady=0;
@@ -21,8 +33,10 @@ struct Browser {
     std::vector<CatalogItem> libraryRows;
     uint64_t libraryFetched=0;
     std::string librarySelection;
+    std::vector<View> history;
+    View search_;                  // the last results, for when the section is opened again
     bool settingsLoaded=false;
-    explicit Browser(Runtime &r):runtime(r){}
+    explicit Browser(Runtime &r);
     void library(bool force=false);
     void cycleSort();
     void cycleTrackSort();
@@ -34,9 +48,24 @@ struct Browser {
     void showLibrary();
     void showTracks(const std::vector<std::string>&);
     void open(CatalogItem);
-    void search(std::string,int=0,int=0);
+    void search(std::string,int=0);
+    void searchMore();
+    bool reopenSearch();
+    void close(){leave();title.clear();}
+    void showQueue();
+    bool back();
     void metadata(int);
     void play(int);
-    void continueQueue();
     void activate();
+    int playingIndex() const;
+    void setShuffle(bool);
+    void cycleRepeat();
+    void continueQueue();
+    void restartQueue();
+private:
+    enum class Past { Forget, Keep, Add };      // of `history`, when leaving a list
+    unsigned leave(Past=Past::Forget);
+    void show(View);
+    void sendQueue(bool restart);
+    mutable int lastIndex=0;
 };

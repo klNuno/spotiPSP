@@ -1,10 +1,12 @@
 #include "Browser.h"
 #include "Proto.h"
 #include "Utils.h"
+#include <SpircController.h>
 #include <curl/curl.h>
 #include <cJSON.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 static PbField field(const std::string &s){return {reinterpret_cast<const uint8_t*>(s.data()),s.size()};}
@@ -13,6 +15,40 @@ static CatalogItem item(std::string uri,std::string name,CatalogItem::Kind kind=
 static void applyMetadata(CatalogItem &row,const TrackMeta &meta){
     row.name=meta.name;row.subtitle=meta.artist;row.imageUrl=meta.coverUrl;
     row.durationMs=meta.durationMs;row.album=meta.albumLink;row.artists=meta.artists;row.metadataReady=true;row.metadataUnavailable=false;
+}
+Browser::Browser(Runtime &r):runtime(r){
+    r.queueTaken=[this](std::vector<std::string> uris,int index){
+        playingQueue=std::move(uris);playingOrder=playingQueue;playingContext.clear();queueOffset=0;lastIndex=index;
+        if(isQueue)showQueue();
+    };
+}
+// Every change of list goes through here: what was asked for the old one is dropped.
+unsigned Browser::leave(Past past){
+    View v;v.title=title;v.context=context;v.query=query;v.selected=selected;v.searchKind=searchKind;v.total=total;v.isSearch=isSearch;v.isArtist=isArtist;
+    if(isLibrary&&selected>=0&&selected<int(rows.size()))librarySelection=rows[selected].uri;
+    if(past==Past::Add&&!isLibrary&&!isQueue&&!busy){v.rows=std::move(rows);v.tracks=std::move(tracks);history.push_back(std::move(v));}
+    else if(isSearch&&!busy&&!rows.empty()){v.rows=std::move(rows);search_=std::move(v);}
+    if(past==Past::Forget){
+        // Results left with an artist or an album open stay available too.
+        for(auto &h:history)if(h.isSearch)search_=std::move(h);
+        history.clear();
+    }
+    busy=metadataBusy=sorting=isLibrary=isSearch=isQueue=isArtist=false;selected=total=0;page++;
+    rows.clear();tracks.clear();context.clear();error.clear();
+    return ++generation;
+}
+void Browser::show(View v){
+    title=std::move(v.title);context=std::move(v.context);query=std::move(v.query);rows=std::move(v.rows);tracks=std::move(v.tracks);
+    selected=v.selected;searchKind=v.searchKind;total=v.total;isSearch=v.isSearch;isArtist=v.isArtist;
+    metadata(selected);
+}
+bool Browser::back(){
+    if(history.empty()){if(isLibrary)return false;library();return true;}
+    View v=std::move(history.back());history.pop_back();leave(Past::Keep);show(std::move(v));return true;
+}
+bool Browser::reopenSearch(){
+    if(search_.rows.empty())return false;
+    leave();View v=std::move(search_);search_=View();show(std::move(v));return true;
 }
 void Browser::loadSettings(){
     if(settingsLoaded)return;settingsLoaded=true;
@@ -24,6 +60,9 @@ void Browser::loadSettings(){
     mode=cJSON_GetObjectItem(json,"track_sort");
     if(cJSON_IsNumber(mode)&&mode->valueint>=0&&mode->valueint<int(TrackSort::Count))
         trackSort=static_cast<TrackSort>(mode->valueint);
+    shuffled=cJSON_IsTrue(cJSON_GetObjectItem(json,"shuffle"));
+    mode=cJSON_GetObjectItem(json,"repeat");
+    if(cJSON_IsNumber(mode)&&mode->valueint>=RepeatOff&&mode->valueint<=RepeatTrack)repeat=mode->valueint;
     cJSON_Delete(json);
 }
 void Browser::showLibrary(){
@@ -40,14 +79,14 @@ void Browser::cycleSort(){
 void Browser::saveSettings(){
     FILE *f=fopen("browser-settings.tmp","wb");bool saved=false;
     if(f){
-        bool written=fprintf(f,"{\"library_sort\":%d,\"track_sort\":%d}\n",int(librarySort),int(trackSort))>0;
+        bool written=fprintf(f,"{\"library_sort\":%d,\"track_sort\":%d,\"shuffle\":%s,\"repeat\":%d}\n",int(librarySort),int(trackSort),shuffled?"true":"false",repeat)>0;
         saved=fclose(f)==0&&written;
         if(saved){remove("browser-settings.json");saved=rename("browser-settings.tmp","browser-settings.json")==0;}
     }
-    if(!saved)error="Could not save sort order";
+    if(!saved)error="Could not save your settings. Check the memory stick.";
 }
 void Browser::cycleTrackSort(){
-    if(tracks.empty()||busy||isSearch)return;
+    if(tracks.empty()||busy||isSearch||isArtist||isQueue)return;
     trackSort=static_cast<TrackSort>((int(trackSort)+1)%int(TrackSort::Count));
     error.clear();saveSettings();sorting=trackSort!=TrackSort::Spotify;nextSortRequest=0;
     if(sorting)continueSort();else finishTrackSort();
@@ -58,7 +97,7 @@ void Browser::finishTrackSort(){
     for(size_t i=0;i<rows.size();i++){tracks.push_back(rows[i].uri);if(rows[i].sourceIndex==occurrence)selected=int(i);}
     sorting=false;
     cache.rememberTitles(context,rows,nowMicros());
-    if(trackSort!=TrackSort::Spotify&&std::any_of(rows.begin(),rows.end(),[](auto &r){return r.metadataUnavailable;}))error="Unavailable titles placed last.";
+    if(trackSort!=TrackSort::Spotify&&std::any_of(rows.begin(),rows.end(),[](auto &r){return r.metadataUnavailable;}))error="Titles Spotify no longer has are at the end.";
 }
 void Browser::continueSort(){
     if(!sorting||metadataBusy||busy||nowMicros()<nextSortRequest)return;
@@ -75,12 +114,10 @@ void Browser::continueSort(){
 }
 void Browser::library(bool force){
     loadSettings();
-    if(isLibrary&&selected>=0&&selected<int(rows.size()))librarySelection=rows[selected].uri;
-    unsigned gen=++generation;busy=false;metadataBusy=false;sorting=false;title="Library";isLibrary=true;isSearch=false;
-    tracks.clear();context.clear();error.clear();
+    unsigned gen=leave();title="Library";isLibrary=true;
     if(force){libraryRows.clear();libraryFetched=0;cache.clear();}
     if(!libraryRows.empty()&&nowMicros()-libraryFetched<120000000ULL){showLibrary();return;}
-    busy=true;selected=0;rows.clear();
+    busy=true;
     runtime.net.post([this,gen]{
         if(gen!=generation.load())return;
         auto res=runtime.api.get_rootlist();std::vector<CatalogItem> list;
@@ -99,9 +136,17 @@ void Browser::library(bool force){
                 if(uri.find("spotify:end-group:")==0){if(!folders.empty())folders.pop_back();continue;}
                 if(uri.find(SPOTIFY_PLAYLIST_HEADER)!=0)continue;
                 size_t m=meta.size()==entries.size()?j:pi++;std::string name;
-                if(m<meta.size()){auto attrs=pbLenFields(meta[m],2);if(!attrs.empty())name=stringField(attrs[0],1);}
+                std::string picture;
+                if(m<meta.size()){
+                    auto attrs=pbLenFields(meta[m],2);
+                    if(!attrs.empty()){
+                        name=stringField(attrs[0],1);
+                        // Sizes of the playlist's own picture, smallest first when named so.
+                        for(auto p:pbLenFields(attrs[0],13)){auto u=stringField(p,2);if(picture.empty()||stringField(p,1)=="small")picture=u;}
+                    }
+                }
                 if(name.empty())name="Playlist "+std::to_string(list.size());
-                auto row=item(uri,name,CatalogItem::PLAYLIST);
+                auto row=item(uri,name,CatalogItem::PLAYLIST);row.imageUrl=picture;
                 for(auto &s:folders){if(!row.subtitle.empty())row.subtitle+=" / ";row.subtitle+=s;}
                 list.push_back(std::move(row));
             }
@@ -110,22 +155,21 @@ void Browser::library(bool force){
         runtime.net.deliver([this,gen,list=std::move(list),ok=res.ok()]()mutable{
             if(gen!=generation.load())return;busy=false;
             if(ok){libraryRows=std::move(list);libraryFetched=nowMicros();showLibrary();}
-            else{rows=std::move(list);error="Library unavailable. Circle to retry.";}
+            else{rows=std::move(list);error="Spotify did not send your library. Refresh it in Settings.";}
         });
     });
 }
 void Browser::showTracks(const std::vector<std::string> &ids){
     tracks=ids;rows.clear();rows.reserve(ids.size());
-    for(size_t j=0;j<ids.size();j++){auto r=item(ids[j],"Track "+std::to_string(j+1));r.sourceIndex=j;rows.push_back(std::move(r));}
+    for(size_t j=0;j<ids.size();j++){auto r=item(ids[j],"");r.sourceIndex=j;rows.push_back(std::move(r));}
     cache.restoreTitles(context,rows,nowMicros());
-    busy=false;sorting=trackSort!=TrackSort::Spotify;sortReady=0;nextSortRequest=0;
+    busy=false;sorting=trackSort!=TrackSort::Spotify&&!isQueue;sortReady=0;nextSortRequest=0;
     metadata(0);continueSort();
 }
 void Browser::open(CatalogItem entry){
     if(entry.kind==CatalogItem::TRACK)return;
-    if(isLibrary)librarySelection=entry.uri;
-    unsigned gen=++generation;busy=true;metadataBusy=false;sorting=false;isLibrary=false;isSearch=false;selected=0;
-    title=entry.name;context=entry.uri;tracks.clear();rows.clear();error.clear();
+    unsigned gen=leave(Past::Add);busy=true;isArtist=entry.kind==CatalogItem::ARTIST;
+    title=entry.name;context=entry.uri;
     if(entry.kind!=CatalogItem::ARTIST)if(auto ids=cache.list(entry.uri,nowMicros())){showTracks(*ids);return;}
     runtime.net.post([this,gen,entry]{
         if(gen!=generation.load())return;
@@ -153,6 +197,7 @@ void Browser::open(CatalogItem entry){
         }else if(entry.kind==CatalogItem::ARTIST){
             auto res=runtime.api.artist_overview(entry.uri);ArtistInfo artist;ok=res.ok()&&parseArtistOverview(res.body,&artist);
             list=std::move(artist.sections[AS_POPULAR].items);for(auto &i:list)ids.push_back(i.uri);
+            for(int s:{AS_ALBUMS,AS_SINGLES})for(auto &i:artist.sections[s].items)list.push_back(std::move(i));
         }
         logLine("open list ok=%d tracks=%u",ok,unsigned(ids.size()));
         runtime.net.deliver([this,gen,uri=entry.uri,ids=std::move(ids),list=std::move(list),ok]()mutable{
@@ -160,9 +205,9 @@ void Browser::open(CatalogItem entry){
             if(ok&&list.empty())cache.rememberList(uri,ids,nowMicros());
             if(list.empty())showTracks(ids);else{
                 tracks=std::move(ids);rows=std::move(list);for(size_t i=0;i<rows.size();i++)rows[i].sourceIndex=i;
-                busy=false;sorting=trackSort!=TrackSort::Spotify;sortReady=0;nextSortRequest=0;metadata(0);continueSort();
+                busy=false;metadata(0);
             }
-            if(!ok)error="Could not load this list";
+            if(!ok)error="Spotify did not send this list. Go back and open it again.";
         });
     });
 }
@@ -197,7 +242,7 @@ void Browser::fetchMetadata(std::vector<std::string> ids,bool forSort){
                 else if(ok&&std::find(ids.begin(),ids.end(),row.uri)!=ids.end()){row.metadataReady=true;row.metadataUnavailable=true;}
             }
             if(!ok){
-                error="Titles unavailable. Square retries sort.";
+                error=sorting?"Spotify did not send the titles. Press Square to sort again.":"Spotify did not send some of the titles.";
                 if(sorting){trackSort=TrackSort::Spotify;finishTrackSort();saveSettings();}
             }else{
                 if(forSort)nextSortRequest=nowMicros()+250000;
@@ -206,16 +251,31 @@ void Browser::fetchMetadata(std::vector<std::string> ids,bool forSort){
         });
     });
 }
-void Browser::search(std::string q,int kind,int offset){
-    if(q.empty())return;query=q;searchKind=kind;page=offset;unsigned gen=++generation;
-    busy=true;metadataBusy=false;sorting=false;isLibrary=false;isSearch=true;title="Search: "+q;selected=0;
-    rows.clear();tracks.clear();context.clear();error.clear();
-    runtime.net.post([this,gen,q,kind,offset]{
+void Browser::search(std::string q,int kind){
+    if(q.empty())return;
+    unsigned gen=leave();query=q;searchKind=kind;search_=View();
+    busy=true;isSearch=true;title=q;
+    runtime.net.post([this,gen,q,kind]{
         if(gen!=generation.load())return;
-        auto res=runtime.api.search(kind,q,offset,30);ItemList list;bool ok=res.ok()&&parseSearch(static_cast<SearchKind>(kind),res.body,&list);
+        auto res=runtime.api.search(kind,q,0,30);ItemList list;bool ok=res.ok()&&parseSearch(static_cast<SearchKind>(kind),res.body,&list);
         logLine("search HTTP=%ld kind=%d rows=%u",res.status,kind,unsigned(list.items.size()));
         runtime.net.deliver([this,gen,list=std::move(list),ok]()mutable{
-            if(gen!=generation.load())return;rows=std::move(list.items);busy=false;if(!ok)error="Search unavailable";
+            if(gen!=generation.load())return;
+            rows=std::move(list.items);total=list.total;busy=false;if(!ok)error="Spotify did not answer the search. Try it again.";
+        });
+    });
+}
+// The next results join the list as its end comes near.
+void Browser::searchMore(){
+    if(!isSearch||busy||metadataBusy||selected+8<int(rows.size())||int(rows.size())>=std::min(total,300))return;
+    unsigned gen=generation.load();metadataBusy=true;
+    runtime.net.post([this,gen,q=query,kind=searchKind,offset=int(rows.size())]{
+        if(gen!=generation.load())return;
+        auto res=runtime.api.search(kind,q,offset,30);ItemList list;bool ok=res.ok()&&parseSearch(static_cast<SearchKind>(kind),res.body,&list);
+        runtime.net.deliver([this,gen,list=std::move(list),ok]()mutable{
+            if(gen!=generation.load())return;metadataBusy=false;
+            if(!ok||list.items.empty()){total=int(rows.size());return;}
+            for(auto &i:list.items)rows.push_back(std::move(i));
         });
     });
 }
@@ -223,18 +283,64 @@ void Browser::activate(){
     if(busy||selected<0||selected>=int(rows.size()))return;
     if(rows[selected].kind==CatalogItem::TRACK)play(selected);else open(rows[selected]);
 }
+void Browser::showQueue(){
+    int at=playingIndex();
+    leave();title="Queue";isQueue=true;
+    if(playingQueue.empty())return;
+    showTracks(playingQueue);selected=std::max(0,at);metadata(selected);
+}
+int Browser::playingIndex() const {
+    auto uri=runtime.model.snapshot().uri;int n=int(playingQueue.size());
+    for(int k=0;k<n&&!uri.empty();k++)if(playingQueue[(lastIndex+k)%n]==uri)return lastIndex=(lastIndex+k)%n;
+    return -1;
+}
+// The controller holds 100 tracks at a time and asks for the rest.
+void Browser::sendQueue(bool restart){
+    int size=int(playingQueue.size()),end=std::min(queueOffset+100,size);if(queueOffset>=end)return;
+    std::vector<std::string> part(playingQueue.begin()+queueOffset,playingQueue.begin()+end);
+    bool more=end<size||repeat==RepeatAll;
+    if(restart)runtime.play(std::move(part),playingContext,0,more);else runtime.requeue(std::move(part),playingContext,more);
+}
+void Browser::setShuffle(bool on){
+    shuffled=on;saveSettings();
+    int at=playingIndex();if(at<0)return;
+    std::string now=playingQueue[at];
+    if(on){
+        std::swap(playingQueue[0],playingQueue[at]);
+        for(size_t i=playingQueue.size()-1;i>1;i--)std::swap(playingQueue[i],playingQueue[1+rand()%i]);
+        lastIndex=queueOffset=0;
+    }else{
+        playingQueue=playingOrder;
+        auto i=std::find(playingQueue.begin(),playingQueue.end(),now);lastIndex=queueOffset=i==playingQueue.end()?0:int(i-playingQueue.begin());
+    }
+    sendQueue(false);
+    if(isQueue)showQueue();
+}
+void Browser::cycleRepeat(){
+    repeat=(repeat+1)%3;saveSettings();
+    runtime.command([mode=repeat==RepeatTrack?2:0](SpircController &p){p.setRepeat(mode);});
+    int at=playingIndex();if(at<0)return;
+    queueOffset=at;sendQueue(false);
+}
 void Browser::play(int row){
-    if(runtime.browsingOnly){error="Audio disabled by network-only.flag";return;}
+    if(runtime.browsingOnly){error="This build only browses: remove network-only.flag to play.";return;}
     if(busy)return;
-    playingQueue.clear();playingContext=context;
-    if(!tracks.empty())playingQueue=tracks;
-    else for(auto &r:rows)if(r.kind==CatalogItem::TRACK)playingQueue.push_back(r.uri);
-    if(row<0||row>=int(playingQueue.size()))return;
-    error.clear();queueOffset=row;int end=std::min(row+100,int(playingQueue.size()));
-    runtime.play({playingQueue.begin()+row,playingQueue.begin()+end},playingContext,0,end<int(playingQueue.size()));
+    std::vector<std::string> list=tracks;
+    if(list.empty())for(auto &r:rows){if(r.kind!=CatalogItem::TRACK)break;list.push_back(r.uri);}
+    if(row<0||row>=int(list.size()))return;
+    error.clear();
+    if(!isQueue){playingContext=context;playingOrder=list;}
+    playingQueue=std::move(list);queueOffset=lastIndex=row;
+    if(shuffled&&!isQueue){
+        std::swap(playingQueue[0],playingQueue[row]);queueOffset=lastIndex=0;
+        for(size_t i=playingQueue.size()-1;i>1;i--)std::swap(playingQueue[i],playingQueue[1+rand()%i]);
+    }
+    if(repeat==RepeatTrack)runtime.command([](SpircController &p){p.setRepeat(2);});
+    sendQueue(true);
 }
 void Browser::continueQueue(){
-    queueOffset+=100;if(queueOffset>=int(playingQueue.size()))return;
-    int end=std::min(queueOffset+100,int(playingQueue.size()));
-    runtime.play({playingQueue.begin()+queueOffset,playingQueue.begin()+end},playingContext,0,end<int(playingQueue.size()));
+    queueOffset+=100;
+    if(queueOffset>=int(playingQueue.size())){if(repeat!=RepeatAll)return;queueOffset=0;}
+    lastIndex=queueOffset;sendQueue(true);
 }
+void Browser::restartQueue(){queueOffset=lastIndex=0;sendQueue(true);}

@@ -1,6 +1,9 @@
 #include "Utils.h"
 #include "Config.h"
+#include <TaskPriority.h>
 #include <curl/curl.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
 #include <pthread.h>
 #include <pspnet.h>
 #include <pspnet_inet.h>
@@ -81,7 +84,7 @@ void logFlush() {
 }
 
 static void *logWriter(void *) {
-    sceKernelChangeThreadPriority(0, 0x30);
+    setTaskPriority(TaskPriority::Log);
     for (;;) {
         sceKernelDelayThread(200000);
         logFlush();
@@ -141,10 +144,36 @@ bool init_network() {
     }
     logLine("network connection timed out"); return false;
 }
+// The root certificates, read once. curl read the file and decoded every root
+// again for each connection, and each connection kept its own copy.
+// Threads share them without a lock: checking a signature writes one thing in a
+// root, the cached R^2 mod N of its key, and mbedTLS 2.28 stores its pointer
+// last, in one word. Two threads at once compute it twice, no more.
+static mbedtls_x509_crt *rootCertificates() {
+    static mbedtls_x509_crt chain;static bool ready=false;static std::mutex mutex;
+    std::lock_guard<std::mutex> guard(mutex);
+    if(ready)return &chain;
+    uint64_t begin=nowMicros();unsigned heap=mallinfo().uordblks;mbedtls_x509_crt_init(&chain);
+    int r=mbedtls_x509_crt_parse_file(&chain,TLS_CA_BUNDLE);
+    if(r<0||!chain.version){logLine("root certificates: %d",r);mbedtls_x509_crt_free(&chain);return nullptr;}
+    int count=0;for(auto c=&chain;c;c=c->next)count++;
+    logLine("%d root certificates in %u ms, %u KB",count,unsigned((nowMicros()-begin)/1000),(unsigned(mallinfo().uordblks)-heap)/1024);
+    ready=true;return &chain;
+}
+void warm_tls(){rootCertificates();}
+static CURLcode trustRoots(CURL*,void *config,void*) {
+    auto chain=rootCertificates();if(!chain)return CURLE_SSL_CACERT_BADFILE;
+    auto c=static_cast<mbedtls_ssl_config*>(config);mbedtls_ssl_conf_ca_chain(c,chain,nullptr);
+    // The cheapest curve first: mbedTLS offers the largest ones first, which
+    // cost several times more for the same connection.
+    static const mbedtls_ecp_group_id curves[]={MBEDTLS_ECP_DP_SECP256R1,MBEDTLS_ECP_DP_CURVE25519,MBEDTLS_ECP_DP_SECP384R1,MBEDTLS_ECP_DP_SECP521R1,MBEDTLS_ECP_DP_NONE};
+    mbedtls_ssl_conf_curves(c,curves);return CURLE_OK;
+}
 void curl_apply_tls(void *handle) {
     CURL *h=static_cast<CURL*>(handle);
     curl_easy_setopt(h,CURLOPT_USERAGENT,USER_AGENT);
-    curl_easy_setopt(h,CURLOPT_CAINFO,TLS_CA_BUNDLE);
+    curl_easy_setopt(h,CURLOPT_CAINFO,nullptr);
+    curl_easy_setopt(h,CURLOPT_SSL_CTX_FUNCTION,trustRoots);
     curl_easy_setopt(h,CURLOPT_CAPATH,nullptr);
     curl_easy_setopt(h,CURLOPT_SSL_VERIFYPEER,1L);
     curl_easy_setopt(h,CURLOPT_SSL_VERIFYHOST,2L);
@@ -208,4 +237,14 @@ int spclient_get(const char *url,const std::string &bearer,uint8_t **out,long *s
     if(type) h.push_back(std::string("Content-Type: ")+type);
     return download(url,out,body?"POST":"GET",body?*body:"",h,status);
 }
-int image_get(const char *url,uint8_t **out) { return download(url,out); }
+int image_get(const char *url,uint8_t **out) {
+#ifdef SPOTIPSP_DEVKIT
+    // The demo's covers, next to the program.
+    if(strncmp(url,"demo:",5)==0){
+        FILE *f=fopen((std::string("demo/")+(url+5)).c_str(),"rb");if(!f)return 0;
+        fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);
+        *out=static_cast<uint8_t*>(malloc(n));n=long(fread(*out,1,n,f));fclose(f);return int(n);
+    }
+#endif
+    return download(url,out);
+}

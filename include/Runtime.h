@@ -16,6 +16,14 @@ struct LoginState {
     std::string address;
     std::string error;
 };
+// What the account is playing, here or on another device.
+struct Playing {
+    PlayerModel::Snapshot song;
+    bool elsewhere=false;
+    std::string device;
+    unsigned version=0;
+    bool nothing() const {return song.uri.empty()&&!song.loading&&(!elsewhere||song.name.empty());}
+};
 class Runtime {
     std::mutex commandsMutex;
     std::deque<std::function<void(SpircController&)>> commands;
@@ -23,6 +31,12 @@ class Runtime {
     std::mutex loginMutex;
     LoginState loginState;
     std::atomic<LoginAction> loginRequest{LoginAction::None};
+    // The decoder runs up to three seconds ahead of the ear. What it announces
+    // is shown when the sound buffered before it has been heard.
+    struct Later { uint32_t mark; std::function<void()> run; };
+    std::mutex laterMutex;
+    std::deque<Later> later;
+    void whenHeard(std::function<void()>);
 public:
     static constexpr int Pairing = -2, LoginFailed = -3, WorkerFailed = -4,
         PairingFailed = -5, SavedAccount = -6, PairingExpired = -7, ApiFailed = -8;
@@ -33,13 +47,30 @@ public:
     std::shared_ptr<PspAudio> audio;
     std::atomic<int> status{0};
     std::atomic<bool> queueEnded{false};
-    std::atomic<int> bitrate{96};
+    // Another device sent its queue. Called on the GUI thread.
+    std::function<void(std::vector<std::string>,int)> queueTaken;
+    std::atomic<int> bitrate{320};
+    std::atomic<int> loadPosition{0};
+    std::atomic<bool> ended{false};              // the queue played to its end
     std::atomic<bool> credentialsSaved{true};
     std::atomic<bool> browsingOnly{false};
     void start();
     void command(std::function<void(SpircController&)>);
     void play(std::vector<std::string>,std::string,int,bool=false);
+    // Changes what follows the playing track.
+    void requeue(std::vector<std::string>,std::string,bool);
+    // GUI thread, every frame. True if the shown track changed.
+    bool followSound();
+    // The end of a track is still playing while the decoder is on the next one.
+    bool tail();
+    void next();
+    Playing playing();
+    // toggle, pause, resume, skip_next, skip_prev, seek_to: on the device that plays.
+    void transport(const std::string &action,int value=-1);
     void quality(int);
     LoginState loginSnapshot();
+#ifdef SPOTIPSP_DEVKIT
+    void showPairing(){loginState.discoverable=true;}   // for captures
+#endif
     void login(LoginAction);
 };

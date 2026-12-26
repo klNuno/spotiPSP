@@ -5,6 +5,8 @@
 using Headers = std::vector<std::string>;
 bool start_pthread(void *(*fn)(void *), void *arg, size_t stack_size);
 void curl_apply_tls(void *handle);
+// Reads the root certificates before the first connection needs them.
+void warm_tls();
 void curl_record_result(void *handle, int result, const char *operation);
 std::string httpFailureMessage();
 int download(const char *url, uint8_t **out, const char *method = "GET",

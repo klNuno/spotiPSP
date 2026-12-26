@@ -1,6 +1,7 @@
 #include "NetWorker.h"
 #include "Utils.h"
 #include <Logger.h>
+#include <TaskPriority.h>
 #include <deque>
 #include <exception>
 #include <utility>
@@ -52,6 +53,7 @@ bool NetWorker::drainResults() {
 }
 
 void NetWorker::loop() {
+    setTaskPriority(TaskPriority::Network);
     for (;;) {
         Job job;
         {

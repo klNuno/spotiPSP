@@ -2,6 +2,7 @@
 #include "ConnectWatch.h"
 #include "API.h"
 #include "Utils.h"
+#include <TaskPriority.h>
 #include <Logger.h>
 #include <cJSON.h>
 #include <curl/curl.h>
@@ -90,6 +91,7 @@ void ConnectWatch::setStatus(const std::string &s) {
 }
 
 void ConnectWatch::loop() {
+    setTaskPriority(TaskPriority::Network);
     int failures = 0;
     while (true) {
         if (!api_->has_token()) {

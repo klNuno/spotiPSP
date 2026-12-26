@@ -1,120 +1,231 @@
 #include "Draw.h"
+#include "SystemFont.h"
+#include "Utils.h"
 #include <pspgu.h>
+#include <pspge.h>
 #include <pspdisplay.h>
 #include <pspkernel.h>
 #include <malloc.h>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <vector>
 #include <algorithm>
-#define STB_TRUETYPE_IMPLEMENTATION
-#include "stb_truetype.h"
-#define STB_IMAGE_IMPLEMENTATION
-#define STBI_ONLY_JPEG
-#define STBI_ONLY_PNG
-#define STBI_MAX_DIMENSIONS 2048
-#include "stb_image.h"
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
 namespace Draw {
-static unsigned int list[128*1024] __attribute__((aligned(16)));
-static stbtt_bakedchar glyphs[224];
-static Texture font;
-#ifdef SPOTIPSP_DEVKIT
-static Profile frameProfile;
-static uint64_t frameStart;
-Profile profile() { return frameProfile; }
-#endif
-struct Vertex {float u,v;uint32_t color;float x,y,z;};
-void init() {
-    sceGuInit(); sceGuStart(GU_DIRECT,list);
-    sceGuDrawBuffer(GU_PSM_8888,(void*)0,512);
-    sceGuDispBuffer(480,272,(void*)(512*272*4),512);
+namespace {
+struct Sprite { int16_t u,v; uint32_t color; int16_t x,y,z,pad; };          // two per rectangle
+struct Corner { float u,v; uint32_t color; float x,y,z; };                  // four per turned square
+struct Batch { const Texture *texture; uint16_t first,count; int16_t top,bottom; bool turned,opaque; };
+constexpr int MaxSprites=4096,MaxCorners=64,MaxBatches=96;
+constexpr unsigned FrameBytes=512*272*4;
+
+alignas(64) unsigned list[8*1024];
+alignas(64) Sprite sprites[MaxSprites];
+alignas(64) Corner corners[MaxCorners];
+alignas(16) uint32_t ramp[16];
+Batch batches[MaxBatches];
+int spriteCount=0,cornerCount=0,batchCount=0,clipTop=0,clipBottom=272;
+uint32_t shown=0,version=0;
+int layerAlpha=256,layerX=0;
+unsigned vramUsed=2*FrameBytes;
+Profile stats;
+uint64_t started=0;
+
+struct Glyph { uint16_t code,u,v,advance; int8_t dx,dy; uint8_t w,h; };
+struct Kern { uint16_t left,right; int16_t k,pad; };
+struct Header { char magic[4]; uint16_t width,height,glyphs,kerns; uint8_t px,cap,xheight,descent; };
+struct Face {
+    Texture texture;
+    uint8_t *data=nullptr;const Glyph *glyphs=nullptr;const Kern *kerns=nullptr;
+    int glyphCount=0,kernCount=0,px=0;
+    uint16_t latin[0x180]={};                // index + 1
+} faces[int(Font::Count)];
+Texture icons,discs[3];
+alignas(16) uint32_t discPalettes[3][256];
+
+uint8_t *load(const char *path,long *size){
+    FILE *f=fopen(path,"rb");if(!f){logLine("missing %s",path);return nullptr;}
+    fseek(f,0,SEEK_END);*size=ftell(f);rewind(f);
+    auto data=static_cast<uint8_t*>(memalign(16,*size));
+    if(data&&fread(data,1,*size,f)!=size_t(*size)){::free(data);data=nullptr;}
+    fclose(f);return data;
+}
+const void *place(const void *pixels,unsigned bytes){
+    void *p=memory(bytes);if(!p)return nullptr;
+    memcpy(p,pixels,bytes);return p;
+}
+void loadFace(Face &f,const char *path){
+    long size=0;f.data=load(path,&size);if(!f.data)return;
+    auto h=reinterpret_cast<const Header*>(f.data);
+    f.glyphs=reinterpret_cast<const Glyph*>(h+1);f.glyphCount=h->glyphs;
+    f.kerns=reinterpret_cast<const Kern*>(f.glyphs+h->glyphs);f.kernCount=h->kerns;f.px=h->px;
+    for(int i=0;i<f.glyphCount;i++)if(f.glyphs[i].code<0x180)f.latin[f.glyphs[i].code]=i+1;
+    // Rows below the last glyph are not in the file.
+    unsigned head=(sizeof(Header)+h->glyphs*sizeof(Glyph)+h->kerns*sizeof(Kern)+15)&~15u,texels=unsigned(size)-head;
+    f.texture={place(f.data+size-texels,texels),int16_t(h->width),int16_t(h->height),int16_t(h->width),GU_PSM_T4,false,false,nullptr};
+}
+const Glyph *find(const Face &f,unsigned code){
+    if(code<0x180)return f.latin[code]?&f.glyphs[f.latin[code]-1]:nullptr;
+    auto g=std::lower_bound(f.glyphs,f.glyphs+f.glyphCount,code,[](const Glyph &a,unsigned c){return a.code<c;});
+    return g<f.glyphs+f.glyphCount&&g->code==code?g:nullptr;
+}
+int kern(const Face &f,unsigned a,unsigned b){
+    int lo=0,hi=f.kernCount-1;uint32_t want=a<<16|b;
+    while(lo<=hi){
+        int mid=(lo+hi)>>1;uint32_t at=uint32_t(f.kerns[mid].left)<<16|f.kerns[mid].right;
+        if(at==want)return f.kerns[mid].k;
+        if(at<want)lo=mid+1;else hi=mid-1;
+    }
+    return 0;
+}
+unsigned next(const unsigned char *&p){
+    unsigned c=*p++;
+    if(c<0x80)return c;
+    int more=c>=0xf0?3:c>=0xe0?2:c>=0xc0?1:0;c&=0x3f>>more;
+    while(more--&&(*p&0xc0)==0x80)c=c<<6|(*p++&0x3f);
+    return c;
+}
+// One glyph, from the interface's font or the console's own.
+struct Shape { const Texture *texture; int u,v,uw,vh; int dx,dy,w,h; int advance; };
+bool shape(const Face &f,unsigned code,Shape &s){
+    if(auto g=find(f,code)){s={&f.texture,g->u,g->v,g->w,g->h,g->dx,g->dy,g->w,g->h,g->advance};return true;}
+    SystemFont::Glyph g;
+    if(!SystemFont::glyph(code,g)){
+        auto q=find(f,'?');if(!q)return false;
+        s={&f.texture,q->u,q->v,q->w,q->h,q->dx,q->dy,q->w,q->h,q->advance};return true;
+    }
+    // The console's faces are drawn at one size; an em of theirs fills an em of ours.
+    int k=f.px*256/SystemFont::Size;
+    s={&SystemFont::texture(),g.u,g.v,g.w,g.h,(g.dx*k)>>8,(g.dy*k-128)>>8,(g.w*k+128)>>8,(g.h*k+128)>>8,g.advance*k>>8};
+    return true;
+}
+template<class Emit> int walk(const Face &f,const std::string &value,Emit emit){
+    auto p=reinterpret_cast<const unsigned char*>(value.c_str());
+    int pen=0;unsigned before=0;Shape s;
+    while(*p){
+        unsigned c=next(p);
+        if(c<32||(c>=0x200b&&c<=0x200f)||c==0xfe0f||c==0xfeff)continue;     // marks without a shape
+        if(!shape(f,c,s))continue;
+        if(before>32&&c>32&&before<0x2100&&c<0x2100)pen+=kern(f,before,c);
+        emit(s,(pen+32)>>6);
+        pen+=s.advance;before=c;
+    }
+    return (pen+63)>>6;
+}
+
+uint32_t faded(uint32_t color,int of256){return (color&0xffffff)|((color>>24)*unsigned(std::clamp(of256,0,256))>>8)<<24;}
+Batch *batch(const Texture *t,bool turned,bool opaque){
+    if(batchCount){
+        auto &b=batches[batchCount-1];
+        if(b.texture==t&&b.turned==turned&&b.opaque==opaque&&b.top==clipTop&&b.bottom==clipBottom)return &b;
+    }
+    if(batchCount==MaxBatches)return nullptr;
+    auto &b=batches[batchCount++];
+    b={t,uint16_t(turned?cornerCount:spriteCount),0,int16_t(clipTop),int16_t(clipBottom),turned,opaque};
+    return &b;
+}
+void put(const Texture *t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque=false){
+    if(!t->pixels||w<=0||h<=0||y>=clipBottom||y+h<=clipTop||spriteCount+2>MaxSprites)return;
+    x+=layerX;color=faded(color,layerAlpha);if(!(color>>24))return;
+    auto b=batch(t,false,opaque);if(!b)return;
+    auto s=sprites+spriteCount;spriteCount+=2;b->count+=2;
+    s[0]={int16_t(u),int16_t(v),color,int16_t(x),int16_t(y),0,0};
+    s[1]={int16_t(u+uw),int16_t(v+vh),color,int16_t(x+w),int16_t(y+h),0,0};
+}
+uint32_t mix(uint32_t hash,const void *data,size_t bytes){
+    auto p=static_cast<const uint32_t*>(data);
+    for(size_t n=bytes/4;n;n--)hash=(hash^*p++)*16777619u;
+    return hash;
+}
+void bind(const Texture &t){
+    sceGuTexMode(t.format,0,0,t.plain?0:1);
+    if(t.format==GU_PSM_T4){sceGuClutMode(GU_PSM_8888,0,0xff,0);sceGuClutLoad(2,ramp);}
+    if(t.format==GU_PSM_T8){sceGuClutMode(GU_PSM_8888,0,0xff,0);sceGuClutLoad(32,t.palette);}
+    sceGuTexImage(0,t.width,t.height,t.stride,t.pixels);
+    int filter=t.smooth?GU_LINEAR:GU_NEAREST;sceGuTexFilter(filter,filter);
+}
+void submit(){
+    SystemFont::commit();
+    sceKernelDcacheWritebackRange(sprites,spriteCount*sizeof(Sprite));
+    sceKernelDcacheWritebackRange(corners,cornerCount*sizeof(Corner));
+    sceGuStart(GU_DIRECT,list);
+    const Texture *bound=nullptr;int top=0,bottom=272;bool opaque=false;
+    for(int i=0;i<batchCount;i++){
+        auto &b=batches[i];
+        if(b.texture!=bound){bind(*b.texture);bound=b.texture;}
+        if(b.top!=top||b.bottom!=bottom){top=b.top;bottom=b.bottom;sceGuScissor(0,top,480,bottom);}
+        if(b.opaque!=opaque){opaque=b.opaque;if(opaque)sceGuDisable(GU_BLEND);else sceGuEnable(GU_BLEND);}
+        if(b.turned)for(int k=0;k<b.count;k+=4)sceGuDrawArray(GU_TRIANGLE_STRIP,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,4,nullptr,corners+b.first+k);
+        else sceGuDrawArray(GU_SPRITES,GU_TEXTURE_16BIT|GU_COLOR_8888|GU_VERTEX_16BIT|GU_TRANSFORM_2D,b.count,nullptr,sprites+b.first);
+    }
+    if(top!=0||bottom!=272)sceGuScissor(0,0,480,272);
+    if(opaque)sceGuEnable(GU_BLEND);
+    sceGuFinish();
+}
+}
+
+void *memory(unsigned bytes){
+    bytes=(bytes+63)&~63u;
+    if(vramUsed+bytes>sceGeEdramGetSize()){
+        void *p=memalign(64,bytes);logLine("%u bytes of textures in main memory",bytes);if(!p)return nullptr;
+        sceKernelDcacheWritebackInvalidateRange(p,bytes);return reinterpret_cast<void*>(0x40000000u|uintptr_t(p));
+    }
+    // The uncached view: the GE must see what the CPU writes.
+    void *p=reinterpret_cast<void*>(0x40000000u|(uintptr_t(sceGeEdramGetAddr())+vramUsed));
+    vramUsed+=bytes;return p;
+}
+void swizzle(void *out,const void *in,int stride,int height){
+    auto o=static_cast<uint32_t*>(out);
+    for(int y=0;y<height;y+=8)for(int x=0;x<stride;x+=16)for(int k=0;k<8;k++){
+        auto s=reinterpret_cast<const uint32_t*>(static_cast<const uint8_t*>(in)+(y+k)*stride+x);
+        *o++=s[0];*o++=s[1];*o++=s[2];*o++=s[3];
+    }
+}
+void init(){
+    sceGuInit();sceGuStart(GU_DIRECT,list);
+    sceGuDrawBuffer(GU_PSM_8888,nullptr,512);sceGuDispBuffer(480,272,reinterpret_cast<void*>(FrameBytes),512);
     sceGuOffset(2048-240,2048-136);sceGuViewport(2048,2048,480,272);
-    sceGuScissor(0,0,480,272);sceGuEnable(GU_SCISSOR_TEST);
-    sceGuDisable(GU_DEPTH_TEST);sceGuEnable(GU_BLEND);
-    sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_ONE_MINUS_SRC_ALPHA,0,0);
-    sceGuFinish();sceGuSync(0,0);sceDisplayWaitVblankStart();sceGuDisplay(GU_TRUE);
-    FILE *f=fopen("assets/PlusJakartaSans-Regular.ttf","rb");
-    if(!f) return;
-    fseek(f,0,SEEK_END);auto size=ftell(f);rewind(f);std::vector<unsigned char> ttf(size);
-    fread(ttf.data(),1,size,f);fclose(f);
-    std::vector<unsigned char> alpha(512*256);
-    stbtt_BakeFontBitmap(ttf.data(),0,16,alpha.data(),512,256,32,224,glyphs);
-    font={memalign(16,512*256*4),512,256,512,256};
-    auto p=static_cast<uint32_t*>(font.pixels);
-    for(size_t i=0;i<alpha.size();i++) p[i]=0xffffff|(uint32_t(alpha[i])<<24);
+    sceGuScissor(0,0,480,272);sceGuEnable(GU_SCISSOR_TEST);sceGuDisable(GU_DEPTH_TEST);
+    sceGuEnable(GU_BLEND);sceGuBlendFunc(GU_ADD,GU_SRC_ALPHA,GU_ONE_MINUS_SRC_ALPHA,0,0);
+    sceGuEnable(GU_TEXTURE_2D);sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGBA);sceGuTexWrap(GU_CLAMP,GU_CLAMP);
+    sceGuClearColor(0xff161418);sceGuClear(GU_COLOR_BUFFER_BIT);
+    sceGuFinish();sceGuSync(0,0);sceDisplayWaitVblankStart();sceGuSwapBuffers();sceGuDisplay(GU_TRUE);
+
+    for(int i=0;i<16;i++)ramp[i]=uint32_t(i*17)<<24|0xffffff;
+    const char *names[]={"title","head","body","small"},*layers[]={"shell","gloss","blank"};
+    char path[40];long size=0;
+    for(int i=0;i<int(Font::Count);i++){snprintf(path,sizeof(path),"assets/ui/%s.fnt",names[i]);loadFace(faces[i],path);}
+    if(auto data=load("assets/ui/icons.t4",&size)){icons={place(data,size),256,32,256,GU_PSM_T4,false,false,nullptr};::free(data);}
+    for(int i=0;i<3;i++){
+        snprintf(path,sizeof(path),"assets/ui/%s.t8",layers[i]);
+        auto data=load(path,&size);if(!data)continue;
+        memcpy(discPalettes[i],data,1024);
+        discs[i]={place(data+1024,size-1024),256,256,256,GU_PSM_T8,true,false,discPalettes[i]};::free(data);
+    }
     sceKernelDcacheWritebackAll();
 }
-void begin() {
-#ifdef SPOTIPSP_DEVKIT
-    frameProfile.calls=0;frameStart=sceKernelGetSystemTimeWide();
-#endif
-    sceGuStart(GU_DIRECT,list);sceGuClearColor(0xff000000);sceGuClear(GU_COLOR_BUFFER_BIT);
-}
-void end() {
-#ifdef SPOTIPSP_DEVKIT
-    frameProfile.cpuUs=sceKernelGetSystemTimeWide()-frameStart;
-#endif
-    sceGuFinish();sceGuSync(0,0);sceDisplayWaitVblankStart();sceGuSwapBuffers();
-}
-static void texture(Texture *t) {
-    if(t&&t->pixels) {
-        sceGuEnable(GU_TEXTURE_2D);sceGuTexMode(GU_PSM_8888,0,0,0);
-        sceGuTexImage(0,t->stride,t->height,t->stride,t->pixels);
-        sceGuTexFunc(GU_TFX_MODULATE,GU_TCC_RGBA);sceGuTexFilter(GU_LINEAR,GU_LINEAR);
-        sceGuTexWrap(GU_CLAMP,GU_CLAMP);
-    } else sceGuDisable(GU_TEXTURE_2D);
-}
-static void quad(Texture *t,float x,float y,float w,float h,float u0,float v0,float u1,float v1,uint32_t color) {
-    texture(t);
-    auto v=static_cast<Vertex*>(sceGuGetMemory(2*sizeof(Vertex)));
-    v[0]={u0,v0,color,x,y,0};v[1]={u1,v1,color,x+w,y+h,0};
-    sceGuDrawArray(GU_SPRITES,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,2,0,v);
-#ifdef SPOTIPSP_DEVKIT
-    frameProfile.calls++;
-#endif
-}
-void rect(float x,float y,float w,float h,uint32_t color) {quad(nullptr,x,y,w,h,0,0,0,0,color);}
-void text(float x,float y,const std::string &s,uint32_t color,float maxWidth) {
-    if(!font.pixels)return;
-    unsigned char codes[256];int count=0;
-    float origin=x;const unsigned char *p=(const unsigned char*)s.c_str();
-    while(*p&&count<int(sizeof(codes))) {
-        unsigned c=*p++;
-        if(c>=0xc0 && c<0xe0 && *p) {c=((c&31)<<6)|(*p++&63);}
-        else if(c>=0xe0) {while((*p&0xc0)==0x80)++p;continue;}
-        if(c<32||c>255) continue;
-        if(x-origin+glyphs[c-32].xadvance>maxWidth) break;
-        codes[count++]=c;x+=glyphs[c-32].xadvance;
+void begin(){started=sceKernelGetSystemTimeWide();spriteCount=cornerCount=batchCount=0;clipTop=0;clipBottom=272;layer(1);SystemFont::frame();}
+static bool finish(bool force){
+    uint32_t hash=mix(2166136261u^version,sprites,spriteCount*sizeof(Sprite));
+    hash=mix(hash,corners,cornerCount*sizeof(Corner));hash=mix(hash,batches,batchCount*sizeof(Batch));
+    bool draw=force||hash!=shown;shown=hash;
+    if(draw)submit();
+    stats.cpuUs=uint32_t(sceKernelGetSystemTimeWide()-started);stats.built++;
+    if(draw){
+        uint64_t t=sceKernelGetSystemTimeWide();sceGuSync(0,0);stats.geUs=uint32_t(sceKernelGetSystemTimeWide()-t);
+        stats.drawn++;stats.batches=batchCount;stats.sprites=spriteCount/2;
     }
-    if(!count)return;
-    texture(&font);x=origin;
-    auto v=static_cast<Vertex*>(sceGuGetMemory(count*2*sizeof(Vertex)));
-    for(int i=0;i<count;i++){
-        stbtt_aligned_quad q;stbtt_GetBakedQuad(glyphs,512,256,codes[i]-32,&x,&y,&q,1);
-        v[i*2]={q.s0*512,q.t0*256,color,q.x0,q.y0,0};
-        v[i*2+1]={q.s1*512,q.t1*256,color,q.x1,q.y1,0};
-    }
-    sceGuDrawArray(GU_SPRITES,GU_TEXTURE_32BITF|GU_COLOR_8888|GU_VERTEX_32BITF|GU_TRANSFORM_2D,count*2,0,v);
+    return draw;
+}
+void swap(){sceDisplayWaitVblankStart();sceGuSwapBuffers();}
+bool end(){
+    bool draw=finish(false);
+    if(draw)swap();else sceDisplayWaitVblankStart();
+    return draw;
+}
+void under(){finish(true);shown=0;}
+void layer(float alpha,int dx){layerAlpha=int(alpha*256);layerX=dx;}
 #ifdef SPOTIPSP_DEVKIT
-    frameProfile.calls++;
-#endif
-}
-Texture *image(const unsigned char *data,int size,int maxSide) {
-    int w,h,n;
-    if(!stbi_info_from_memory(data,size,&w,&h,&n)||w>1024||h>1024) return nullptr;
-    auto src=stbi_load_from_memory(data,size,&w,&h,&n,4);if(!src)return nullptr;
-    int scale=1;while(w/scale>maxSide||h/scale>maxSide)scale++;
-    auto t=new Texture;t->w=std::max(1,w/scale);t->h=std::max(1,h/scale);
-    t->stride=1;while(t->stride<t->w)t->stride*=2;t->height=1;while(t->height<t->h)t->height*=2;
-    t->pixels=memalign(16,t->stride*t->height*4);
-    if(!t->pixels){delete t;stbi_image_free(src);return nullptr;}
-    memset(t->pixels,0,t->stride*t->height*4);
-    for(int y=0;y<t->h;y++)for(int x=0;x<t->w;x++)static_cast<uint32_t*>(t->pixels)[y*t->stride+x]=reinterpret_cast<uint32_t*>(src)[y*scale*w+x*scale];
-    stbi_image_free(src);sceKernelDcacheWritebackAll();return t;
-}
-void image(Texture *t,float x,float y,float w,float h) {if(t)quad(t,x,y,w,h,0,0,t->w,t->h,0xffffffff);}
-void free(Texture *t) {if(!t)return;sceGuSync(0,0);::free(t->pixels);delete t;}
 bool capture(const char *path){
     void *buffer=nullptr;int stride=0,format=0;
     sceGuSync(0,0);sceDisplayWaitVblankStart();
@@ -125,4 +236,78 @@ bool capture(const char *path){
     for(int y=0;y<272;y++){for(int x=0;x<480;x++){auto c=pixels[y*stride+x];row[x*3]=c;row[x*3+1]=c>>8;row[x*3+2]=c>>16;}fwrite(row,1,sizeof(row),f);}
     return fclose(f)==0;
 }
+#endif
+void changed(){version+=0x9e3779b9u;}
+Profile profile(){return stats;}
+
+void clip(int top,int bottom){clipTop=std::max(0,top);clipBottom=std::min(272,bottom);}
+void rect(int x,int y,int w,int h,uint32_t color){put(&icons,x,y,w,h,246,22,4,4,color);}
+void round(int x,int y,int w,int h,int r,uint32_t color){
+    r=std::min(r,std::min(w,h)/2)&~1;if(r<2){rect(x,y,w,h,color);return;}
+    int u=80+(8-r)/2*16,v=16;
+    put(&icons,x,y,r,r,u,v,r,r,color);put(&icons,x+w-r,y,r,r,u+r,v,r,r,color);
+    put(&icons,x,y+h-r,r,r,u,v+r,r,r,color);put(&icons,x+w-r,y+h-r,r,r,u+r,v+r,r,r,color);
+    rect(x+r,y,w-2*r,h,color);rect(x,y+r,r,h-2*r,color);rect(x+w-r,y+r,r,h-2*r,color);
+}
+void icon(Icon i,int x,int y,uint32_t color){put(&icons,x,y,16,16,i%16*16,i/16*16,16,16,color);}
+void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque){put(&t,x,y,w,h,u,v,uw,vh,color,opaque);}
+void turned(const Texture &t,float x,float y,float size,float angle,uint32_t color){
+    color=faded(color,layerAlpha);x+=layerX;
+    if(!t.pixels||cornerCount+4>MaxCorners||!(color>>24))return;
+    auto b=batch(&t,true,false);if(!b)return;
+    float c=cosf(angle)*size/2,s=sinf(angle)*size/2,n=t.width;
+    auto k=corners+cornerCount;cornerCount+=4;b->count+=4;
+    k[0]={0,0,color,x-c+s,y-s-c,0};k[1]={n,0,color,x+c+s,y+s-c,0};
+    k[2]={0,n,color,x-c-s,y-s+c,0};k[3]={n,n,color,x+c-s,y+s+c,0};
+}
+
+int width(Font font,const std::string &value){return walk(faces[int(font)],value,[](const Shape&,int){});}
+int lineHeight(Font font){static const int h[]={29,23,18,16};return h[int(font)];}
+int text(Font font,int x,int baseline,const std::string &value,uint32_t color,int room,int scroll){
+    auto &f=faces[int(font)];int full=width(font,value);
+    constexpr int Fade=20;
+    bool cut=full-scroll>room;
+    walk(f,value,[&](const Shape &s,int pen){
+        int gx=pen+s.dx-scroll,alpha=256;
+        if(gx+s.w<=0||gx>=room)return;
+        if(cut&&gx+s.w>room-Fade)alpha=(room-gx-s.w/2)*256/Fade;
+        if(scroll&&gx<Fade)alpha=std::min(alpha,(gx+s.w/2)*256/Fade);
+        if(alpha>0)put(s.texture,x+gx,baseline+s.dy,s.w,s.h,s.u,s.v,s.uw,s.vh,faded(color,alpha));
+    });
+    return full;
+}
+int textRight(Font font,int right,int baseline,const std::string &value,uint32_t color){
+    int w=width(font,value);text(font,right-w,baseline,value,color);return w;
+}
+void time(Font font,int x,int baseline,int ms,uint32_t color,bool right){
+    auto &f=faces[int(font)];auto zero=find(f,'0'),colon=find(f,':');if(!zero||!colon)return;
+    char s[16];snprintf(s,sizeof(s),"%d:%02d",ms/60000,ms/1000%60);
+    auto step=[&](char c){return c==':'?colon->advance:zero->advance;};
+    int pen=0;if(right){for(char *p=s;*p;p++)pen-=step(*p);}
+    for(char *p=s;*p;p++){
+        auto g=find(f,*p);int slack=(step(*p)-g->advance)/2;
+        put(&f.texture,x+((pen+slack+32)>>6)+g->dx,baseline+g->dy,g->w,g->h,g->u,g->v,g->w,g->h,color);
+        pen+=step(*p);
+    }
+}
+int wrap(Font font,const std::string &value,int w,std::string *out,int lines){
+    int n=0;size_t start=0;
+    while(n<lines&&start<value.size()){
+        size_t end=value.size();
+        if(n+1<lines&&width(font,value.substr(start))>w){
+            // The last space that fits. A word longer than the line is left whole.
+            size_t at=value.find(' ',start),fits=std::string::npos;
+            while(at!=std::string::npos&&width(font,value.substr(start,at-start))<=w){fits=at;at=value.find(' ',at+1);}
+            end=fits!=std::string::npos?fits:at!=std::string::npos?at:value.size();
+        }
+        out[n++]=value.substr(start,end-start);start=end+1;
+    }
+    return n;
+}
+int paragraph(Font font,int x,int baseline,int w,const std::string &value,uint32_t color,int lines){
+    std::string line[8];int n=wrap(font,value,w,line,std::min(lines,8));
+    for(int i=0;i<n;i++,baseline+=lineHeight(font))text(font,x,baseline,line[i],color,w);
+    return baseline;
+}
+const Texture &disc(int layer){return discs[layer];}
 }
