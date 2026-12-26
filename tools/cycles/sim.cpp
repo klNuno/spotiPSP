@@ -2,7 +2,8 @@
 //
 // PPSSPP charges one cycle per instruction and has no caches, so it cannot say
 // whether a change helps the real CPU. This model adds the two 16 KiB 2-way
-// caches with 64-byte lines, the multiplier latency and the load-use stall.
+// caches with 64-byte lines, the multiplier latency, the load-use stall and the
+// FPU latency (5 cycles, what GCC charges for an Allegrex add.s or mul.s).
 // The latencies are estimates: read the low/high range, not one figure, and
 // confirm on a console with the hardware test.
 //
@@ -38,16 +39,17 @@ struct Cache {
 } icache,dcache;
 
 static uint32_t r[32],hi,lo,pc,fcr31;static float f[32];
-static uint64_t instructions,multiplies,mulStall,loadStall,branches;
-struct Region {uint64_t instructions=0,imiss=0,dmiss=0,writebacks=0,mulStall=0,loadStall=0,branches=0;};
-static Region mark(){return {instructions,icache.misses,dcache.misses,dcache.writebacks,mulStall,loadStall,branches};}
-static Region operator-(Region a,const Region &b){a.instructions-=b.instructions;a.imiss-=b.imiss;a.dmiss-=b.dmiss;a.writebacks-=b.writebacks;a.mulStall-=b.mulStall;a.loadStall-=b.loadStall;a.branches-=b.branches;return a;}
-struct Model {const char *name;int miss,writeback,mul,load,taken;};
+static uint64_t instructions,multiplies,mulStall,loadStall,branches,fpStall,fpOps;
+struct Region {uint64_t instructions=0,imiss=0,dmiss=0,writebacks=0,mulStall=0,loadStall=0,branches=0,fpStall=0,fpOps=0;};
+static Region mark(){return {instructions,icache.misses,dcache.misses,dcache.writebacks,mulStall,loadStall,branches,fpStall,fpOps};}
+static Region operator-(Region a,const Region &b){a.instructions-=b.instructions;a.imiss-=b.imiss;a.dmiss-=b.dmiss;a.writebacks-=b.writebacks;a.mulStall-=b.mulStall;a.loadStall-=b.loadStall;a.branches-=b.branches;a.fpStall-=b.fpStall;a.fpOps-=b.fpOps;return a;}
+struct Model {const char *name;int miss,writeback,mul,load,taken,fp,fpOp;};
 // mulStall and loadStall count the stalled cycles for a 5-cycle multiplier and
-// a one-cycle load delay; the high model scales them.
-static const Model models[]={{"low",30,8,1,1,0},{"mid",45,15,1,1,1},{"high",70,30,2,2,2}};
+// a one-cycle load delay; the high model scales them. fpOp is what an FPU
+// operation costs beyond its issue cycle.
+static const Model models[]={{"low",30,8,1,1,0,1,0},{"mid",45,15,1,1,1,1,0},{"high",70,30,2,2,2,2,1}};
 static double cycles(const Region &x,const Model &m){
-    return double(x.instructions)+double(x.imiss+x.dmiss)*m.miss+double(x.writebacks)*m.writeback+double(x.mulStall)*m.mul+double(x.loadStall)*m.load+double(x.branches)*m.taken;
+    return double(x.instructions)+double(x.imiss+x.dmiss)*m.miss+double(x.writebacks)*m.writeback+double(x.mulStall)*m.mul+double(x.loadStall)*m.load+double(x.branches)*m.taken+double(x.fpStall)*m.fp+double(x.fpOps)*m.fpOp;
 }
 struct Symbol {uint32_t address,size;std::string name;};
 static std::vector<Symbol> symbols;static std::vector<Region> profile;static bool profiling=false;
@@ -87,7 +89,7 @@ static void syscall(){
         if(wanted){
             std::vector<std::pair<double,size_t>> rows;for(size_t i=0;i<profile.size();i++)if(profile[i].instructions)rows.push_back({cycles(profile[i],models[1]),i});
             std::sort(rows.rbegin(),rows.rend());double total=cycles(x,models[1]);
-            for(size_t i=0;i<rows.size()&&i<16;i++){auto &p=profile[rows[i].second];std::printf("  %5.1f%% %-28s ins=%llu dmiss=%llu imiss=%llu mul=%llu load=%llu\n",rows[i].first*100/total,symbols[rows[i].second].name.c_str(),(unsigned long long)p.instructions,(unsigned long long)p.dmiss,(unsigned long long)p.imiss,(unsigned long long)p.mulStall,(unsigned long long)p.loadStall);}
+            for(size_t i=0;i<rows.size()&&i<16;i++){auto &p=profile[rows[i].second];std::printf("  %5.1f%% %-28s ins=%llu dmiss=%llu imiss=%llu mul=%llu load=%llu fp=%llu\n",rows[i].first*100/total,symbols[rows[i].second].name.c_str(),(unsigned long long)p.instructions,(unsigned long long)p.dmiss,(unsigned long long)p.imiss,(unsigned long long)p.mulStall,(unsigned long long)p.loadStall,(unsigned long long)p.fpStall);}
         }break;}
     case 6:if(const char *path=std::getenv("PCM")){FILE *file=std::fopen(path,"wb");std::fwrite(&at<uint8_t>(r[4]),1,r[5],file);std::fclose(file);}break; // dump(pcm, size)
     case 5:status=int(r[4]);break;
@@ -97,7 +99,7 @@ static void syscall(){
 int main(int argc,char **argv){
     if(argc<2){std::fprintf(stderr,"usage: sim program.elf [input ...]\n");return 2;}
     load(argv[1]);for(int i=2;i<argc;i++){FILE *file=std::fopen(argv[i],"rb");if(!file){std::perror(argv[i]);return 2;}inputs.push_back(file);}
-    uint32_t next=pc+4;uint64_t hiloReady=0,clock=0;int loaded=0;
+    uint32_t next=pc+4;uint64_t hiloReady=0,clock=0,fpReady[32]={};int loaded=0;
     while(status<0){
         if(instructions>20000000000ull)die("still running after 20 billion instructions",pc,r[31]);
         uint32_t here=pc,op=at<uint32_t>(here);pc=next;next+=4;
@@ -110,6 +112,7 @@ int main(int argc,char **argv){
         auto branch=[&](bool take){if(take){next=here+4+(imm<<2);branches++;}};
         auto likely=[&](bool take){if(take){next=here+4+(imm<<2);branches++;}else{pc=next;next+=4;}};
         auto waitHilo=[&]{if(hiloReady>clock){mulStall+=hiloReady-clock;clock=hiloReady;}};
+        auto waitFp=[&](uint32_t reg){if(fpReady[reg]>clock){fpStall+=fpReady[reg]-clock;clock=fpReady[reg];}};
         auto address=[&]{return r[s]+imm;};
         auto data=[&](uint32_t x,bool write){dcache.access((x&0x1fffffff),write);};
         switch(major){
@@ -173,14 +176,14 @@ int main(int argc,char **argv){
         case 15:r[t]=uint32_t(op)<<16;break;
         case 17:{ // single-precision FPU
             uint32_t fmt=s,ft=t,fs=d,fd=a;auto bits=[](float v){uint32_t x;std::memcpy(&x,&v,4);return x;};auto real=[](uint32_t v){float x;std::memcpy(&x,&v,4);return x;};
-            if(fmt==0)r[t]=bits(f[fs]);else if(fmt==4)f[fs]=real(r[t]);else if(fmt==2)r[t]=fcr31;else if(fmt==6)fcr31=r[t];
+            if(fmt==0){waitFp(fs);r[t]=bits(f[fs]);loaded=t;}else if(fmt==4)f[fs]=real(r[t]);else if(fmt==2)r[t]=fcr31;else if(fmt==6)fcr31=r[t];
             else if(fmt==8){bool c=fcr31>>23&1;if(t&2)likely(c==(t&1));else branch(c==(t&1));}
-            else if(fmt==16)switch(op&63){
+            else if(fmt==16){uint32_t fn=op&63;waitFp(fs);if(fn<4||fn>=48)waitFp(ft);if(fn!=6)fpOps++;fpReady[fd]=clock+(fn==3||fn==4?30:fn==6?1:5);switch(op&63){
                 case 0:f[fd]=f[fs]+f[ft];break;case 1:f[fd]=f[fs]-f[ft];break;case 2:f[fd]=f[fs]*f[ft];break;case 3:f[fd]=f[fs]/f[ft];break;
                 case 4:f[fd]=std::sqrt(f[fs]);break;case 5:f[fd]=std::fabs(f[fs]);break;case 6:f[fd]=f[fs];break;case 7:f[fd]=-f[fs];break;
                 case 12:f[fd]=real(uint32_t(int32_t(std::nearbyint(f[fs]))));break;case 13:f[fd]=real(uint32_t(int32_t(f[fs])));break;case 36:f[fd]=real(uint32_t(int32_t((fcr31&3)==1?std::trunc(f[fs]):std::nearbyint(f[fs]))));break;
-                default:if((op&48)==48){uint32_t c=op&15;bool un=std::isnan(f[fs])||std::isnan(f[ft]);bool v=(c&4&&!un&&f[fs]<f[ft])||(c&2&&!un&&f[fs]==f[ft])||(c&1&&un);fcr31=(fcr31&~(1u<<23))|uint32_t(v)<<23;}else die("fpu",op,here);}
-            else if(fmt==20)f[fd]=float(int32_t(bits(f[fs])));else die("cop1",op,here);break;}
+                default:if((op&48)==48){uint32_t c=op&15;bool un=std::isnan(f[fs])||std::isnan(f[ft]);bool v=(c&4&&!un&&f[fs]<f[ft])||(c&2&&!un&&f[fs]==f[ft])||(c&1&&un);fcr31=(fcr31&~(1u<<23))|uint32_t(v)<<23;}else die("fpu",op,here);}}
+            else if(fmt==20){waitFp(fs);fpOps++;fpReady[fd]=clock+5;f[fd]=float(int32_t(bits(f[fs])));}else die("cop1",op,here);break;}
         case 28:die("special2",op,here);
         case 31:switch(op&63){
             case 0:{uint32_t width=d+1;r[t]=r[s]>>a&(width==32?~0u:(1u<<width)-1);break;}
@@ -203,12 +206,12 @@ int main(int argc,char **argv){
         case 43:target=address();data(target,true);at<uint32_t>(target)=r[t];break;
         case 46:{target=address();data(target,true);auto &w=at<uint32_t>(target&~3u);uint32_t n=target&3;w=(w&(n?(1u<<(n*8))-1:0))|r[t]<<(n*8);break;}
         case 47:break;
-        case 49:target=address();data(target,false);std::memcpy(&f[t],&at<uint32_t>(target),4);break;
-        case 57:target=address();data(target,true);std::memcpy(&at<uint32_t>(target),&f[t],4);break;
+        case 49:target=address();data(target,false);std::memcpy(&f[t],&at<uint32_t>(target),4);fpReady[t]=clock+2;break;
+        case 57:target=address();waitFp(t);data(target,true);std::memcpy(&at<uint32_t>(target),&f[t],4);break;
         default:die("opcode",op,here);
         }
         r[0]=0;
-        if(profiling&&owner>=0){auto &p=profile[owner];auto x=mark()-before;p.instructions+=x.instructions;p.imiss+=x.imiss;p.dmiss+=x.dmiss;p.writebacks+=x.writebacks;p.mulStall+=x.mulStall;p.loadStall+=x.loadStall;p.branches+=x.branches;}
+        if(profiling&&owner>=0){auto &p=profile[owner];auto x=mark()-before;p.instructions+=x.instructions;p.imiss+=x.imiss;p.dmiss+=x.dmiss;p.writebacks+=x.writebacks;p.mulStall+=x.mulStall;p.loadStall+=x.loadStall;p.branches+=x.branches;p.fpStall+=x.fpStall;p.fpOps+=x.fpOps;}
     }
     return status;
 }
