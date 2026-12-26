@@ -23,6 +23,7 @@
 #include "codec_internal.h"
 #include "codebook.h"
 #include "misc.h"
+#include "synthesis.h"
 #include "os.h"
 
 #define LSP_FRACBITS 14
@@ -419,6 +420,7 @@ int floor0_inverse2(vorbis_dsp_state *vd,vorbis_info_floor *i,
     vorbis_lsp_to_curve(out,ci->blocksizes[vd->W]/2,info->barkmap,
 			lsp,info->order,amp,info->ampdB,
 			info->rate>>1);
+    synthesis_to_float(out,ci->blocksizes[vd->W]/2);
     return(1);
   }
   memset(out,0,sizeof(*out)*ci->blocksizes[vd->W]/2);

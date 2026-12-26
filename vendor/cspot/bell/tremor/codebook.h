@@ -20,6 +20,18 @@
 
 #include "ogg.h"
 
+/* What decoding most codes takes, in one block. */
+typedef struct {
+  ogg_uint32_t pos;            /* bits read from the data given to the kernel */
+  ogg_uint32_t bits;           /* bits per quantized number, 0 without values */
+  ogg_uint32_t dim;
+  /* First bits of a code to its entry: length in the top 5 bits, 0 when the
+     code is longer than FAST_BITS or its entry too large. */
+  ogg_uint32_t fast[256];
+  /* Dequantized values, one per quantized number. */
+  ogg_int32_t value[256];
+} quick_book;
+
 typedef struct codebook{
   long  dim;             /* codebook dimensions (elements per vector) */
   long  entries;         /* codebook entries */
@@ -44,12 +56,9 @@ typedef struct codebook{
   int         q_count;         /* values in q_val, dec_type 2 */
   void       *q_val;   
 
-  /* First bits of a code to its entry: length in the top 5 bits, 0 when the
-     code is longer than FAST_BITS or its entry too large. */
-  ogg_uint32_t *fast;
-  /* Dequantized values at fixed point values_point, one per quantized value. */
-  ogg_int32_t *values;
-  int          values_point;
+  /* Tables of the quick path, NULL when the book is empty. */
+  quick_book *quick;
+  int          values_point;   /* fixed point of quick->value, when quick->bits */
 
 } codebook;
 

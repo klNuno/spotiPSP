@@ -21,6 +21,9 @@ target_include_directories(cspot BEFORE PRIVATE vendor/cspot/include)
 file(GLOB APP CONFIGURE_DEPENDS src/*.cpp)
 add_executable(spotipsp ${APP})
 target_compile_definitions(spotipsp PRIVATE SPOTIPSP_PSP)
+# The Vorbis decoder runs all the time: a few percent fewer cycles than -O2.
+file(GLOB TREMOR CONFIGURE_DEPENDS vendor/cspot/bell/tremor/*.c)
+set_source_files_properties(${TREMOR} PROPERTIES COMPILE_OPTIONS -O3)
 # Runs for every new cover: 17% fewer cycles than -O2, for 480 bytes.
 set_source_files_properties(src/Ambient.cpp PROPERTIES COMPILE_OPTIONS -O3)
 option(SPOTIPSP_DEVKIT "Enable local diagnostic command files" OFF)

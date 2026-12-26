@@ -23,6 +23,7 @@
 #include "codec_internal.h"
 #include "codebook.h"
 #include "misc.h"
+#include "synthesis.h"
 
 extern const ogg_int32_t FLOOR_fromdB_LOOKUP[];
 #define floor1_rangedB 140 /* floor 1 fixed at -140dB to 0dB range */
@@ -196,34 +197,6 @@ static int render_point(int x0,int x1,int y0,int y1,int x){
   }
 }
 
-static void render_line(int n,int x0,int x1,int y0,int y1,ogg_int32_t *d){
-  int dy=y1-y0;
-  int adx=x1-x0;
-  int ady=abs(dy);
-  int base=dy/adx;
-  int sy=(dy<0?base-1:base+1);
-  int x=x0;
-  int y=y0;
-  int err=0;
-
-  if(n>x1)n=x1;
-  ady-=abs(base*adx);
-
-  if(x<n)
-    d[x]= MULT31_SHIFT15(d[x],FLOOR_fromdB_LOOKUP[y]);
-
-  while(++x<n){
-    err=err+ady;
-    if(err>=adx){
-      err-=adx;
-      y+=sy;
-    }else{
-      y+=base;
-    }
-    d[x]= MULT31_SHIFT15(d[x],FLOOR_fromdB_LOOKUP[y]);
-  }
-}
-
 int floor1_memosize(vorbis_info_floor *i){
   vorbis_info_floor1 *info=(vorbis_info_floor1 *)i;
   return info->posts;
@@ -327,24 +300,20 @@ int floor1_inverse2(vorbis_dsp_state *vd,vorbis_info_floor *in,
 
   if(fit_value){
     /* render the lines */
-    int hx=0;
-    int lx=0;
+    floor_posts posts;
     int ly=fit_value[0]*info->mult;
+    posts.count=1;
+    posts.v[0]=ly&255;
     for(j=1;j<info->posts;j++){
       int current=info->forward_index[j];
       int hy=fit_value[current]&0x7fff;
       if(hy==fit_value[current]){
-	
 	hy*=info->mult;
-	hx=info->postlist[current];
-	
-	render_line(n,lx,hx,ly,hy,out);
-	
-	lx=hx;
+	posts.v[posts.count++]=info->postlist[current]<<8|(hy&255);
 	ly=hy;
       }
     }
-    for(j=hx;j<n;j++)out[j]*=ly; /* be certain */    
+    synthesis_floor(&posts,out,n,ly);
     return(1);
   }
   memset(out,0,sizeof(*out)*n);

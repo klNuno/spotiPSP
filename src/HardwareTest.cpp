@@ -90,7 +90,7 @@ std::string fmt(const char *f,double v){char b[48];snprintf(b,sizeof(b),f,v);ret
 
 void decoding(){
     static const struct { int rate; const char *path; uint32_t sum; } files[]={
-        {96,"assets/test/96.ogg",0xca084f84},{160,"assets/test/160.ogg",0x408ce798},{320,"assets/test/320.ogg",0x73a44508}};
+        {96,"assets/test/96.ogg",0x9187fe80},{160,"assets/test/160.ogg",0x634a4c6e},{320,"assets/test/320.ogg",0xcd5919c9}};
     for(auto &f:files){
         show("Decoding at "+std::to_string(f.rate)+" kbit/s");
         auto data=read(f.path);auto r=decode(data);if(r.seconds<=0){lines.push_back({f.path,"missing",-1});continue;}

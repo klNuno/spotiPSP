@@ -379,7 +379,7 @@ STIN void mdct_step8(DATA_TYPE *x, int n, int step){
 
 /* partial; doesn't perform last-step deinterleave/unrolling.  That
    can be done more efficiently during pcm output */
-void mdct_backward(int n, DATA_TYPE *in){
+void mdct_backward_int(int n, DATA_TYPE *in){
   int shift;
   int step;
   
@@ -393,95 +393,3 @@ void mdct_backward(int n, DATA_TYPE *in){
   mdct_step7(in,n,step);
   mdct_step8(in,n,step);
 }
-
-void mdct_shift_right(int n, DATA_TYPE *in, DATA_TYPE *right){
-  int i;
-  n>>=2;
-  in+=1;
-
-  for(i=0;i<n;i++)
-    right[i]=in[i<<1];
-}
-
-void mdct_unroll_lap(int n0,int n1,
-		     int lW,int W,
-		     DATA_TYPE *in,
-		     DATA_TYPE *right,
-		     LOOKUP_T *w0,
-		     LOOKUP_T *w1,
-		     ogg_int16_t *out,
-		     int step,
-		     int start, /* samples, this frame */
-		     int end    /* samples, this frame */){
-
-  DATA_TYPE *l=in+(W&&lW ? n1>>1 : n0>>1);
-  DATA_TYPE *r=right+(lW ? n1>>2 : n0>>2);
-  DATA_TYPE *post;
-  LOOKUP_T *wR=(W && lW ? w1+(n1>>1) : w0+(n0>>1));
-  LOOKUP_T *wL=(W && lW ? w1         : w0        );
-
-  int preLap=(lW && !W ? (n1>>2)-(n0>>2) : 0 );
-  int halfLap=(lW && W ? (n1>>2) : (n0>>2) );
-  int postLap=(!lW && W ? (n1>>2)-(n0>>2) : 0 );
-  int n,off;
-
-  /* preceeding direct-copy lapping from previous frame, if any */
-  if(preLap){
-    n      = (end<preLap?end:preLap);
-    off    = (start<preLap?start:preLap);
-    post   = r-n;
-    r     -= off;
-    start -= off;
-    end   -= n;
-    while(r>post){
-      *out = CLIP_TO_15((*--r)>>9);
-      out+=step;
-    }
-  }
-  
-  /* cross-lap; two halves due to wrap-around */
-  n      = (end<halfLap?end:halfLap);
-  off    = (start<halfLap?start:halfLap);
-  post   = r-n;
-  r     -= off;
-  l     -= off*2;
-  start -= off;
-  wR    -= off;
-  wL    += off;
-  end   -= n;
-  while(r>post){
-    l-=2; --r; --wR;
-    *out = CLIP_TO_15(SUM32(r[0],wR[0],l[0],wL[0])>>8);
-    ++wL; out+=step;
-  }
-
-  n      = (end<halfLap?end:halfLap);
-  off    = (start<halfLap?start:halfLap);
-  post   = r+n;
-  r     += off;
-  l     += off*2;
-  start -= off;
-  end   -= n;
-  wR    -= off;
-  wL    += off;
-  while(r<post){
-    --wR;
-    *out = CLIP_TO_15(DIF32(r[0],wR[0],l[0],wL[0])>>8);
-    ++wL; ++r; out+=step;
-    l+=2;
-  }
-
-  /* preceeding direct-copy lapping from previous frame, if any */
-  if(postLap){
-    n      = (end<postLap?end:postLap);
-    off    = (start<postLap?start:postLap);
-    post   = l+n*2;
-    l     += off*2;
-    while(l<post){
-      *out = CLIP_TO_15((-*l)>>9);
-      out+=step;
-      l+=2;
-    }
-  }
-}
-

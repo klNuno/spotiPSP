@@ -335,8 +335,7 @@ void vorbis_book_clear(codebook *b){
      the static codebook belongs to the info struct */
   if(b->q_val)_ogg_free(b->q_val);
   if(b->dec_table)_ogg_free(b->dec_table);
-  if(b->fast)_ogg_free(b->fast);
-  if(b->values)_ogg_free(b->values);
+  if(b->quick)_ogg_free(b->quick);
 
   memset(b,0,sizeof(*b));
 }
@@ -639,12 +638,12 @@ static int walk(const codebook *book, long lok, int read, ogg_uint32_t *entry){
 static void build_fast(codebook *s){
   int bits=s->dec_maxlength<FAST_BITS?s->dec_maxlength:FAST_BITS,i;
   if(s->used_entries<1 || bits<1 || !s->dec_table)return;
-  s->fast=_ogg_malloc(sizeof(*s->fast)<<FAST_BITS);
-  if(!s->fast)return;
+  s->quick=_ogg_calloc(1,sizeof(*s->quick));
+  if(!s->quick)return;
   for(i=0;i<1<<FAST_BITS;i++){
     ogg_uint32_t entry;
     int used=walk(s,i,bits,&entry);
-    s->fast[i]=used<=bits && entry<(1u<<27) ? (ogg_uint32_t)used<<27|entry : 0;
+    s->quick->fast[i]=used<=bits && entry<(1u<<27) ? (ogg_uint32_t)used<<27|entry : 0;
   }
 }
 
@@ -690,8 +689,8 @@ static ogg_uint32_t decode_long_entry(codebook *book, oggpack_buffer *b){
 
 static inline ogg_uint32_t decode_packed_entry_number(codebook *book,
 						      oggpack_buffer *b){
-  if(b->headend>=8 && book->fast){
-    ogg_uint32_t found=book->fast[peek(b)&((1<<FAST_BITS)-1)];
+  if(b->headend>=8 && book->quick){
+    ogg_uint32_t found=book->quick->fast[peek(b)&((1<<FAST_BITS)-1)];
     if(found){
       skip(b,found>>27);
       return found&0x7ffffff;
@@ -712,10 +711,9 @@ static ogg_int32_t *book_values(codebook *s,int point){
   int bits=s->dec_type==1?s->q_bits:s->q_pack,shiftM=point-s->q_delp,i;
   ogg_int32_t add=point-s->q_minp;
 
-  if(s->values && s->values_point==point)return s->values;
-  if((s->dec_type!=1 && s->dec_type!=2) || s->q_seq || bits>8)return NULL;
-  if(!s->values)s->values=_ogg_malloc(sizeof(*s->values)<<bits);
-  if(!s->values)return NULL;
+  if(!s->quick)return NULL;
+  if(s->quick->bits && s->values_point==point)return s->quick->value;
+  if((s->dec_type!=1 && s->dec_type!=2) || s->q_seq || bits>8 || bits<1)return NULL;
   add=add>0 ? s->q_min>>add : s->q_min<<-add;
   for(i=0;i<1<<bits;i++){
     ogg_int32_t v=i;
@@ -724,10 +722,45 @@ static ogg_int32_t *book_values(codebook *s,int point){
       else v=s->q_bits<=8 ? ((unsigned char *)s->q_val)[i] : ((ogg_uint16_t *)s->q_val)[i];
     }
     v*=s->q_del;
-    s->values[i]=add+(shiftM>0 ? v>>shiftM : v<<-shiftM);
+    s->quick->value[i]=add+(shiftM>0 ? v>>shiftM : v<<-shiftM);
   }
   s->values_point=point;
-  return s->values;
+  s->quick->bits=bits;
+  s->quick->dim=s->dim;
+  return s->quick->value;
+}
+
+/* Adds whole vectors of interleaved pairs to l and r while the codes are in the quick
+   table and eight bytes remain. Returns how many of the n pairs are done. */
+static inline __attribute__((always_inline)) ogg_uint32_t quick_vectors(quick_book *q,const unsigned char *data,ogg_uint32_t len,
+			       ogg_int32_t *restrict l,ogg_int32_t *restrict r,ogg_uint32_t n,ogg_uint32_t pairs){
+  const ogg_int32_t *restrict value=q->value;
+  const ogg_uint32_t *restrict fast=q->fast;
+  ogg_uint32_t pos=q->pos,bits=q->bits,mask=(1u<<bits)-1,i=0;
+  while(i<n){
+    ogg_uint32_t at=pos>>3,word,entry,k;
+    if(at+8>len)break;
+    memcpy(&word,data+at,4);
+    entry=fast[word>>(pos&7)&255];
+    if(!entry)break;
+    pos+=entry>>27;
+    for(k=pairs;k;k--){
+      l[i]+=value[entry&mask]; entry>>=bits;
+      r[i]+=value[entry&mask]; entry>>=bits;
+      i++;
+    }
+  }
+  q->pos=pos;
+  return i;
+}
+static __attribute__((noinline)) ogg_uint32_t quick_pairs(quick_book *q,const unsigned char *data,ogg_uint32_t len,
+			       ogg_int32_t *l,ogg_int32_t *r,ogg_uint32_t n){
+  switch(q->dim){
+  case 2: return quick_vectors(q,data,len,l,r,n,1);
+  case 4: return quick_vectors(q,data,len,l,r,n,2);
+  case 8: return quick_vectors(q,data,len,l,r,n,4);
+  }
+  return 0;
 }
 
 static int decode_map(codebook *s, oggpack_buffer *b, ogg_int32_t *v, int point){
@@ -875,8 +908,17 @@ long vorbis_book_decodevv_add(codebook *book,ogg_int32_t **a,
       ogg_int32_t *l=a[0]+offset,*r=a[1]+offset,*end=l+n;
       int bits=book->dec_type==1?book->q_bits:book->q_pack;
       ogg_uint32_t mask=(1<<bits)-1;
+      quick_book *q=book->quick;
       while(l<end){
-	ogg_uint32_t entry=decode_packed_entry_number(book,b);
+	ogg_uint32_t entry;
+	if(b->headend>=8){
+	  q->pos=b->headbit;
+	  i=quick_pairs(q,b->headptr,b->headend,l,r,end-l);
+	  l+=i; r+=i;
+	  b->headptr+=q->pos>>3; b->headend-=q->pos>>3; b->headbit=q->pos&7;
+	  if(l>=end)break;
+	}
+	entry=decode_packed_entry_number(book,b);
 	if(oggpack_eop(b))return -1;
 	for(j=book->dim;j>0;j-=2){
 	  *l+++=values[entry&mask]; entry>>=bits;

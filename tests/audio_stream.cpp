@@ -40,7 +40,7 @@ int main(int, char **argv) {
         stream.startPlaybackLoop(pcm.data(), pcm.size());
         check(manager->lost == 1 && heard.bytes == 8 * 44100 * 4, "the whole song after a lost header");
         check(heard.finished == 1, "the end is announced once");
-        check(heard.sum == 0x73a44508, "the samples the hardware test expects");
+        check(heard.sum == 0xcd5919c9, "the samples the hardware test expects");
     }
     {
         // The end of the file, which the decoder reads to open, is late.
