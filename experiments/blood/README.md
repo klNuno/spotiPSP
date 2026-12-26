@@ -1,101 +1,104 @@
-# Blood on the PSP: `Ambient::wash`
+# The Vorbis decoder's kernels in Blood
 
-**Verdict: no, do not ship it. It works and it is as fast as today's C++, but it is not as good overall.**
-The output is bit-identical, bounds checks included, at 2.96 Mcycles against 3.03 (2 % fewer, in a simulator whose latencies are estimates).
-Three things decide against it:
-
-- The linked code is 1.9 times larger (3,338 bytes against 1,742).
-- Blood has no 32-bit MIPS target. The build rewrites its wasm32 LLVM IR with `sed` and crosses the ABI with a hand-written assembly stub. Any Blood release can break that.
-- The C++ has more left to gain: the same file at `-O3` takes 2.53 Mcycles, 15 % fewer than Blood.
-
-The wash runs once per cover and takes about 9 ms at 333 MHz either way, so there is no speed problem to solve.
+**Verdict: Blood loses to the best C by 4 %, so the option is OFF. The work still pays: the new C decoder costs 39 % less than the one before it.**
+Both versions share one algorithm, found while writing the Blood one, and give the same samples to the bit.
+At 320 kbit/s the whole decode takes 5.35 % of a 333 MHz Allegrex in C and 5.56 % with the Blood kernels, against 8.77 % before.
+These figures come from the cycle model in `tools/cycles`. No real PSP has run this code.
 
 ## Numbers
 
-noise, 300 x 300, one call in the Allegrex cycle simulator. All rows give the same bytes as the host C++ on 15 images (gradient, noise, black, white, stripes at 300x300, 64x64 and 61x47).
+Whole decode, share of 333 MHz, low / mid / high estimate:
 
-| | C++ `-O2` | Blood, route b (IR to LLVM MIPS) | Blood, route a (wasm2c) | C++ `-O3` |
+| | C before, `-O2` | Best C, `-O3` | Blood kernels, rest at `-O3` |
+|---|---|---|---|
+| 96 kbit/s | 6.39 / 6.98 / 9.29 | 3.53 / 4.05 / 5.79 | 3.69 / 4.23 / 6.02 |
+| 160 kbit/s | 7.00 / 7.67 / 10.17 | 3.95 / 4.50 / 6.31 | 4.10 / 4.67 / 6.54 |
+| 320 kbit/s | 8.01 / 8.77 / 11.50 | 4.73 / 5.35 / 7.32 | 4.91 / 5.56 / 7.62 |
+| Decoder in the cycle model, text bytes | 97,096 | 126,328 | 126,864 |
+| `EBOOT.PBP`, dev build | not built | 3,168,795 | 3,169,691 |
+| Free memory in the hardware test | not measured | 21,548.0 KB | 21,547.5 KB |
+
+`-O3` does not help the decoder before: 8.83 % mid at 320.
+
+By function at 320 kbit/s, mid estimate, share of 333 MHz. "Before" splits the work differently, so its rows are sums.
+
+| | C before | Best C | Blood | Instructions, C / Blood (M) |
 |---|---|---|---|---|
-| Cycles low / mid / high (M) | 2.793 / 3.031 / 3.873 | 2.743 / 2.962 / 3.755 | 8.282 / 9.329 / 11.325 | 2.320 / 2.530 / 3.270 |
-| Instructions | 2,053,944 | 2,032,485 | 7,193,608 | 1,652,747 |
-| Text + data linked, runtime included (bytes) | 1,742 | 3,338 | 19,290 | 2,222 |
-| Static memory (bytes) | 0 | 24 | 524,288 of wasm memory, image and output inside | 0 |
-| Stack (bytes) | 13,168 | 13,248 | 208, plus 16 KiB reserved in the wasm memory | 13,144 |
-| Build steps after the source | 1 | 7: check, IR, link, retarget, opt, llc, psp-as | 3: module, wasm2c, psp-gcc | 1 |
-| Extra CI download | none | 201 MB (134 Blood, 67 LLVM 18) | 182 MB | none |
+| Residue loop | 2.03 with its caller | 1.113 | **1.090** | 21.78 / 21.39 |
+| Its caller, `vorbis_book_decodevv_add` | above | 0.423 | 0.445 | 7.59 / 7.57 |
+| Transform, 2048 block | 3.31 for both blocks | **0.963** | 1.006 | 18.71 / 19.20 |
+| Transform, 256 block | above | **0.187** | 0.206 | 4.12 / 4.29 |
+| Overlap and window, 2048 | 0.98 for all of it | **0.289** | 0.322 | 4.82 / 5.28 |
+| Overlap and window, 256 | above | **0.107** | 0.128 | 2.17 / 2.38 |
+| Floor curve | 0.68 | **0.348** | 0.389 | 7.42 / 8.72 |
 
-Size is the ELF minus the same harness with an empty wash. It includes `memset` where it is called, which the application links anyway.
+## Why Blood is behind
 
-## In the application, in PPSSPP
+Six kernels, one win. The generated code shows three reasons:
 
-`src/Ambient.cpp` replaced by `experiments/blood/Ambient.cpp` in the dev build, on the invented library: both covers' washes have the same checksum as in C++, and the player's screen is the same to the pixel.
+- **Checks.** Index tests that never fire remain in two kernels, because LLVM could not derive them from the loop bounds: one per vector of four numbers and three per vector of eight in the residue, one per four values and one per leftover value in the floor.
+- **Instruction order.** LLVM 18 has no Allegrex model. psp-gcc has one, and leaves no FPU wait in the overlap where LLVM leaves 0.25 M cycles.
+- **Addresses.** In the overlap LLVM adds up seven addresses from two counters on each turn and tests for the end twice. GCC steps six pointers and tests once.
 
-| | Blood | C++ `-O3`, as shipped |
-|---|---|---|
-| 300 x 300 cover | 6,104 us | 4,964 us |
-| 16 x 16 disc at start-up | 3,157 us | 2,760 us |
-| `EBOOT.PBP` | 3,140,307 bytes | 3,138,019 bytes |
+About a third of the gap is not in the kernels: other code shares the instruction cache with them and lands elsewhere.
+Closing it would take an Allegrex processor in LLVM (latencies, `max`, `min`, `cvt.s.w` from memory) and slices of fixed length in Blood, so that the last checks go. Any better algorithm would go back to C and help both.
+
+## What gained how much
+
+At 320 kbit/s, mid estimate. In C, from 8.77:
+
+- One complex FFT (8x8x8 or 8x8) in single floats between two rotations, floor and window in floats: 6.09.
+- Residue of a partition in one inner loop, with the bit position in a register: 5.41.
+- Samples outside the overlap four at a time: 5.35.
+
+In Blood, from 6.65 with the first float kernels:
+
+- The residue loop, and a scheduling pass on the IR (`tools/order.py`): 6.20.
+- Calls that skip the export wrapper (`tools/direct.py`): 6.03. The wrapper checks each buffer again at each call, 70 instructions for the residue.
+- LLVM's in-order scheduler after register allocation, and its two delay slot searches that are off by default: 5.71.
+- Indices written so that LLVM proves them, in the transform and the floor: 5.58. Overlap written by stages: 5.56.
+
+No gain: GCC's `-fschedule-insns`, LLVM's top-down scheduling, a wider scheduling window, unrolling every loop by four.
+
+## Samples
+
+The checksums change, under the second rule: at most 1 LSB from the decoder before, and a smaller error.
+Against a double-precision decoder (error before, then now):
+
+| File | rms | Worst | Largest change | Samples changed |
+|---|---|---|---|---|
+| 96 | 0.577, 0.382 | 1.534, 0.752 | 1 LSB | 24.8 % |
+| 160 | 0.578, 0.382 | 1.522, 0.752 | 1 LSB | 25.0 % |
+| 320 | 0.577, 0.382 | 1.681, 0.755 | 1 LSB | 24.9 % |
+| Loud synthetic music, ffmpeg, `-q:a 7` | 0.577, 0.382 | 1.585, 0.752 | 1 LSB | 24.8 % |
+| The same kind, 73 % of samples at full scale | 0.299, 0.198 | 1.102, 0.754 | 1 LSB | 6.7 % |
+
+## Damaged files
+
+80 files cut or altered, with valid page checksums so that the damage reaches the decoder; 45 are refused at the header, 35 decode.
+
+- C under AddressSanitizer and UBSan (shifts and signed overflow excepted): clean. The decoder before wrote past its stack on one of them; `_make_words` now refuses impossible code trees.
+- C and Blood in the cycle model: same samples and same result on all 80, no trap.
+- C on the host with invalid, overflow, underflow and division exceptions armed: none raised.
+
+## Build
+
+`-DSPOTIPSP_BLOOD=ON` adds `vorbis.s` to the build. It needs PSPDEV only.
 
 ```sh
-PSPDEV=... bash experiments/blood/build.sh
-psp-cmake -S . -B build/blood -DSPOTIPSP_DEVKIT=ON -DSPOTIPSP_BLOOD=$PWD/experiments/blood/out/blood && cmake --build build/blood
+bash experiments/blood/build.sh          # regenerates vorbis.s from decoder/*.blood
+bash experiments/blood/build.sh --check  # for CI: fails if it differs by one byte
 ```
 
-## What the source needed
+The script fetches 193 MB on first use, each file pinned by SHA-256: Blood 0.0.23 and LLVM 18.1.3 from Ubuntu 24.04. From an empty folder the check takes 15 s, download included.
+Blood has no MIPS target, so the script asks it for wasm32 LLVM IR, rewrites the target, optimises, and lets `llc` print assembly for psp-as. `vorbis.s` has no branch in a delay slot and no instruction the Allegrex lacks.
+The kernels trust their C caller for valid, separate buffers, as `restrict` does. Every check inside them stays.
 
-| Blood source, route b | Mid cycles | Code | Stack |
-|---|---|---|---|
-| First natural version (`variants/first`) | 8.115 M | 5,794 | 19,400 |
-| Final, overflow checks left on (`variants/trap`) | 7.822 M | 4,734 | 13,248 |
-| Final, `@overflow(wrap)` on two functions (`blood/`) | 2.962 M | 3,338 | 13,248 |
-
-- Overflow checks are on by default, release builds included. Here they multiply the time by 2.6.
-- `let r0 = line[i]` silently copies 1,536 bytes when the element is an array of plain values. Neither `check` nor `lint` says so.
-- The pixel loop is written so that LLVM can drop the three checks per pixel. Written with `while i + 4 <= row.len()`, it kept a 64-bit index and cost more.
-- `-enable-misched -post-RA-scheduler` in `llc` saves about 9 %. LLVM has no Allegrex model.
-
-Clarity: the Blood is close to the C++ line for line, 101 non-empty lines against 55 because it is less dense. It has no imports, no allocation and no unsafe block.
-
-## What works
-
-- The release binary 0.0.23 (SHA-256 pinned in `build.sh`). It was not built from the checkout.
-- Both routes, without changing the compiler. A buffer one row short stops in `__blood_trap_bounds_check_id`; the C++ would read past it.
-- The Blood object was byte-identical from two folders with separate caches on this machine: `blood.o` SHA-256 `0f7705706bc8c1c1a7fefe3740104f519010a60ace70f45cbeda95e50a7de4b2`.
-- A full build from nothing, downloads included, took 44 s here.
-
-## What blocked, with the exact text
-
-| Problem | Text | Way round |
-|---|---|---|
-| Signed index | `rejected invalid_index_type: expected `u64`, found `i32`` | `u32` everywhere |
-| Plain ranges are `u64` | `rejected type_mismatch: expected `u32`, found `u64`: convert it with `.to_u32()`` | `0u32..3` |
-| `--emit ir` on a library | `error: [lower] rejected emit: program entry takes no parameters (entry)` | A small `main` that calls `wash` |
-| That `main` calling an export | `rejected service_wiring: a `@c_fn` or `@export` function can be called from Blood only in its own package [...]` | Name it as `entry` in `package.blood` |
-| No Clang | `rejected emit: could not start /nonexistent; [...] Blood requires Clang 16+` | Clang is needed even for `--emit ir` |
-| wasm stack fixed at 1 MiB, no option (route a) | none | A linker wrapper adding `-z stack-size=16384` |
-| ABI: LLVM has o32, psp-gcc uses EABI | none, it would fail silently from the fifth argument | `harness/abi.S` |
-
-## Missing or unsafe for this use
-
-- No MIPS target, no freestanding 32-bit C library output (`staticlib` is arm64 Apple and Linux only). Only `wasm32` is 32-bit.
-- The retarget turns thread-locals into globals: only one thread at a time may call the module.
-- A trap is a `break` instruction: on the console it would crash the player, with no message on screen.
-- Pre-alpha: no compatibility promise before 1.0, so each update means checking the `sed` step again.
-- The IR is raw wasm32. It is valid here because pointer size and alignments match o32; code using SIMD or growing its memory would not pass.
+The hardware test passes in PPSSPP with the option ON and OFF, both built from a fresh clone: checksums right, 858 blocks played, no gap.
 
 ## Not verified
 
-- No console run: cycles come from the simulator, and PPSSPP does not reproduce the Allegrex's speed.
-- Not run on a GitHub runner. The LLVM packages are the ubuntu-24.04 ones, but they ran on Debian 13.
+- A real PSP. The gain rests on an FPU latency of 5 cycles, taken from GCC's table for the Allegrex and never measured. PPSSPP says nothing about cycles.
+- The check on an ubuntu-24.04 runner: it ran on another Linux.
 
-## Reproduce
-
-```sh
-cd experiments/blood
-export PSPDEV=/path/to/pspdev
-bash build.sh                 # fetches the tools into tc/, writes out/, prints the table
-cat out/table.txt
-PROFILE=1 out/sim out/blood/bench.elf images/noise-300x300.rgba
-```
-
-`blood/` is the component, `harness/` the C, C++ and assembly around it, `variants/` the two slower sources, `tc/` and `dl/` take 1.2 GB; the script fetches them.
+The first try, a cover wash in Blood, is in commit 3df57af.
