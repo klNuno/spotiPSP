@@ -34,6 +34,8 @@ jobs:
           sh tests/read_ahead.sh
           sh tests/audio_stream.sh
           sh tests/api_retry.sh
+      - name: Check the Vorbis decoder, damaged files included
+        run: sh tests/vorbis.sh
       - name: Look for threads that touch the same data
         run: |
           export SANITIZE=-fsanitize=thread
