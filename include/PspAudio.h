@@ -21,6 +21,7 @@ private:
     std::atomic<int> gain{0x8000};
     std::atomic<uint32_t> fed{0},heard{0};      // bytes, wrapping
     std::atomic<bool> ending{false};
+    bool cut=false;                             // sound was taken out: fade before the rest
     // Filling three seconds takes the CPU about half a second at 320 kbit/s.
     // With Comfort buffered the decoder yields to the interface; under Low it
     // passes in front again. The output thread decides, since a decoder that
@@ -40,6 +41,8 @@ public:
     void volumeChanged(uint16_t) override;
     void setPaused(bool);
     void flush();
+    // Drops what is buffered before this position and keeps what follows.
+    void dropUntil(uint32_t mark);
     // Nothing follows what is buffered: play it to the end without waiting for more.
     void finish(){ending=true;}
     // Position in the stream of the next byte to be buffered, and whether the

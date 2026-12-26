@@ -62,16 +62,13 @@ void Player::setVolume(uint32_t volume)
 
 void Player::seekMs(size_t positionMs)
 {
+    this->nextTrackMutex.lock();
     currentTrackMutex.lock();
-    if (currentTrack != nullptr)
-    {
-        if (currentTrack->audioStream != nullptr)
-        {
-            this->currentTrack->audioStream->seekMs(positionMs);
-        }
-    }
+    // A loaded song waits a moment for the player task to pick it up.
+    SpotifyTrack *track = nextTrack != nullptr && nextTrack->loaded ? nextTrack : currentTrack;
+    if (track != nullptr && track->audioStream != nullptr) track->audioStream->seekMs(positionMs);
     currentTrackMutex.unlock();
-    // VALGRIND_DO_LEAK_CHECK;
+    this->nextTrackMutex.unlock();
 }
 
 void Player::feedPCM(uint8_t *data, size_t len)
@@ -112,15 +109,19 @@ void Player::runTask()
     this->isRunning = true;
     while (isRunning)
     {
-        if(nextTrack != nullptr && nextTrack->loaded)
+        // Looked at under the lock: a skip may be deleting this very track.
+        this->nextTrackMutex.lock();
+        SpotifyTrack *ready = nextTrack != nullptr && nextTrack->loaded ? nextTrack : nullptr;
+        if (ready != nullptr)
         {
-            this->nextTrackMutex.lock();
             currentTrackMutex.lock();
-            currentTrack = this->nextTrack;
+            currentTrack = ready;
             this->nextTrack = nullptr;
             currentTrackMutex.unlock();
-            this->nextTrackMutex.unlock();
-
+        }
+        this->nextTrackMutex.unlock();
+        if (ready != nullptr)
+        {
             try {
                 currentTrack->audioStream->startPlaybackLoop(pcmOut, PCM_BLOCK);
             } catch (const std::exception &e) {
@@ -211,9 +212,10 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
         if (!current) return;
         trackLoadedCallback();
 
+        // Before the new song is offered: the player task may take it at once.
+        cancelCurrentTrack();
         this->nextTrackMutex.lock();
-        current = this->nextTrack == track;
-        if (current)
+        if (this->nextTrack == track)
         {
             track->audioStream->streamFinishedCallback = this->endOfFileCallback;
             track->audioStream->audioSink = this->audioSink;
@@ -221,9 +223,6 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
             track->loaded = true;
         }
         this->nextTrackMutex.unlock();
-        if (!current) return;
-
-        cancelCurrentTrack();
     };
     this->nextTrackMutex.lock();
     this->nextTrack = track;

@@ -56,13 +56,14 @@ public:
     std::atomic<bool> browsingOnly{false};
     void start();
     void command(std::function<void(SpircController&)>);
-    void play(std::vector<std::string>,std::string,int,bool=false);
+    // `more`: the list goes on after these. `follows`: they go on from the last ones.
+    void play(std::vector<std::string>,std::string,bool more,bool follows);
     // Changes what follows the playing track.
     void requeue(std::vector<std::string>,std::string,bool);
     // GUI thread, every frame. True if the shown track changed.
     bool followSound();
     // The end of a track is still playing while the decoder is on the next one.
-    bool tail();
+    bool tail(uint32_t &end);
     void next();
     Playing playing();
     // toggle, pause, resume, skip_next, skip_prev, seek_to: on the device that plays.

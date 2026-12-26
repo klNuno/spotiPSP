@@ -66,6 +66,7 @@ private:
     enum class Past { Forget, Keep, Add };      // of `history`, when leaving a list
     unsigned leave(Past=Past::Forget);
     void show(View);
-    void sendQueue(bool restart);
+    enum class Send { Now, After, Around };     // instead of the playing song, after it, around it
+    void sendQueue(Send);
     mutable int lastIndex=0;
 };

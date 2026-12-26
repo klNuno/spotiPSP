@@ -67,8 +67,8 @@ void Runtime::command(std::function<void(SpircController&)> fn){
     if(status<2||browsingOnly)return;
     std::lock_guard<std::mutex> g(commandsMutex);if(commands.size()<32)commands.push_back(std::move(fn));
 }
-void Runtime::play(std::vector<std::string> tracks,std::string context,int index,bool more){
-    command([tracks=std::move(tracks),context,index,more](SpircController &p){p.playTracks(tracks,context,index,more);});
+void Runtime::play(std::vector<std::string> tracks,std::string context,bool more,bool follows){
+    command([tracks=std::move(tracks),context,more,follows](SpircController &p){p.playTracks(tracks,context,0,more,follows);});
 }
 void Runtime::requeue(std::vector<std::string> tracks,std::string context,bool more){
     command([tracks=std::move(tracks),context,more](SpircController &p){p.updateQueue(tracks,context,more);});
@@ -77,6 +77,7 @@ void Runtime::whenHeard(std::function<void()> fn){
     std::lock_guard<std::mutex> g(laterMutex);later.push_back({audio->mark(),std::move(fn)});
 }
 bool Runtime::followSound(){
+    if(audio)model.setStalled(audio->buffering);
     bool changed=false;
     for(;;){
         std::function<void()> fn;
@@ -88,10 +89,12 @@ bool Runtime::followSound(){
         fn();changed=true;
     }
 }
-bool Runtime::tail(){std::lock_guard<std::mutex> g(laterMutex);return !later.empty();}
+bool Runtime::tail(uint32_t &end){
+    std::lock_guard<std::mutex> g(laterMutex);if(later.empty()||audio->reached(later.front().mark))return false;
+    end=later.front().mark;return true;
+}
 void Runtime::next(){
-    // In the last seconds of a track the decoder already holds the next one.
-    if(tail())audio->flush();else command([](SpircController &p){p.nextSong();});
+    uint32_t end;if(tail(end))audio->dropUntil(end);else command([](SpircController &p){p.nextSong();});
 }
 Playing Runtime::playing(){
     Playing p;auto s=connect.snapshot();p.version=s.version;
@@ -110,6 +113,10 @@ void Runtime::transport(const std::string &action,int value){
         net.post([this,s,action,value]{connect.command(s.activeId,action=="toggle"?(s.playing?"pause":"resume"):action,value);},true);return;
     }
     if(action=="skip_next"){next();return;}
+    uint32_t end;
+    if(action=="seek_to"&&tail(end)){
+        command([value,paused=model.snapshot().paused](SpircController &p){p.seekPrevious(value,paused);});return;
+    }
     command([action,value](SpircController &p){
         if(action=="toggle")p.playToggle();else if(action=="pause")p.setPause(true);else if(action=="resume")p.setPause(false);
         else if(action=="skip_prev")p.prevSong();else if(action=="seek_to")p.seek(value);
@@ -241,7 +248,10 @@ void *Runtime::run(void *arg){
         case CSpotEventType::PLAYBACK_START:logLine("playback started");r.whenHeard([&r,p=r.loadPosition.load()]{r.model.setPosition(p);r.model.setLoading(false);});break;
         case CSpotEventType::QUEUE_END:r.audio->finish();r.whenHeard([&r]{r.ended=true;r.audio->setPaused(true);r.model.setPaused(true);});break;
         case CSpotEventType::LOAD_FAILED:
-            if(auto code=std::get_if<int>(&e.data)){r.model.setLoading(false);r.model.setError(*code<0?"Audio stream failed. Select a track to retry.":"Audio key refused ("+std::to_string(*code)+"). Select a track to retry.");logLine("playback load failed code=%d",*code);}break;
+            if(auto code=std::get_if<int>(&e.data)){
+                logLine("playback load failed code=%d",*code);
+                r.whenHeard([&r,text=*code<0?std::string("Audio stream failed. Select a track to retry."):"Audio key refused ("+std::to_string(*code)+"). Select a track to retry."]{r.model.setLoading(false);r.model.setError(text);});
+            }break;
         default:break;
         }
     });

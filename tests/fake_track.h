@@ -1,0 +1,67 @@
+// Stands in for MercuryManager.h, Session.h and SpotifyTrack.h: a song loads
+// when the test sends its key and ends when the test says so.
+#pragma once
+#include "MercuryResponse.h"
+#include "TimeProvider.h"
+#include "TrackReference.h"
+#include "AudioSink.h"
+#include "platform/WrappedMutex.h"
+#include "ConstantParameters.h"
+#include <atomic>
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <thread>
+#include <unistd.h>
+#define usleep(us) std::this_thread::yield()   // the player's idle wait, too slow for thousands of skips
+
+typedef std::function<void(std::unique_ptr<MercuryResponse>)> mercuryCallback;
+typedef std::function<void(uint8_t *, size_t)> pcmDataCallback;
+enum class MercuryType { SUB, SEND };
+
+struct MercuryManager {
+    std::shared_ptr<TimeProvider> timeProvider = std::make_shared<TimeProvider>();
+    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryCallback &) { return 0; }
+    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryParts &) { return 0; }
+};
+
+struct TrackInfo { std::string name, album, artist, imageUrl; int duration; std::string gid; };
+typedef std::function<void(TrackInfo &)> trackChangedCallback;
+
+struct ChunkedAudioStream {
+    static inline std::atomic<ChunkedAudioStream *> playing{nullptr};
+    std::vector<uint8_t> gid;
+    uint32_t startMs;
+    std::atomic<bool> isPaused, cancelled{false}, ended{false};
+    std::atomic<int> soughtMs{-1};
+    std::function<void()> streamFinishedCallback;
+    std::shared_ptr<AudioSink> audioSink;
+    pcmDataCallback pcmCallback;
+    ChunkedAudioStream(std::vector<uint8_t> gid, uint32_t startMs, bool paused) : gid(gid), startMs(startMs), isPaused(paused) {}
+    void cancel() { cancelled = true; }
+    void seekMs(uint32_t ms) { soughtMs = int(ms); }
+    void startPlaybackLoop(uint8_t *, size_t) {
+        playing = this;
+        while (!cancelled && !ended) std::this_thread::yield();
+        playing = nullptr;
+        if (!cancelled) streamFinishedCallback();
+    }
+};
+
+struct SpotifyTrack {
+    static inline std::atomic<SpotifyTrack *> newest{nullptr};
+    std::vector<uint8_t> gid;
+    uint32_t startMs;
+    bool paused;
+    std::atomic<bool> loaded{false};
+    std::function<void()> loadedTrackCallback;
+    std::function<void(int)> failedTrackCallback;
+    std::unique_ptr<ChunkedAudioStream> audioStream;
+    trackChangedCallback trackInfoReceived;
+    SpotifyTrack(std::shared_ptr<MercuryManager>, std::shared_ptr<TrackReference> track, uint32_t ms, bool paused)
+        : gid(track->gid), startMs(ms), paused(paused) { newest = this; }
+    void key() {
+        audioStream = std::make_unique<ChunkedAudioStream>(gid, startMs, paused);
+        loadedTrackCallback();
+    }
+};

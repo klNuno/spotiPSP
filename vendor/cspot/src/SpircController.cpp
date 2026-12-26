@@ -14,6 +14,7 @@ SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
     this->username = username;
 
     player->endOfFileCallback = [=]() {
+        previousIndex = state->innerFrame.state.playing_track_index;
         // nextTrack() wraps to index 0 and pauses at the end of the queue.
         if (state->nextTrack()) {
             loadTrack();
@@ -147,6 +148,20 @@ void SpircController::prevSong() {
     notify();
 }
 
+void SpircController::seekPrevious(uint32_t positionMs, bool paused) {
+    if (previousIndex < 0) return;
+    skipTo();
+    state->innerFrame.state.playing_track_index = previousIndex;
+    loadTrack(positionMs, paused);
+    state->updatePositionMs(positionMs);
+    notify();
+}
+
+void SpircController::queueReplaced(bool continues) {
+    queueContinues = continues;
+    previousIndex = -1;
+}
+
 void SpircController::handleFrame(std::vector<uint8_t> &data) {
     pb_release(Frame_fields, &state->remoteFrame);
     pbDecode(state->remoteFrame, Frame_fields, data);
@@ -222,7 +237,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
 
         state->setActive(true);
         skipTo();
-        queueContinues = false;   // a phone's queue, not the app's long list
+        queueReplaced(false);   // a phone's queue, not the app's long list
 
         // Every sane person on the planet would expect std::move to work here.
         // And it does... on every single platform EXCEPT for ESP32 for some
@@ -243,7 +258,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
     case MessageType_kMessageTypeReplace: {
         CSPOT_LOG(debug, "Got replace frame!");
         state->updateTracks();
-        queueContinues = false;
+        queueReplaced(false);
         reportQueue();
         this->notify();
         break;
@@ -251,6 +266,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
     case MessageType_kMessageTypeShuffle: {
         CSPOT_LOG(debug, "Got shuffle frame");
         state->setShuffle(state->remoteFrame.state.shuffle);
+        queueReplaced(false);
         reportQueue();
         this->notify();
         break;
@@ -349,18 +365,18 @@ void SpircController::updateQueue(const std::vector<std::string> &uris,
         if (gid.size() == playing->size && memcmp(gid.data(), playing->bytes, gid.size()) == 0) { index = i; break; }
     }
     if (!queueTracks(uris, contextUri, index)) return;
-    queueContinues = continues;
+    queueReplaced(continues);
     state->updateTracks();
     notify();
 }
 
 void SpircController::playTracks(const std::vector<std::string> &uris,
                                  const std::string &contextUri, uint32_t index,
-                                 bool continues) {
+                                 bool continues, bool follows) {
     if (!queueTracks(uris, contextUri, index)) return;
-    queueContinues = continues;
+    queueReplaced(continues);
     state->setActive(true);
-    skipTo();
+    if (!follows) skipTo();
     state->updateTracks();
     state->updatePositionMs(0);
     loadTrack(0, false);

@@ -44,6 +44,7 @@ private:
     bool firstFrame = true;
     bool repeatQueue = false;
     bool queueContinues = false;   // the app has more of the list after this queue
+    std::atomic<int> previousIndex{-1};   // last song played to its end, -1 once its queue is replaced
     // PlayerState reports "paused" for every loading track, so a toggle during a
     // load reads these instead, and a pause asked then holds once it loads.
     std::atomic<bool> loading{false};
@@ -62,13 +63,14 @@ private:
     void handleFrame(std::vector<uint8_t> &data);
     void loadTrack(uint32_t position_ms = 0, bool isPaused = 0);
     void skipTo();
+    void queueReplaced(bool continues);
     bool queueTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index);
     void reportQueue();
 public:
     /**
      * @brief Drops the PCM already queued in the sink
      *
-     * The sink buffers about 1.5 s; without this a skip or a seek kept playing
+     * The sink buffers about 3 s; without this a skip or a seek kept playing
      * the old audio until the buffer drained.
      */
     std::function<void()> flushAudio = []() {};
@@ -152,9 +154,12 @@ public:
      * @param uris spotify:track:<base62> URIs, played in order
      * @param contextUri playlist URI shown to other clients, may be empty
      * @param index position in `uris` to start from
+     * @param continues more of the list comes after these tracks
+     * @param follows these come after the ones just played: the sound still
+     * buffered is heard to its end
      */
     void playTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index,
-                    bool continues = false);
+                    bool continues = false, bool follows = false);
 
     /**
      * @brief Replaces the queue around the playing track, which goes on
@@ -167,6 +172,12 @@ public:
      * @brief Seeks the current track and notifies spotify SPIRC
      */
     void seek(uint32_t positionMs);
+
+    /**
+     * @brief Seeks in the song before, whose end is still heard while the
+     * decoder is on the next one
+     */
+    void seekPrevious(uint32_t positionMs, bool paused);
 
     /**
      * @brief Sets shuffle on the local queue and notifies spotify SPIRC

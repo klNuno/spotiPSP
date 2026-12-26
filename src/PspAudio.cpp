@@ -24,6 +24,14 @@ void fadeIn(Block &pcm){
 PspAudio::PspAudio(){softwareVolumeControl=false;start_pthread(run,this,64*1024);}
 void PspAudio::setPaused(bool v){paused=v;cv.notify_all();}
 void PspAudio::flush(){std::lock_guard<std::mutex> g(mutex);used=readAt=writeAt=0;heard=fed.load();generation++;decoderAhead(false);cv.notify_all();}
+void PspAudio::dropUntil(uint32_t mark){
+    std::lock_guard<std::mutex> g(mutex);
+    int32_t left=int32_t(mark-heard);if(left<=0)return;
+    size_t n=std::min(size_t(left),used);
+    readAt=(readAt+n)%Capacity;used-=n;heard+=n;cut=true;
+    if(used<Low)decoderAhead(false);
+    cv.notify_all();
+}
 void PspAudio::volumeChanged(uint16_t volume){
     // The logarithmic curve cspot applied to every sample, now once per change.
     float left=255-volume*255.f/65535;
@@ -59,7 +67,7 @@ void *PspAudio::run(void *arg){
     // sceAudioOutputBlocking returns as soon as the block is accepted and the
     // kernel then mixes it straight out of this memory, so the block being
     // played must stay untouched while the next one is prepared.
-    alignas(64) static ::Block pcm[2];
+    alignas(64) ::Block pcm[2];
     int next=0;int16_t last[2]={};
     bool started=false,starved=false,silent=true;unsigned generation=0;
     while(true){
@@ -72,7 +80,8 @@ void *PspAudio::run(void *arg){
             std::lock_guard<std::mutex> g(s.mutex);
             if(generation!=s.generation){generation=s.generation;started=false;starved=false;}
             bool ending=s.ending;
-            if(!started && s.used>=(ending?Block:Start)){started=true;starved=false;}
+            if(s.cut){s.cut=false;started=false;starved=false;}
+            else if(!started && s.used>=(ending?Block:Start)){started=true;starved=false;}
             if(started && s.used>=Block){
                 size_t a=std::min(Block,Capacity-s.readAt);
                 memcpy(raw,s.ring.data()+s.readAt,a);memcpy(raw+a,s.ring.data(),Block-a);

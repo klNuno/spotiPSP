@@ -41,7 +41,7 @@ void command(Runtime &runtime,Browser &browser,Ui &ui){
     else if(action=="open"){browser.selected=index;browser.activate();}
     else if(action=="row"){browser.selected=std::max(0,std::min(index,int(browser.rows.size())-1));browser.metadata(browser.selected);}
     else if(action=="play")browser.play(index);
-    else if(action=="uri")runtime.play({value},"",0);
+    else if(action=="uri")runtime.play({value},"",false,false);
     else if(action=="localpause")runtime.command([](SpircController &p){p.setPause(true);});
     else if(action=="quality")runtime.quality(index);
     else if(action=="shot")logLine("capture=%d",Draw::capture("screen.ppm"));

@@ -50,7 +50,7 @@ ChunkedAudioStream::~ChunkedAudioStream()
 ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<uint8_t> audioKey, uint32_t duration, std::shared_ptr<MercuryManager> manager, uint32_t startPositionMs, bool isPaused)
 {
     this->duration = duration;
-    this->startPositionMs = startPositionMs;
+    if (startPositionMs) seekTo = startPositionMs;
     this->isPaused = isPaused;
 
 //    auto beginChunk = manager->fetchAudioChunk(fileId, audioKey, 0, 0x4000);
@@ -85,16 +85,11 @@ void ChunkedAudioStream::cancel()
     isRunning = false;
 }
 
+// The playback loop makes the jump. The decoder may still be opening the file,
+// and a jump waits for its chunk, which must not hold the buttons.
 void ChunkedAudioStream::seekMs(uint32_t positionMs)
 {
-    byteStream->setEnableLoadAhead(false);
-    {
-        std::lock_guard<WrappedMutex> guard(seekMutex);
-        ov_time_seek(&vorbisFile, positionMs);
-    }
-    byteStream->setEnableLoadAhead(true);
-
-    CSPOT_LOG(debug, "--- Finished seeking!");
+    seekTo = positionMs;
 }
 
 void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
@@ -123,30 +118,32 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
         else
         {
             CSPOT_LOG(debug, "--- Loaded file");
-            if (this->startPositionMs != 0)
-            {
-                 ov_time_seek(&vorbisFile, startPositionMs);
-            }
         }
         int errors = 0;
-        byteStream->setEnableLoadAhead(true);
 
         while (!eof && isRunning)
         {
+            int32_t position = seekTo.exchange(-1);
+            if (position >= 0)
+            {
+                byteStream->setEnableLoadAhead(false);
+                ov_time_seek(&vorbisFile, position);
+            }
+            byteStream->setEnableLoadAhead(true);
             if (!isPaused)
             {
 
-                long ret;
+#ifdef __PSP__
+                uint32_t decodeStart = sceKernelGetSystemTimeLow();
+#endif
+                long ret = ov_read(&vorbisFile, (char *)&pcmOut[0], pcmOut_len, &currentSection);
+#ifdef __PSP__
+                if (ret > 0)
+                    spotipsp_decode_sample(sceKernelGetSystemTimeLow() - decodeStart, uint32_t(ret));
+#endif
+                if (seekTo >= 0)
                 {
-                    std::lock_guard<WrappedMutex> guard(seekMutex);
-#ifdef __PSP__
-                    uint32_t decodeStart = sceKernelGetSystemTimeLow();
-#endif
-                    ret = ov_read(&vorbisFile, (char *)&pcmOut[0], pcmOut_len, &currentSection);
-#ifdef __PSP__
-                    if (ret > 0)
-                        spotipsp_decode_sample(sceKernelGetSystemTimeLow() - decodeStart, uint32_t(ret));
-#endif
+                    continue;   // samples from before the jump
                 }
                 if (ret == 0)
                 {

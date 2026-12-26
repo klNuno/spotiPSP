@@ -53,6 +53,15 @@ class PlayerModel {
         if (loading) error_.clear();
     }
 
+    // Hold it too while the sound buffer refills. Called every frame.
+    void setStalled(bool stalled) {
+        std::lock_guard<std::mutex> g(mutex_);
+        if (stalled == stalled_) return;
+        positionAnchorMs_ = interpLocked();
+        anchorAtUs_ = nowUs();
+        stalled_ = stalled;
+    }
+
     void setError(std::string error) {
         std::lock_guard<std::mutex> g(mutex_);
         error_ = std::move(error);
@@ -93,7 +102,7 @@ class PlayerModel {
 
     int interpLocked() {
         int pos = positionAnchorMs_;
-        if (!paused_ && !loading_) {
+        if (!paused_ && !loading_ && !stalled_) {
             pos += static_cast<int>((nowUs() - anchorAtUs_) / 1000);
         }
         if (durationMs_ > 0 && pos > durationMs_) pos = durationMs_;
@@ -113,5 +122,6 @@ class PlayerModel {
     uint64_t anchorAtUs_ = 0;
     bool paused_ = true;
     bool loading_ = false;
+    bool stalled_ = false;
     std::atomic<int> volume_{65535};   // Runtime.cpp starts at full digital volume.
 };

@@ -1,0 +1,86 @@
+// What the player does with a queue: the end of a list part keeps the sound
+// already buffered, a jump back reaches the song still heard, and skipping fast
+// neither crashes nor ends in silence.
+#include "SpircController.h"
+#include "BellLogger.h"
+#include <cstdio>
+#include <cstdlib>
+
+std::shared_ptr<ConfigJSON> configMan;
+char deviceId[] = "test-device";
+struct Quiet : bell::AbstractLogger {
+    void debug(std::string, int, std::string, const char *, ...) override {}
+    void info(std::string, int, std::string, const char *, ...) override {}
+    void error(std::string, int, std::string, const char *, ...) override {}
+};
+MercuryResponse::~MercuryResponse() {}   // none is ever made
+struct Sink : AudioSink { void feedPCMFrames(const uint8_t *, size_t) override {} };
+static void check(bool ok, const char *message) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::_Exit(1); } }
+using Stream = ChunkedAudioStream;
+template <class T> static void until(T ready, const char *message) {
+    auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (!ready()) { check(std::chrono::steady_clock::now() < limit, message); std::this_thread::yield(); }
+}
+static std::string song(int n) { std::string id(22, '0'); id[20] = '0' + n / 10; id[21] = '0' + n % 10; return "spotify:track:" + id; }
+static int number(const std::vector<uint8_t> &gid) { int v = gid[14] * 256 + gid[15]; return v / 62 * 10 + v % 62; }
+
+static int flushes = 0, ends = 0;
+static Stream *hear(int n) {
+    SpotifyTrack *track = nullptr;
+    until([&] { track = SpotifyTrack::newest.exchange(nullptr); return track; }, "a song is asked for");
+    check(number(track->gid) == n, "the right song is asked for");
+    track->key();
+    until([&] { Stream *s = Stream::playing; return s && number(s->gid) == n; }, "the song starts");
+    return Stream::playing;
+}
+
+int main() {
+    alarm(50);
+    bell::bellGlobalLogger = std::make_shared<Quiet>();
+    configMan = std::make_shared<ConfigJSON>("", nullptr);
+    SpircController player(std::make_shared<MercuryManager>(), "someone", std::make_shared<Sink>());
+    std::atomic<bool> queueEnded{false};
+    player.flushAudio = [] { flushes++; };
+    player.queueEnded = [&] { queueEnded = true; };
+    player.setEventHandler([](CSpotEvent &e) { if (e.eventType == CSpotEventType::QUEUE_END) ends++; });
+
+    player.playTracks({song(1), song(2)}, "", 0, true);
+    check(flushes == 1, "choosing a song stops the one before");
+    hear(1)->ended = true;
+    hear(2)->ended = true;
+    until([&] { return queueEnded.load(); }, "the app is asked for the rest of the list");
+    player.playTracks({song(3), song(4), song(5)}, "", 0, false, true);
+    Stream *third = hear(3);
+    check(flushes == 1, "the next part of a list must not cut the end of the song");
+    player.seekPrevious(1000, false);
+    check(flushes == 1 && !third->cancelled, "a song of the part before is out of reach");
+
+    third->ended = true;
+    hear(4);
+    player.seekPrevious(9000, true);
+    Stream *again = hear(3);
+    check(again->startMs == 9000 && again->isPaused && flushes == 2, "a jump back in the last seconds reaches the song heard");
+    again->ended = true;
+    hear(4)->ended = true;
+    hear(5)->ended = true;
+    until([] { return ends == 1; }, "the end of the queue is announced");
+    player.seekPrevious(2000, false);
+    again = hear(5);
+    check(again->startMs == 2000, "also at the end of the queue");
+
+    // Keys arrive while the player looks for its next song, and are overtaken.
+    for (int round = 0; round < 20000; round++) {
+        player.nextSong();
+        if (round % 3) player.prevSong();
+        SpotifyTrack *track = SpotifyTrack::newest.exchange(nullptr);
+        if (round % 5) { track->key(); if (round % 7 == 0) std::this_thread::yield(); }
+        if (round % 10 == 6) {
+            Stream *stream = track->audioStream.get();
+            until([&] { return Stream::playing == stream; }, "the last song asked for starts");
+            check(!stream->cancelled, "the last song asked for keeps playing");
+        }
+    }
+    std::puts("PASS player: list parts without a cut, jump back at the end of a song, 20000 skips");
+    std::fflush(stdout);
+    std::_Exit(0);
+}

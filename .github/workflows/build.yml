@@ -7,7 +7,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check Connect queue memory handling
-        run: sh tests/player_state.sh
+        run: |
+          sh tests/player_state.sh
+          sh tests/player.sh
       - name: Check priority command order
         run: sh tests/net_worker.sh
       - name: Check PSP wall clock and monotonic timing

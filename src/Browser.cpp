@@ -295,11 +295,11 @@ int Browser::playingIndex() const {
     return -1;
 }
 // The controller holds 100 tracks at a time and asks for the rest.
-void Browser::sendQueue(bool restart){
+void Browser::sendQueue(Send how){
     int size=int(playingQueue.size()),end=std::min(queueOffset+100,size);if(queueOffset>=end)return;
     std::vector<std::string> part(playingQueue.begin()+queueOffset,playingQueue.begin()+end);
     bool more=end<size||repeat==RepeatAll;
-    if(restart)runtime.play(std::move(part),playingContext,0,more);else runtime.requeue(std::move(part),playingContext,more);
+    if(how==Send::Around)runtime.requeue(std::move(part),playingContext,more);else runtime.play(std::move(part),playingContext,more,how==Send::After);
 }
 void Browser::setShuffle(bool on){
     shuffled=on;saveSettings();
@@ -313,14 +313,14 @@ void Browser::setShuffle(bool on){
         playingQueue=playingOrder;
         auto i=std::find(playingQueue.begin(),playingQueue.end(),now);lastIndex=queueOffset=i==playingQueue.end()?0:int(i-playingQueue.begin());
     }
-    sendQueue(false);
+    sendQueue(Send::Around);
     if(isQueue)showQueue();
 }
 void Browser::cycleRepeat(){
     repeat=(repeat+1)%3;saveSettings();
     runtime.command([mode=repeat==RepeatTrack?2:0](SpircController &p){p.setRepeat(mode);});
     int at=playingIndex();if(at<0)return;
-    queueOffset=at;sendQueue(false);
+    queueOffset=at;sendQueue(Send::Around);
 }
 void Browser::play(int row){
     if(runtime.browsingOnly){error="This build only browses: remove network-only.flag to play.";return;}
@@ -336,11 +336,11 @@ void Browser::play(int row){
         for(size_t i=playingQueue.size()-1;i>1;i--)std::swap(playingQueue[i],playingQueue[1+rand()%i]);
     }
     if(repeat==RepeatTrack)runtime.command([](SpircController &p){p.setRepeat(2);});
-    sendQueue(true);
+    sendQueue(Send::Now);
 }
 void Browser::continueQueue(){
     queueOffset+=100;
     if(queueOffset>=int(playingQueue.size())){if(repeat!=RepeatAll)return;queueOffset=0;}
-    lastIndex=queueOffset;sendQueue(true);
+    lastIndex=queueOffset;sendQueue(Send::After);
 }
-void Browser::restartQueue(){queueOffset=lastIndex=0;sendQueue(true);}
+void Browser::restartQueue(){queueOffset=lastIndex=0;sendQueue(Send::Now);}

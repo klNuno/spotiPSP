@@ -21,7 +21,13 @@ static int decoderPriority=0;
 int sceKernelChangeThreadPriority(int thread,int priority){if(thread==7)decoderPriority=priority;return 0;}
 int sceKernelGetThreadId(){return 7;}
 int sceAudioChReserve(int,int,int){return 0;}
+static std::vector<int16_t> *recorded=nullptr;
 int sceAudioOutputBlocking(int,int,void *data){
+    if(recorded){
+        auto pcm=static_cast<int16_t*>(data);recorded->insert(recorded->end(),pcm,pcm+2048);
+        if(recorded->size()==5*2048)throw Finished{};
+        return 0;
+    }
     auto pcm=static_cast<uint8_t*>(data);
     bool real=pcm[4095]!=0;   // the fade to silence ends in zeros
     outputs++;
@@ -51,5 +57,18 @@ int main(){
     auto blocked=std::async(std::launch::async,[&]{audio.feedPCMFrames(block.data(),block.size());});
     check(blocked.wait_for(std::chrono::milliseconds(30))==std::future_status::timeout,"Producer must wait on a full ring");
     audio.flush();blocked.get();check(decoderPriority==0x1c,"An empty buffer must put the decoder back in front");check(audio.buffered()==0,"Flush must discard a blocked producer's obsolete PCM");
+    // Next, pressed while the end of a song still plays and the start of the
+    // following one is already buffered: that start must be heard.
+    std::vector<int16_t> old(20*2048,1000),fresh(30*2048,500),heard;
+    audio.feedPCMFrames(reinterpret_cast<uint8_t*>(old.data()),old.size()*2);
+    uint32_t mark=audio.mark();
+    audio.feedPCMFrames(reinterpret_cast<uint8_t*>(fresh.data()),fresh.size()*2);
+    recorded=&heard;PspAudio *playing=&audio;
+    check(!audio.reached(mark),"the next song is not there yet");
+    playing->dropUntil(mark);
+    check(audio.reached(mark)&&audio.buffered()==fresh.size()*2,"only the old song is dropped");
+    try{worker(argument);}catch(const Finished&){}
+    size_t loud=0;for(auto v:heard){check(v>=0&&v<=500,"nothing of the old song is played");loud+=v==500;}
+    check(loud>4*2048-600,"the next song plays from its first block");
     std::puts("PASS audio: starvation rebuffering, diagnostics and blocked-producer flush");
 }

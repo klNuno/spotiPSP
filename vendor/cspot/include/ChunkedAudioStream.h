@@ -42,7 +42,7 @@ private:
 
     std::shared_ptr<MercuryManager> manager;
     std::vector<uint8_t> fileId;
-    uint32_t startPositionMs;
+    std::atomic<int32_t> seekTo{-1};    // jump asked for, in ms
 
 public:
     ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<uint8_t> audioKey, uint32_t duration, std::shared_ptr<MercuryManager> manager, uint32_t startPositionMs, bool isPaused);
@@ -55,9 +55,9 @@ public:
     std::atomic<bool> finished = false;
     pcmDataCallback pcmCallback;
     std::shared_ptr<AudioSink> audioSink;
-    WrappedMutex seekMutex;
 
     std::vector<uint8_t> read(size_t bytes);
+    /** Asks for a jump. Does not wait for it. */
     void seekMs(uint32_t positionMs);
     void seek(size_t pos, Whence whence);
     /** Ends the playback loop, now or as soon as it starts. The song does not count as finished. */

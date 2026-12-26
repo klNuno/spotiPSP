@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 mkdir -p build/native
-g++ -std=c++17 -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+g++ -std=c++17 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer \
   -ffunction-sections -fdata-sections -Wl,--gc-sections -include cstdint \
   -Itests/api-stubs -Iinclude -Ivendor/cspot/include -Ivendor/cspot/bell/include \
   -Ivendor/cspot/bell/cJSON \

@@ -14,9 +14,12 @@ static void check(bool ok, const char *message) { if (!ok) { std::fprintf(stderr
 using Clock = std::chrono::steady_clock;
 static double since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
 
-struct Heard { size_t bytes = 0; int finished = 0; };
+struct Heard { std::atomic<size_t> bytes{0}; int finished = 0; uint32_t sum = 2166136261u; };
 static void listen(ChunkedAudioStream &stream, Heard &heard) {
-    stream.pcmCallback = [&heard](uint8_t *, size_t n) { heard.bytes += n; };
+    stream.pcmCallback = [&heard](uint8_t *pcm, size_t n) {
+        for (size_t i = 0; i < n; i += 2) heard.sum = (heard.sum ^ uint32_t(pcm[i] | pcm[i + 1] << 8)) * 16777619u;
+        heard.bytes += n;
+    };
     stream.streamFinishedCallback = [&heard] { heard.finished++; };
 }
 
@@ -37,6 +40,37 @@ int main(int, char **argv) {
         stream.startPlaybackLoop(pcm.data(), pcm.size());
         check(manager->lost == 1 && heard.bytes == 8 * 44100 * 4, "the whole song after a lost header");
         check(heard.finished == 1, "the end is announced once");
+        check(heard.sum == 0x73a44508, "the samples the hardware test expects");
+    }
+    {
+        // The end of the file, which the decoder reads to open, is late.
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        manager->loseStart = (song.size() / 4 - 0x1000 + 3) / 4 * 16;
+        ChunkedAudioStream stream(id, key, 0, manager, 0, false);
+        Heard heard; listen(stream, heard);
+        std::thread player([&] { stream.startPlaybackLoop(pcm.data(), pcm.size()); });
+        while (!manager->lost) std::this_thread::yield();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        auto began = Clock::now();
+        stream.seekMs(6000);
+        check(since(began) < 20, "a jump must not wait for the file");
+        player.join();
+        check(heard.bytes == 2 * 44100 * 4 && heard.finished == 1, "a jump made while the song opens is kept");
+    }
+    {
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        ChunkedAudioStream stream(id, key, 0, manager, 3000, false);
+        Heard heard; listen(stream, heard);
+        std::atomic<bool> hold{true};
+        auto count = stream.pcmCallback;
+        stream.pcmCallback = [&](uint8_t *data, size_t n) { count(data, n); while (hold) std::this_thread::yield(); };
+        std::thread player([&] { stream.startPlaybackLoop(pcm.data(), pcm.size()); });
+        while (!heard.bytes) std::this_thread::yield();
+        size_t before = heard.bytes;
+        stream.seekMs(7000);
+        hold = false;
+        player.join();
+        check(heard.bytes == before + 44100 * 4, "a jump lands on the sample asked for");
     }
     {
         auto manager = std::make_shared<MercuryManager>(song, key);
@@ -61,5 +95,5 @@ int main(int, char **argv) {
         stream.startPlaybackLoop(pcm.data(), pcm.size());
         check(heard.bytes == 0 && heard.finished == 0, "a track skipped before it starts stays silent");
     }
-    std::puts("PASS audio stream: lost header, whole song, skip during a stall, skip before the start");
+    std::puts("PASS audio stream: lost header, exact samples, jump while opening and playing, skip during a stall, skip before the start");
 }
