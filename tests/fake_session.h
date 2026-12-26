@@ -19,7 +19,7 @@ struct Server {
     static inline std::condition_variable changed;
     static inline std::deque<Packet> sent, answers;
     static inline bool dead = false, away = false;
-    static inline int logins = 0;
+    static inline int logins = 0, refusals = 0;   // refusals: logins to turn down
     template <class F> static void change(F f) { { std::lock_guard<std::mutex> g(mutex); f(); } changed.notify_all(); }
 };
 struct PlainConnection { std::function<bool()> timeoutHandler; int apSock = -1; };
@@ -45,7 +45,12 @@ struct Session {
         Server::changed.wait(g, [] { return !Server::away; });
         Server::dead = false;
     }
-    std::vector<uint8_t> authenticate(std::shared_ptr<LoginBlob>) { Server::change([] { Server::logins++; }); return {1}; }
+    // Empty when Spotify turns the login down, as the real one.
+    std::vector<uint8_t> authenticate(std::shared_ptr<LoginBlob>) {
+        bool refused = false;
+        Server::change([&] { Server::logins++; refused = Server::refusals > 0 && Server::refusals--; });
+        return std::vector<uint8_t>(refused ? 0 : 1);
+    }
 };
 struct ChunkedAudioStream {
     ChunkedAudioStream(std::vector<uint8_t>, std::vector<uint8_t>, uint32_t, std::shared_ptr<class MercuryManager>, uint32_t, bool) {}

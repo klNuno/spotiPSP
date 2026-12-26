@@ -1,6 +1,7 @@
 #include "TaskPriority.h"
 #include "MercuryManager.h"
 #include <iostream>
+#include <stdexcept>
 #include "Logger.h"
 #ifdef SPOTIPSP_DEVKIT
 #include <atomic>
@@ -174,7 +175,9 @@ void MercuryManager::reconnect()
             if (connectNetwork) connectNetwork();
             auto fresh = std::make_unique<Session>();
             fresh->connectWithRandomAp();
-            fresh->authenticate(this->lastAuthBlob);
+            // A refusal is no link: taken for one, it was lost at once and asked
+            // for again without a pause.
+            if (fresh->authenticate(this->lastAuthBlob).empty()) throw std::runtime_error("login refused");
             fresh->shanConn->conn->timeoutHandler = [this]() {
                 return this->timeoutHandler();
             };
@@ -341,6 +344,7 @@ void MercuryManager::updateQueue() {
             case MercuryType::SUB:
             case MercuryType::UNSUB:
             {
+                this->lastRequestAt = 0;
                 auto response = std::make_unique<MercuryResponse>(packet->data);
                 if (response->parts.size() > 0)
                 {
@@ -405,6 +409,9 @@ uint64_t MercuryManager::execute(MercuryType method, std::string uri, mercuryCal
     if (method == MercuryType::GET)
     {
         method = MercuryType::SEND;
+        // Something waits for this answer. Without a date, a song asked for on
+        // a silent link kept loading until the ping was two minutes late.
+        this->lastRequestAt = AudioChunk::clockMs() | 1;
     }
 
     auto headerBytes = pbEncode(Header_fields, &tempMercuryHeader);

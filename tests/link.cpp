@@ -94,7 +94,31 @@ int main() {
     until([] { std::lock_guard<std::mutex> g(Server::mutex); return !Server::dead && Server::logins == 1; }, "signed in again");
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     check(!(*ShannonConnection::timeout)(), "a new link gets its two minutes before the first ping");
-    std::puts("PASS link: songs that cannot play are announced, bare metadata, buttons while the link is down, new link kept");
+    // A song asked for on a link that went silent: only the missing answer tells.
+    auto silent = [] { return (*ShannonConnection::timeout)(); };
+    auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(AUDIOCHUNK_TIMEOUT_MS + 100)); };
+    load({Song("Silent").encoded()}, failed, title);
+    wait();
+    check(!silent(), "an answered request leaves the link alone");
+    TrackRef gid = {}; gid.gid = bytes(16);
+    auto ref = std::make_shared<TrackReference>(&gid);
+    free(gid.gid);
+    auto lost = std::make_unique<SpotifyTrack>(manager, ref, 0, false);
+    take();
+    check(!silent(), "a song is given time to come");
+    wait();
+    check(silent(), "a song that never comes means a dead link");
+    lost.reset();
+
+    // A login turned down is no link: the next try waits.
+    Server::change([] { Server::refusals = 1; Server::dead = true; });
+    auto logins = [] { std::lock_guard<std::mutex> g(Server::mutex); return Server::logins; };
+    until([&] { return logins() == 2; }, "signs in again");
+    std::this_thread::sleep_for(std::chrono::milliseconds(RECONNECTION_RETRY_MS / 2));
+    check(!manager->isConnected() && resubscribed == 1 && logins() == 2, "a refused login is not a link, and is not repeated at once");
+    until([&] { return resubscribed == 2; }, "the next login is tried");
+    check(manager->isConnected() && logins() == 3, "and makes the link");
+    std::puts("PASS link: songs that cannot play are announced, bare metadata, buttons while the link is down, new link kept, silent link, refused login");
     std::fflush(stdout);
     std::_Exit(0);
 }

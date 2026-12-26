@@ -24,8 +24,12 @@
 #include <stdint.h>
 #include <memory>
 
-#define AUDIOCHUNK_TIMEOUT_MS 5 * 1000
-#define RECONNECTION_RETRY_MS 5 * 1000
+#ifndef AUDIOCHUNK_TIMEOUT_MS
+#define AUDIOCHUNK_TIMEOUT_MS (5 * 1000)
+#endif
+#ifndef RECONNECTION_RETRY_MS
+#define RECONNECTION_RETRY_MS (5 * 1000)
+#endif
 #define PING_TIMEOUT_MS 2 * 60 * 1000 + 5000
 
 typedef std::function<void(std::unique_ptr<MercuryResponse>)> mercuryCallback;
