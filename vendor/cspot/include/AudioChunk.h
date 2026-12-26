@@ -37,8 +37,8 @@ public:
     std::atomic<uint32_t> heardAt{0};
     pthread_mutex_t loadingMutex;
     std::mutex dataAccessMutex;
-    uint32_t startPosition;
-    uint32_t endPosition;
+    std::atomic<uint32_t> startPosition;   // both corrected by the chunk manager when it is complete
+    std::atomic<uint32_t> endPosition;
     uint16_t seqId;
 
     size_t headerFileSize = -1;

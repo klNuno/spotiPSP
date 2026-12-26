@@ -19,7 +19,8 @@ public:
     std::vector<uint8_t> plain;
     int64_t loseStart = -1;
     bool loseForever = false;
-    int lost = 0, mostAhead = 0;
+    std::atomic<int> lost{0};
+    int mostAhead = 0;
     int slowMs = 0;   // per 128 KB; 0: every answer takes 10 ms
     std::chrono::steady_clock::time_point linkFree;
     static std::vector<uint8_t> noise(size_t size) {

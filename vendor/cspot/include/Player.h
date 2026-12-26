@@ -29,8 +29,11 @@ private:
 
 public:
     Player(std::shared_ptr<MercuryManager> manager, std::shared_ptr<AudioSink> audioSink);
-    std::function<void()> endOfFileCallback;
-    std::function<void(int)> loadFailedCallback;
+    // Counts handleLoad calls. The two callbacks below say which load they are
+    // about: a later one, started meanwhile, makes them void.
+    uint32_t loads = 0;
+    std::function<void(uint32_t load)> endOfFileCallback;            // on the player thread
+    std::function<void(uint32_t load, int code)> loadFailedCallback; // on either thread
     int volume = 255;
     uint32_t logVolume;
     std::atomic<bool> isRunning = false;

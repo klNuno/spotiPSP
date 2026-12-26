@@ -17,9 +17,10 @@ MercuryResponse::~MercuryResponse() {}   // none is ever made
 struct Sink : AudioSink { void feedPCMFrames(const uint8_t *, size_t) override {} };
 static void check(bool ok, const char *message) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::_Exit(1); } }
 using Stream = ChunkedAudioStream;
+static SpircController *controller;
 template <class T> static void until(T ready, const char *message) {
     auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (!ready()) { check(std::chrono::steady_clock::now() < limit, message); std::this_thread::yield(); }
+    while (controller->update(), !ready()) { check(std::chrono::steady_clock::now() < limit, message); std::this_thread::yield(); }
 }
 static std::string song(int n) { std::string id(22, '0'); id[20] = '0' + n / 10; id[21] = '0' + n % 10; return "spotify:track:" + id; }
 static int number(const std::vector<uint8_t> &gid) { int v = gid[14] * 256 + gid[15]; return v / 62 * 10 + v % 62; }
@@ -40,6 +41,7 @@ int main() {
     bell::bellGlobalLogger = std::make_shared<Quiet>();
     configMan = std::make_shared<ConfigJSON>("", nullptr);
     SpircController player(std::make_shared<MercuryManager>(), "someone", std::make_shared<Sink>());
+    controller = &player;
     std::atomic<bool> queueEnded{false};
     player.flushAudio = [] { flushes++; };
     player.queueEnded = [&] { queueEnded = true; };
@@ -53,6 +55,7 @@ int main() {
     player.playTracks({song(3), song(4), song(5)}, "", 0, false, true);
     Stream *third = hear(3);
     check(flushes == 1, "the next part of a list must not cut the end of the song");
+    check(!trespassed, "the end of a song is handled by the thread of the commands");
     player.seekPrevious(1000, false);
     check(flushes == 1 && !third->cancelled, "a song of the part before is out of reach");
 
@@ -90,9 +93,23 @@ int main() {
     // Play after a refused key asks for the same song again.
     player.nextSong();
     SpotifyTrack::newest.exchange(nullptr)->failedTrackCallback(2);
-    check(failures == 1, "a refused key is announced");
+    until([] { return failures == 1; }, "a refused key is announced");
     player.playToggle();
     check(!hear(4)->isPaused, "play tries the same song again");
+
+    // The song ends and next is pressed before that is handled: one song on, not two.
+    player.nextSong();
+    Stream *fifth = hear(5);
+    player.prevSong();
+    Stream *fourth = hear(4);
+    check(fifth != fourth, "back to the song before");
+    fourth->ended = true;
+    auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (Stream::playing) check(std::chrono::steady_clock::now() < limit, "the song ends");
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));   // it says so right after
+    player.nextSong();
+    controller->update();
+    hear(5);
 
     // Keys arrive while the player looks for its next song, and are overtaken.
     for (int round = 0; round < 20000; round++) {
@@ -106,6 +123,7 @@ int main() {
             check(!stream->cancelled, "the last song asked for keeps playing");
         }
     }
+    check(!trespassed, "one thread owns the queue");
     std::puts("PASS player: list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips");
     std::fflush(stdout);
     std::_Exit(0);

@@ -112,6 +112,7 @@ void Player::runTask()
         // Looked at under the lock: a skip may be deleting this very track.
         this->nextTrackMutex.lock();
         SpotifyTrack *ready = nextTrack != nullptr && nextTrack->loaded ? nextTrack : nullptr;
+        uint32_t load = loads;
         if (ready != nullptr)
         {
             currentTrackMutex.lock();
@@ -126,13 +127,8 @@ void Player::runTask()
                 currentTrack->audioStream->startPlaybackLoop(pcmOut, PCM_BLOCK);
             } catch (const std::exception &e) {
                 CSPOT_LOG(error, "Audio stream failed: %s", e.what());
-                if (loadFailedCallback) loadFailedCallback(-1);
+                if (loadFailedCallback) loadFailedCallback(load, -1);
             }
-            currentTrack->loadedTrackCallback = nullptr;
-            currentTrack->audioStream->streamFinishedCallback = nullptr;
-            currentTrack->audioStream->audioSink = nullptr;
-            currentTrack->audioStream->pcmCallback = nullptr;
-
             // Deleted outside the lock: the destructor waits for a Mercury
             // callback on the cspot thread, which may be taking this lock in
             // cancelCurrentTrack.
@@ -194,18 +190,19 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
     this->nextTrackMutex.lock();
     SpotifyTrack *replaced = this->nextTrack;
     this->nextTrack = nullptr;
+    uint32_t load = ++loads;
     this->nextTrackMutex.unlock();
     delete replaced;
 
     SpotifyTrack *track = new SpotifyTrack(this->manager, trackReference, position_ms, isPaused);
     track->trackInfoReceived = this->trackChanged;
-    track->failedTrackCallback = [this, track](int code) {
+    track->failedTrackCallback = [this, track, load](int code) {
         this->nextTrackMutex.lock();
         bool current = this->nextTrack == track;
         this->nextTrackMutex.unlock();
-        if (current && loadFailedCallback) loadFailedCallback(code);
+        if (current && loadFailedCallback) loadFailedCallback(load, code);
     };
-    track->loadedTrackCallback = [this, framesCallback, trackLoadedCallback, track]() {
+    track->loadedTrackCallback = [this, framesCallback, trackLoadedCallback, track, load]() {
         this->nextTrackMutex.lock();
         bool current = this->nextTrack == track;   // not replaced while its key was on the way
         this->nextTrackMutex.unlock();
@@ -217,7 +214,7 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
         this->nextTrackMutex.lock();
         if (this->nextTrack == track)
         {
-            track->audioStream->streamFinishedCallback = this->endOfFileCallback;
+            track->audioStream->streamFinishedCallback = [this, load]() { endOfFileCallback(load); };
             track->audioStream->audioSink = this->audioSink;
             track->audioStream->pcmCallback = framesCallback;
             track->loaded = true;

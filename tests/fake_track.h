@@ -11,6 +11,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <thread>
 #include <unistd.h>
 #define usleep(us) std::this_thread::yield()   // the player's idle wait, too slow for thousands of skips
@@ -19,10 +20,16 @@ typedef std::function<void(std::unique_ptr<MercuryResponse>)> mercuryCallback;
 typedef std::function<void(uint8_t *, size_t)> pcmDataCallback;
 enum class MercuryType { SUB, SEND };
 
+// The queue and the frames sent to Spotify belong to the thread that runs the
+// commands. Set when another one touches them.
+inline const std::thread::id commands = std::this_thread::get_id();
+inline std::atomic<bool> trespassed{false};
+inline void onCommandThread() { if (std::this_thread::get_id() != commands) trespassed = true; }
+
 struct MercuryManager {
     std::shared_ptr<TimeProvider> timeProvider = std::make_shared<TimeProvider>();
-    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryCallback &) { return 0; }
-    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryParts &) { return 0; }
+    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryCallback &) { onCommandThread(); return 0; }
+    uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryParts &) { onCommandThread(); return 0; }
 };
 
 struct TrackInfo { std::string name, album, artist, imageUrl; int duration; std::string gid; };
@@ -50,6 +57,7 @@ struct ChunkedAudioStream {
 
 struct SpotifyTrack {
     static inline std::atomic<SpotifyTrack *> newest{nullptr};
+    static inline std::recursive_mutex callbackMutex;   // MercuryManager's: held while key() runs, awaited by the destructor
     std::vector<uint8_t> gid;
     uint32_t startMs;
     bool paused;
@@ -59,8 +67,10 @@ struct SpotifyTrack {
     std::unique_ptr<ChunkedAudioStream> audioStream;
     trackChangedCallback trackInfoReceived;
     SpotifyTrack(std::shared_ptr<MercuryManager>, std::shared_ptr<TrackReference> track, uint32_t ms, bool paused)
-        : gid(track->gid), startMs(ms), paused(paused) { newest = this; }
+        : gid(track->gid), startMs(ms), paused(paused) { onCommandThread(); newest = this; }
+    ~SpotifyTrack() { std::lock_guard<std::recursive_mutex> guard(callbackMutex); }
     void key() {
+        std::lock_guard<std::recursive_mutex> guard(callbackMutex);
         audioStream = std::make_unique<ChunkedAudioStream>(gid, startMs, paused);
         loadedTrackCallback();
     }

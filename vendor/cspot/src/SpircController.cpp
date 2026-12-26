@@ -13,35 +13,54 @@ SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
     this->state = std::make_unique<PlayerState>(manager->timeProvider);
     this->username = username;
 
-    player->endOfFileCallback = [=]() {
-        previousIndex = state->innerFrame.state.playing_track_index;
-        // nextTrack() wraps to index 0 and pauses at the end of the queue.
-        if (state->nextTrack()) {
-            loadTrack();
-        } else if (queueContinues) {
-            queueEnded();   // the app sends the next part of a long list
-        } else if (repeatQueue) {
-            loadTrack();
-        } else {
-            stopped = true;
-            sendEvent(CSpotEventType::QUEUE_END);
-            notify();
-        }
-    };
-
+    player->endOfFileCallback = [this](uint32_t load) { post(load, [this] { songEnded(); }); };
+    player->loadFailedCallback = [this](uint32_t load, int code) { post(load, [this, code] { loadFailed(code); }); };
     player->setVolume(configMan->volume);
-    player->loadFailedCallback = [this](int code) {
-        loading = false;
-        pausedWhileLoading = true;
-        flushAudio();
-        setPause(true);
-        stopped = true;
-        sendEvent(CSpotEventType::LOAD_FAILED, code);
-    };
     subscribe();
 }
 
 SpircController::~SpircController() {
+}
+
+void SpircController::post(uint32_t load, std::function<void()> event) {
+    std::lock_guard<std::mutex> guard(eventsMutex);
+    events.push_back([this, load, event = std::move(event)] {
+        if (load == player->loads) event();   // else a skip came first
+    });
+}
+
+void SpircController::update() {
+    std::vector<std::function<void()>> ready;
+    {
+        std::lock_guard<std::mutex> guard(eventsMutex);
+        ready.swap(events);
+    }
+    for (auto &event : ready) event();
+}
+
+void SpircController::songEnded() {
+    previousIndex = state->innerFrame.state.playing_track_index;
+    // nextTrack() wraps to index 0 and pauses at the end of the queue.
+    if (state->nextTrack()) {
+        loadTrack();
+    } else if (queueContinues) {
+        queueEnded();   // the app sends the next part of a long list
+    } else if (repeatQueue) {
+        loadTrack();
+    } else {
+        stopped = true;
+        sendEvent(CSpotEventType::QUEUE_END);
+        notify();
+    }
+}
+
+void SpircController::loadFailed(int code) {
+    loading = false;
+    pausedWhileLoading = true;
+    flushAudio();
+    setPause(true);
+    stopped = true;
+    sendEvent(CSpotEventType::LOAD_FAILED, code);
 }
 
 void SpircController::subscribe() {

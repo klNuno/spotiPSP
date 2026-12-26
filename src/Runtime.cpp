@@ -266,6 +266,7 @@ void *Runtime::run(void *arg){
             std::deque<std::function<void(SpircController&)>> cmds;
             {std::lock_guard<std::mutex> g(r.commandsMutex);cmds.swap(r.commands);}
             for(auto &fn:cmds)fn(*player);
+            player->update();
             mercury->updateQueue();
         }catch(const std::exception &e){logLine("player: %s",e.what());}
         sceKernelDelayThread(10000);

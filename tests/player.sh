@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 mkdir -p build/native
-g++ -std=c++17 -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -pthread \
+g++ -std=c++17 -g -O1 ${SANITIZE:--fsanitize=address,undefined -fno-sanitize-recover=all} -fno-omit-frame-pointer -pthread \
   -ffunction-sections -fdata-sections -Wl,--gc-sections -include cstdint -include arpa/inet.h \
   -DPB_ENABLE_MALLOC -DPB_FIELD_32BIT -DUSE_DEFAULT_STDLIB=1 \
   -DMERCURY_MANAGER_H -DSESSION_H -DSPOTIFYTRACK_H -include tests/fake_track.h \

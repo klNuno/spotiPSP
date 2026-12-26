@@ -64,6 +64,13 @@ private:
     void handleFrame(std::vector<uint8_t> &data);
     void loadTrack(uint32_t position_ms = 0, bool isPaused = 0);
     void skipTo();
+    // The queue belongs to the thread that runs the commands. The player ends a
+    // song on its own thread and leaves the rest to update().
+    std::mutex eventsMutex;
+    std::vector<std::function<void()>> events;
+    void post(uint32_t load, std::function<void()> event);
+    void songEnded();
+    void loadFailed(int code);
     void queueReplaced(bool continues);
     bool queueTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index);
     void reportQueue();
@@ -92,6 +99,11 @@ public:
     SpircController(std::shared_ptr<MercuryManager> manager, std::string username, std::shared_ptr<AudioSink> audioSink);
     ~SpircController();
     void subscribe();
+
+    /**
+     * @brief Goes on after a song that ended or failed. Call often, on the thread of the commands.
+     */
+    void update();
 
     /**
      * @brief Loads the current track again if a load was running (cspot thread)
