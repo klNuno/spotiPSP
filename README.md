@@ -2,54 +2,52 @@
 
 A native Spotify player for the PSP, derived from [Spotivita](https://github.com/klNuno/spotivita) and cspot.
 
-Targets PSP-2000, PSP-3000 and PSP Go with custom firmware and a Spotify Premium account. The current port runs in PPSSPP, with short playback reported on PSP-3000/ARK. Intermittent audio glitches, sustained hardware playback, Wi-Fi stability, battery use and real decoding performance still need validation. PSP-1000 and PSP Street are not supported by this build.
+It plays Spotify's 320 kbit/s Ogg Vorbis files on a PSP-2000, PSP-3000 or PSP Go with custom firmware. It needs a Spotify Premium account. PSP-1000 (32 MB of memory) and PSP Street (no Wi-Fi) cannot run it.
+
+Sign-in, browsing and short playback were seen on a PSP-3000 with ARK. The current player, its interface and 320 kbit/s have only run in PPSSPP, which does not reproduce the speed of the PSP's processor, WPA2 or the battery. The [hardware test](#hardware-test) settles the speed question in one minute.
 
 ## Features
 
-- Local Ogg Vorbis playback at 96 or 160 kbps, using the integer Tremor decoder.
-- Liked Songs and playlists, sorted by Spotify order, A-Z, Z-A or folder path. Sorting retains the selected playlist; the preferred order survives a restart.
-- Tracks inside lists, sorted by original Spotify order, title A-Z, title Z-A or artist. Selection and duplicate occurrences are retained; the preference survives a restart.
-- Search for songs, artists, albums and playlists. Artist results open popular tracks; albums and playlists open their tracks.
-- Cover art, play/pause, previous/next and seeking.
-- Spotify Connect observation, remote transport and transfer to this PSP.
-- Sign in from Spotify on a phone on the same Wi-Fi, with saved-account reconnect.
-- HTTPS with certificate and hostname verification using the bundled CA store.
-
-The interface uses the PSP GPU directly at 480 by 272, with one draw call per text string and a refresh target of about 30 frames per second. Network calls run on workers and reuse HTTPS connections. Normal browsing loads metadata in groups of 12, playback queues in windows of 100, and the PCM ring occupies 256 KiB. Audio primes with 64 KiB and rebuilds that reserve after starvation instead of resuming on each small block.
-
-Browsing keeps a session cache of up to three track lists within 512 KiB and up to 256 metadata entries within 128 KiB. Track lists expire after two minutes and metadata after five. Returning to the library reuses its two-minute snapshot; Select refreshes it and clears the browsing caches. Account data is not cached on disk.
-
-The first title/artist sort prepares the whole list in background batches of at most 32, showing progress while browsing and playback remain available. Bulk requests wait for the audio ring to refill. One complete title snapshot is cached for five minutes within 1 MiB; oversized snapshots are skipped. Square cycles back to Spotify order to cancel preparation. New playback uses the displayed order; a queue already playing keeps its existing order.
+- Local playback at 320, 160 or 96 kbit/s. The app starts at 320. When Spotify has no file at that rate, it takes the nearest one.
+- Liked Songs and playlists, in Spotify's order, A to Z, Z to A or by folder. Songs inside a list, in the list's order, by title or by artist. The choice survives a restart.
+- Search for songs, artists, albums and playlists.
+- A queue with shuffle, repeat list and repeat song.
+- Spotify Connect: see and control what plays on another device, or bring it to the PSP.
+- Sign-in from the Spotify app of a phone on the same Wi-Fi. The account is saved.
+- Titles in Latin, Greek, Cyrillic, Japanese and Korean. The last two use the PSP's own fonts.
 
 ## Install on PSP
 
-1. Extract the `spotiPSP` folder from the package into `PSP/GAME/` on the memory stick.
-2. Configure a working Wi-Fi connection as network profile 1. WPA2 requires compatible custom firmware support. [wpa2psp](https://github.com/Kethen/wpa2psp) targets 6.61 PRO; its README points ARK users to ARK's integrated support. The emulator does not test this wireless connection.
-3. Launch spotiPSP from the PSP's Game menu.
-4. Connect your phone to the same Wi-Fi, open Spotify and play a song. Open the device picker and choose `spotiPSP`. The PSP authenticates and saves the account for future launches.
+1. Copy the `spotiPSP` folder of the package into `PSP/GAME/` on the memory stick, with its `assets` folder.
+2. Set up Wi-Fi as network 1 in the PSP's settings. WPA2 needs custom firmware that supports it: ARK includes it, 6.61 PRO needs [wpa2psp](https://github.com/Kethen/wpa2psp).
+3. Start spotiPSP from the PSP's Game menu.
+4. On a phone on the same Wi-Fi, play a song in Spotify, open its list of devices and pick `spotiPSP`.
 
-Keep the `assets` folder beside `EBOOT.PBP`, including `cacert.pem`. The current build needs the extra memory available on a 64 MiB PSP. It requests a 32 MiB application heap and leaves memory available for network modules and threads.
+Later starts use the saved account. To change it, press Square while the PSP connects to the Wi-Fi.
 
 ## Controls
 
-| Button | Action |
-| --- | --- |
-| Up / Down | Select a row |
-| Cross | Open a list or play the selected track |
-| Circle | Return to the library |
-| Triangle | Search using the PSP keyboard |
-| Square | Cycle playlist sort in the library, change search category, or cycle title/artist sort in a track list |
-| Left / Right | Previous / next search page, or seek 10 seconds outside search |
-| Start | Play / pause the active device |
-| L / R | Previous / next track on the active device |
-| Select | Refresh the library and clear its caches, or open playback options outside the library |
-| Home | Exit |
+| Button | In the lists | In the player |
+| --- | --- | --- |
+| Up, Down, stick | Choose a row | |
+| Left, Right | Change section, or jump a page inside a playlist | Seek 10 seconds |
+| Cross | Open or play | Play or pause |
+| Circle | Back | Close the player |
+| Square | Change the order, the kind of search, or shuffle in the queue | Shuffle |
+| Triangle | Search | Repeat |
+| Select | Open the player | Close the player |
+| Start | Play or pause | Play or pause |
+| L, R | Previous, next song | Previous, next song |
 
-Playback options offer 96 / 160 kbps quality and transfer to this PSP. Use Up/Down and Cross to choose, Circle to close. Changing audio quality applies when a track is loaded again. Unavailable Vorbis variants fall back between 96 and 160 kbps. The port does not select 320 kbps.
+Sound quality, moving the music to this PSP, reloading the library and the hardware test are in Settings.
+
+## Hardware test
+
+Hold R while spotiPSP starts, or open Settings and choose Hardware test. It needs no Wi-Fi and no account. In about a minute it measures the decoder at the three bit rates, decryption, certificates, covers and the display, then plays 20 seconds of 320 kbit/s sound and asks whether it was clean. The results stay on screen and are saved in `PSP/GAME/spotiPSP/hardware-test.json`.
 
 ## Build
 
-Use PSPDEV with curl, mbedTLS, zlib and pthread support. The tested toolchain is [PSPDEV v20260901](https://github.com/pspdev/pspdev/releases/tag/v20260901), GCC 15.2.0, with CMake 3.31.6.
+The toolchain is [PSPDEV v20260901](https://github.com/pspdev/pspdev/releases/tag/v20260901), with GCC 15.2.0 and CMake.
 
 ```sh
 export PSPDEV=/path/to/pspdev
@@ -57,89 +55,59 @@ sh tools/build.sh release
 python3 tools/package.py
 ```
 
-The executable is `build/release/EBOOT.PBP`. The package is `dist/spotiPSP.zip`. Build jobs default to two; set `BUILD_JOBS` to change that limit.
+This writes `build/release/EBOOT.PBP` and `dist/spotiPSP.zip`. `sh tools/build.sh dev` adds the command files the checks below use. `BUILD_JOBS` sets the number of jobs (2 by default).
 
-For the local command interface and diagnostic counters:
+The fonts, icons and disc in `assets/ui` are drawn by `tools/ui/bake.py`, the sounds in `assets/test` by `tools/make_audio.py`. Both are committed: a build needs neither.
 
-```sh
-sh tools/build.sh dev
-```
+## Check
 
-The release build leaves `SPOTIPSP_DEVKIT` off. Diagnostic builds read `command.json` and write `state.json` inside their application folder. They do not expose a network control server.
-
-## Sign in
-
-The app advertises a Spotify Connect receiver while its sign-in screen is open. Select `spotiPSP` in Spotify on your phone to authorize the PSP. No password entry or computer helper is needed for this path. The pairing listener closes after receiving credentials, after ten minutes without a pairing, or when you return to the saved account.
-
-The phone and PSP must share a local network that allows device discovery. Guest Wi-Fi isolation, blocked multicast and denied local-network permission in Spotify can prevent the PSP from appearing. Press Cross on the sign-in screen to restart pairing. Discovery, authorization and HTTPS browsing have been reported on PSP-3000/ARK. After an earlier playback shutdown, a subsequent one-minute test produced sound and remained stable; intermittent glitches still need hardware investigation.
-
-A saved account reconnects after a five-second startup screen. Press Cross to continue immediately, or Square during that screen to pair another account. Circle returns to the saved account while pairing. Authentication failure offers retry and phone pairing. The existing account is replaced only after successful authentication.
-
-Account API failure stops startup before the playback receiver is announced. For a rejected HTTPS certificate, keep the bundled CA file in place and press Cross to retry. The app reads the UTC RTC for certificate dates: kernel libc time reported a 1970 date on a PSP whose system menu showed the correct date. The application log records both clocks and HTTP failures. Certificate and hostname verification stay enabled.
-
-To investigate networking without starting audio or receiving playback transfers, create an empty `network-only.flag` beside `EBOOT.PBP`. The app shows "Diagnostic mode: browsing only" after loading the account. Remove the file to restore playback. Each launch retains the preceding journal as `spotipsp.previous.log`.
-
-If local discovery is unavailable, the optional computer helper uses Spotify OAuth in a browser and librespot to obtain reusable credentials. Install librespot first, then run:
+Native tests, with the address and undefined behaviour sanitizers. The last four need the mbedTLS 2 headers, and `pairing` Python's `cryptography`:
 
 ```sh
-python tools/login.py --out /path/to/PSP/GAME/spotiPSP/authBlob.json
+for t in player_state net_worker rtc_clock browse_cache psp_audio psp_audio_output semaphore api_retry \
+         audio_chunk read_ahead audio_stream pairing; do sh tests/$t.sh || break; done
 ```
 
-It prints an authorization link. Open it on the computer running the helper. To import an existing cspot or librespot credential file instead:
+`sh tools/cycles/run.sh build/audio` runs the decoder's MIPS code in a small model of the PSP's processor, with its caches and its slow multiplier, and prints the share of 333 MHz each bit rate needs.
+
+In the emulator, without window, sound, network or account:
 
 ```sh
-python tools/login.py --import /path/to/credentials.json --out /path/to/authBlob.json
+sh tools/build_emulator.sh build/emulator
+export PPSSPP_HEADLESS=$PWD/build/emulator/out/PPSSPPHeadless
+pip install -r tools/requirements.txt
+python3 tools/demo.py build/demo        # an invented library
+python3 tools/check_ui.py               # sorting, player, queue, saved choices
+python3 tools/check_tls.py              # refuses unknown, expired and misnamed certificates
+python3 tools/check_release.py          # the package, and its hardware test
+python3 tools/psp.py run build/dev/EBOOT.PBP --seconds 5 --flag ui-demo=play --press 2:select --shot 4:player.png
 ```
 
-Treat `authBlob.json` as a password. Packaging uses an explicit file list and excludes credentials, caches and logs.
-
-## Verify in PPSSPP
-
-The Windows helper installs a pinned [PPSSPP 1.20.4](https://github.com/hrydgard/ppsspp/releases/tag/v1.20.4) build, checks its SHA-256 and runs it muted on a private desktop. Its memory stick stays under `build/ppsspp`. The renderer uses PPSSPP's software rasterizer so screenshots work without a visible window. This is an emulator test, not a hardware speed measurement.
+With a signed-in account, and taking over its playback:
 
 ```sh
-python -m pip install -r tools/requirements.txt
-python tools/setup_emulator.py
-python tools/login.py
-python tools/emulator.py run build/dev/EBOOT.PBP
-python tools/pspctl.py wait
-python tools/check_browsing.py
-python tools/check_usability.py
-python tools/check_track_sort.py
-python tools/check_playback.py
-python tools/check_key_failure.py
-python tools/check_sign_in.py
-python tools/prepare_benchmark.py
-python tools/pspctl.py bench
-python tools/soak.py --seconds 1800
-python tools/emulator.py stop
-python tools/check_release.py
+python3 tools/login.py --import /path/to/credentials.json
+python3 tools/emulator.py run build/dev/EBOOT.PBP
+python3 tools/check_playback.py         # --peer <librespot> adds a silent second device
+python3 tools/check_key_failure.py
+python3 tools/check_chunk_loss.py
+python3 tools/soak.py --seconds 1800
+python3 tools/emulator.py stop
+python3 tools/check_sign_in.py
+python3 tools/check_account_api.py
 ```
 
-The soak test plays for 30 minutes at each bitrate. It checks real PCM progress, nonzero audio blocks, underruns, state updates, actual bitrate selection and queue advancement. It takes over playback on the signed-in Spotify account. The track-sort checker exercises normal Square input, duplicate-aware selection, warm title reuse, sorted playback, queue retention and the quality menu. The playback checker can also test a paused transfer to another device with `--remote DEVICE_ID`.
+## Sign-in and security
 
-Use `python tools/check_playback.py --peer /path/to/librespot` to test remote playback controls against a disposable Connect receiver. Its pipe backend discards audio, its private cache lives under `.auth`, and the checker closes it on exit. This allows remote resume, pause and skip checks without playing sound on another device.
+The PSP announces itself on the local network only while the sign-in screen is open, for ten minutes at most. A guest network that isolates its devices hides it from the phone. `authBlob.json` is worth a password: the package never contains it, nor any log.
 
-Reports and captures are written to `build/evidence`. `pspctl.py shot build/screen.png` captures the app's framebuffer. The dev build's `benchmark.json` reports decoding time for two synthetic 60-second Vorbis files.
+Every HTTPS connection checks the certificate and the host name against `assets/cacert.pem`. Dates come from the PSP's clock: if it is wrong, certificates are refused.
 
-The key-failure checker injects one refusal and then three refusals. It verifies a successful retry, a visible error after the bounded retry limit, and recovery on the next playback request. The injection is absent from release builds. Spotify can also refuse keys on a real Connect receiver, causing that receiver to skip tracks and fail the strict next/previous check.
+An empty `network-only.flag` beside `EBOOT.PBP` keeps the app to browsing, without playback. The log of the previous start is kept as `spotipsp.previous.log`.
 
-The release checker boots the distribution binary, waits for authentication and the live library, checks that diagnostic state is absent, captures PSP video memory and closes its emulator. Run `check_sign_in.py` with no other private emulator active. It temporarily backs up the emulator's account, tests fresh encrypted pairing, retry, saving, switching/canceling and automatic reconnect, then restores the original credentials. It does not test phone discovery or change the physical memory stick.
+Without a phone, `python3 tools/login.py --out /path/to/authBlob.json` signs in through a browser with librespot.
 
-On Linux, native regression tests check Connect queue replacement with AddressSanitizer and UndefinedBehaviorSanitizer, and preserve FIFO ordering among urgent network commands:
-
-```sh
-sh tests/player_state.sh
-sh tests/net_worker.sh
-sh tests/rtc_clock.sh
-sh tests/browse_cache.sh
-sh tests/psp_audio.sh
-sh tests/pairing.sh
-```
-
-The pairing regression needs mbedTLS 2.x development headers and Python's `cryptography` package. It checks the encrypted handshake, MAC rejection, DNS records, HTTP fragmentation, request limits and idle-client expiry using synthetic credentials.
-
-Spotify's internal endpoints can change. The port reuses cspot's AP protocol and Spotivita's login5, spclient and pathfinder integrations. It is an independent project and is not affiliated with Spotify or Sony.
+Spotify's internal addresses can change. spotiPSP is not affiliated with Spotify or Sony.
 
 ## License
 
