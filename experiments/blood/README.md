@@ -1,8 +1,8 @@
 # The Vorbis decoder's kernels in Blood
 
-**Verdict: Blood loses to the best C by 4 %, so the option is OFF. The work still pays: the new C decoder costs 39 % less than the one before it.**
+**Verdict: Blood stays 2 to 4 % behind the best C, so the option is OFF. The work still pays: the new C decoder costs 38 % less than the one before it.**
 Both versions share one algorithm, found while writing the Blood one, and give the same samples to the bit.
-At 320 kbit/s the whole decode takes 5.35 % of a 333 MHz Allegrex in C and 5.56 % with the Blood kernels, against 8.77 % before.
+At 320 kbit/s the whole decode takes 5.44 % of a 333 MHz Allegrex in C and 5.56 % with the Blood kernels, against 8.77 % before.
 These figures come from the cycle model in `tools/cycles`. No real PSP has run this code.
 
 ## Numbers
@@ -11,16 +11,18 @@ Whole decode, share of 333 MHz, low / mid / high estimate:
 
 | | C before, `-O2` | Best C, `-O3` | Blood kernels, rest at `-O3` |
 |---|---|---|---|
-| 96 kbit/s | 6.39 / 6.98 / 9.29 | 3.53 / 4.05 / 5.79 | 3.69 / 4.23 / 6.02 |
-| 160 kbit/s | 7.00 / 7.67 / 10.17 | 3.95 / 4.50 / 6.31 | 4.10 / 4.67 / 6.54 |
-| 320 kbit/s | 8.01 / 8.77 / 11.50 | 4.73 / 5.35 / 7.32 | 4.91 / 5.56 / 7.62 |
+| 96 kbit/s | 6.39 / 6.98 / 9.29 | 3.47 / 3.94 / 5.61 | 3.60 / 4.09 / 5.79 |
+| 160 kbit/s | 7.00 / 7.67 / 10.17 | 3.98 / 4.54 / 6.37 | 4.11 / 4.69 / 6.57 |
+| 320 kbit/s | 8.01 / 8.77 / 11.50 | 4.78 / 5.44 / 7.46 | 4.90 / 5.56 / 7.61 |
 | Decoder in the cycle model, text bytes | 97,096 | 126,328 | 126,864 |
-| `EBOOT.PBP`, dev build | not built | 3,168,795 | 3,169,691 |
-| Free memory in the hardware test | not measured | 21,548.0 KB | 21,547.5 KB |
+| `EBOOT.PBP`, dev build | not built | 3,180,507 | 3,181,419 |
+| Free memory in the hardware test | not measured | 21,550.5 KB | 21,550.0 KB |
 
 `-O3` does not help the decoder before: 8.83 % mid at 320.
 
-By function at 320 kbit/s, mid estimate, share of 333 MHz. "Before" splits the work differently, so its rows are sums.
+Moving the transform's 4 KB work buffer from static memory to the stack changed either side by up to 2 %, so a gap that small says little.
+
+By function at 320 kbit/s, mid estimate, share of 333 MHz, measured before that move (totals 5.35 and 5.56). "Before" splits the work differently, so its rows are sums.
 
 | | C before | Best C | Blood | Instructions, C / Blood (M) |
 |---|---|---|---|---|
