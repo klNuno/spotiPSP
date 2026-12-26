@@ -119,9 +119,10 @@ static int _determine_leaf_words(int nodeb, int leafwidth){
 }
 
 /* given a list of word lengths, number of used entries, and byte
-   width of a leaf, generate the decode table */
+   width of a leaf, generate the decode table. room is how many nodes r holds:
+   the lengths come from the file and may describe an impossible tree. */
 static int _make_words(char *l,long n,ogg_uint32_t *r,long quantvals,
-		       codebook *b, oggpack_buffer *opb,int maptype){
+		       codebook *b, oggpack_buffer *opb,int maptype,long room){
   long i,j,count=0;
   long top=0;
   ogg_uint32_t marker[33];
@@ -142,17 +143,20 @@ static int _make_words(char *l,long n,ogg_uint32_t *r,long quantvals,
 	for(j=0;j<length-1;j++){
 	  int bit=(entry>>(length-j-1))&1;
 	  if(chase>=top){ 
+	    if(top>=room)return -1;
 	    top++;
 	    r[chase*2]=top;
 	    r[chase*2+1]=0;
 	  }else
 	    if(!r[chase*2+bit])
 	      r[chase*2+bit]=top;
+	  if(r[chase*2+bit]&0x80000000)return -1; /* through a leaf */
 	  chase=r[chase*2+bit];
 	}
 	{	
 	  int bit=(entry>>(length-j-1))&1;
 	  if(chase>=top){ 
+	    if(top>=room)return -1;
 	    top++;
 	    r[chase*2+1]=0;
 	  }
@@ -196,13 +200,13 @@ static int _make_decode_table(codebook *s,char *lengthlist,long quantvals,
     /* +1 (rather than -2) is to accommodate 0 and 1 sized books,
        which are specialcased to nodeb==4 */
     if(_make_words(lengthlist,s->entries,
-		   s->dec_table,quantvals,s,opb,maptype))return 1;
+		   s->dec_table,quantvals,s,opb,maptype,s->used_entries))return 1;
     
     return 0;
   }
 
   work=alloca((s->used_entries*2-2)*sizeof(*work));
-  if(_make_words(lengthlist,s->entries,work,quantvals,s,opb,maptype))return 1;
+  if(_make_words(lengthlist,s->entries,work,quantvals,s,opb,maptype,s->used_entries-1))return 1;
   s->dec_table=_ogg_malloc((s->used_entries*(s->dec_leafw+1)-2)*
 			   s->dec_nodeb);
   
