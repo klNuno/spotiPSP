@@ -31,6 +31,8 @@
 /* Elliptic curves (matching Utils.cpp trustRoots) */
 #define MBEDTLS_ECP_C
 #define MBEDTLS_ECP_NIST_OPTIM
+#define MBEDTLS_ECP_FIXED_POINT_OPTIM 1
+#define MBEDTLS_ECP_WINDOW_SIZE 6
 #define MBEDTLS_ECP_DP_SECP256R1_ENABLED
 #define MBEDTLS_ECP_DP_SECP384R1_ENABLED
 #define MBEDTLS_ECP_DP_SECP521R1_ENABLED
@@ -40,6 +42,7 @@
 
 /* Asymmetric & X.509 certificate verification */
 #define MBEDTLS_BIGNUM_C
+#define MBEDTLS_MPI_WINDOW_SIZE 4
 #define MBEDTLS_OID_C
 #define MBEDTLS_RSA_C
 #define MBEDTLS_PKCS1_V15

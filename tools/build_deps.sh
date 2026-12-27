@@ -53,9 +53,9 @@ import sys
 p = sys.argv[1]
 s = open(p).read()
 s = s.replace("    entropy_poll.c\n", "    entropy_poll.c\n    mbedtls_psp.c\n", 1)
-# Keep hot crypto and X.509 parsing primitives at -O2 so TLS handshake, CA load and AES-CTR stay fast
-hot = "aes.c bignum.c ecp.c ecp_curves.c gcm.c sha256.c sha512.c base64.c pem.c asn1parse.c x509.c x509_crt.c pkparse.c"
-s += f"\nset_source_files_properties({hot} PROPERTIES COMPILE_OPTIONS -O2)\n"
+# Keep hot crypto and X.509/PK parsing at -O2 so TLS handshake, CA load and AES-CTR stay fast without -O3 code bloat
+hot_o2 = "aes.c bignum.c ecp.c ecp_curves.c gcm.c sha1.c sha256.c sha512.c base64.c pem.c asn1parse.c oid.c x509.c x509_crt.c pk.c pkparse.c rsa.c ecdsa.c ecdh.c"
+s += f"\nset_source_files_properties({hot_o2} PROPERTIES COMPILE_OPTIONS -O2)\n"
 open(p, "w").write(s)
 PY
 

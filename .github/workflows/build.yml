@@ -54,6 +54,13 @@ jobs:
           echo "90303df823b790b302868e8fd9930cba6f325a5904a662a05d6b4d8d0490004a  $RUNNER_TEMP/pspdev.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/pspdev.tar.gz" -C "$RUNNER_TEMP"
           echo "PSPDEV=$RUNNER_TEMP/pspdev" >> "$GITHUB_ENV"
+      - name: Cache trimmed mbedTLS and libcurl
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/deps/install
+            build/deps/tarballs
+          key: psp-deps-${{ hashFiles('tools/mbedtls_config.h', 'tools/mbedtls_psp.c', 'tools/build_deps.sh') }}
       - name: Build release and package
         run: |
           sh tools/build.sh release

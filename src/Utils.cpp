@@ -3,6 +3,7 @@
 #include "Config.h"
 #include <TaskPriority.h>
 #include <curl/curl.h>
+#include <mbedtls/base64.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/x509_crt.h>
 #include <pthread.h>
@@ -227,11 +228,55 @@ bool init_network(bool again) {
 // last, in one word. Two threads at once compute it twice, no more. An elliptic
 // curve key is copied before each check.
 static mbedtls_x509_crt *rootCertificates() {
-    static mbedtls_x509_crt chain;static bool ready=false;static std::mutex mutex;
+    static mbedtls_x509_crt chain;
+    static std::vector<uint8_t> derStore;
+    static bool ready=false;
+    static std::mutex mutex;
     std::lock_guard<std::mutex> guard(mutex);
     if(ready)return &chain;
     uint64_t begin=nowMicros();unsigned heap=mallinfo().uordblks;mbedtls_x509_crt_init(&chain);
-    int r=mbedtls_x509_crt_parse_file(&chain,TLS_CA_BUNDLE);
+    int r=-1;
+    if(FILE *f=fopen(TLS_CA_BUNDLE,"rb")){
+        fseek(f,0,SEEK_END);long sz=ftell(f);rewind(f);
+        std::string pem;
+        if(sz>0){pem.resize(size_t(sz));if(fread(&pem[0],1,size_t(sz),f)!=size_t(sz))pem.clear();}
+        fclose(f);
+        static const char kBeg[]="-----BEGIN CERTIFICATE-----";
+        static const char kEnd[]="-----END CERTIFICATE-----";
+        std::vector<std::pair<size_t,size_t>> slices;
+        derStore.resize(pem.size()*3/4+64);
+        size_t outPos=0,pos=0;
+        while((pos=pem.find(kBeg,pos))!=std::string::npos){
+            pos+=sizeof(kBeg)-1;
+            while(pos<pem.size()&&(pem[pos]=='\r'||pem[pos]=='\n'))pos++;
+            size_t end=pem.find(kEnd,pos);
+            if(end==std::string::npos)break;
+            size_t olen=0;
+            if(mbedtls_base64_decode(derStore.data()+outPos,derStore.size()-outPos,&olen,
+                                     reinterpret_cast<const unsigned char*>(pem.data()+pos),end-pos)==0&&olen>0){
+                slices.push_back({outPos,olen});
+                outPos+=olen;
+            }
+            pos=end+sizeof(kEnd)-1;
+        }
+        pem.clear();pem.shrink_to_fit();
+        if(!slices.empty()){
+            derStore.resize(outPos);
+            derStore.shrink_to_fit();
+            mbedtls_x509_crt *tail=&chain;
+            int parsed=0;
+            for(const auto &sl:slices){
+                if(mbedtls_x509_crt_parse_der_nocopy(tail,derStore.data()+sl.first,sl.second)==0){
+                    parsed++;
+                    while(tail->next)tail=tail->next;
+                }
+            }
+            r=parsed>0?0:-1;
+        }else{
+            derStore.clear();derStore.shrink_to_fit();
+            r=mbedtls_x509_crt_parse_file(&chain,TLS_CA_BUNDLE);
+        }
+    }
     if(r<0||!chain.version){logLine("root certificates: %d",r);mbedtls_x509_crt_free(&chain);return nullptr;}
     int count=0;for(auto c=&chain;c;c=c->next)count++;
     logLine("%d root certificates in %u ms, %u KB",count,unsigned((nowMicros()-begin)/1000),(unsigned(mallinfo().uordblks)-heap)/1024);
