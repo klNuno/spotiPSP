@@ -6,6 +6,7 @@
 // knows ESP32 priorities.
 enum class TaskPriority : int {
     Output = 0x12,      // feeds the audio hardware, every 23 ms
+    Stack = 0x15,       // the firmware's own network threads: whoever waits for them comes after
     Receive = 0x18,     // empties the Wi-Fi socket
     Chunks = 0x1A,      // files the received audio
     Decode = 0x1C,      // Vorbis, when little is buffered

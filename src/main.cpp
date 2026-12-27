@@ -106,8 +106,9 @@ int main(){
         if(runtime.audio&&now-reported>10000000){
             // decode_pct: Tremor CPU time per second of PCM produced; near 100 cannot keep up.
             auto decode=takeDecodeStats();unsigned decodePct=decode.bytes?unsigned(uint64_t(decode.micros)*1764/100/decode.bytes):0;
-            reported=now;logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d decode_pct=%u decoded_kb=%u bitrate=%d",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),runtime.model.snapshot().paused,decodePct,unsigned(decode.bytes/1024),runtime.bitrate.load());
+            reported=now;logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d decode_pct=%u decoded_kb=%u bitrate=%d %s",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),runtime.model.snapshot().paused,decodePct,unsigned(decode.bytes/1024),runtime.bitrate.load(),wifiReport().c_str());
         }
+        logWifi();
 #ifdef SPOTIPSP_DEVKIT
         Devkit::step(runtime,browser,ui,art);
 #endif

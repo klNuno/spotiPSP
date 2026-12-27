@@ -54,6 +54,9 @@ public:
     std::atomic<bool> ending{false};             // the last song of the queue is decoded, its end still plays
     std::atomic<bool> ended{false};              // the queue played to its end
     std::atomic<bool> credentialsSaved{true};
+    enum Trouble { None, NoWifi, NoSpotify };
+    std::atomic<int> trouble{None};              // for more than two seconds
+    std::atomic<bool> wifiSaving{false};         // the PSP's "WLAN Power Save" is on
     std::atomic<bool> browsingOnly{false};
     void start();
     void command(std::function<void(SpircController&)>);

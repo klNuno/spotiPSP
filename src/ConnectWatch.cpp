@@ -111,19 +111,21 @@ void ConnectWatch::loop() {
 bool ConnectWatch::session() {
     setStatus("connecting"); WebSocket socket;
     if(!socket.connect("dealer.spotify.com", "/?access_token="+api_->access_token())) {
+        logLine("Connect dealer: %s",socket.failure.empty()?"no answer":socket.failure.c_str());
         setStatus("connection failed"); return false;
     }
     setStatus("connected"); logLine("Connect dealer connected");
-    uint64_t ping=nowUs(),heard=ping;
+    uint64_t ping=nowUs(),heard=ping,began=ping;const char *why=nullptr;
     while(true) {
         std::string message;int result=socket.receive(message);
         if(result<0)break;
-        if(result==1){heard=nowUs();if(!handleMessage(message))break;}
+        if(result==1){heard=nowUs();if(!handleMessage(message)){why="observer refused";break;}}
         // Each ping is answered: this long without a word, the link is dead.
-        if(nowUs()-heard>SILENCE_US)break;
-        if(nowUs()-ping>PING_US){if(!socket.send("{\"type\":\"ping\"}"))break;ping=nowUs();}
+        if(nowUs()-heard>SILENCE_US){why="silent";break;}
+        if(nowUs()-ping>PING_US){if(!socket.send("{\"type\":\"ping\"}")){why="ping not sent";break;}ping=nowUs();}
         sceKernelDelayThread(50000);
     }
+    logLine("Connect dealer lost after %u s: %s",unsigned((nowUs()-began)/1000000),why?why:socket.failure.c_str());
     {std::lock_guard<std::mutex> g(mutex_);connectionId_.clear();}
     setStatus("disconnected");return true;
 }

@@ -116,15 +116,21 @@ int main() {
     check(silent(), "a song that never comes means a dead link");
     lost.reset();
 
+    // Nothing comes through a Wi-Fi that says it is there: it is left and joined.
+    std::vector<bool> joins;
+    manager->connectNetwork = [&](bool again) { joins.push_back(again); };
+    Server::change([] { Server::unreachable = 3; Server::dead = true; });
+    until([&] { return resubscribed == 2; }, "the link comes back after failures");
+    check(joins == std::vector<bool>({false, false, true, false}), "the Wi-Fi is joined afresh after two failures, not at each one");
     // A login turned down is no link: the next try waits.
     Server::change([] { Server::refusals = 1; Server::dead = true; });
     auto logins = [] { std::lock_guard<std::mutex> g(Server::mutex); return Server::logins; };
-    until([&] { return logins() == 2; }, "signs in again");
+    until([&] { return logins() == 3; }, "signs in again");
     std::this_thread::sleep_for(std::chrono::milliseconds(RECONNECTION_RETRY_MS / 2));
-    check(!manager->isConnected() && resubscribed == 1 && logins() == 2, "a refused login is not a link, and is not repeated at once");
-    until([&] { return resubscribed == 2; }, "the next login is tried");
-    check(manager->isConnected() && logins() == 3, "and makes the link");
-    std::puts("PASS link: songs that cannot play are announced, bare metadata, buttons while the link is down, new link kept, silent link, refused login");
+    check(!manager->isConnected() && resubscribed == 2 && logins() == 3, "a refused login is not a link, and is not repeated at once");
+    until([&] { return resubscribed == 3; }, "the next login is tried");
+    check(manager->isConnected() && logins() == 4, "and makes the link");
+    std::puts("PASS link: songs that cannot play are announced, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
     std::fflush(stdout);
     std::_Exit(0);
 }

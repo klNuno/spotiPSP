@@ -1,16 +1,23 @@
 """Offline: the program accepts a server signed by its root store, and refuses
 an unknown authority, another name and an expired certificate. A connection is
-kept for the next request, but not across a loss of the Wi-Fi.
+kept for the next request, but not across a loss of the Wi-Fi. Requests nobody
+answers leave the processor to the threads that receive. The link cspot reads
+waits for a late answer, and a websocket stays open.
 
     PPSSPP_HEADLESS=... python3 tools/check_tls.py        (needs a dev build and openssl)
 """
+import base64
+import hashlib
 import http.server
 import re
 import shutil
+import socket
 import ssl
 import subprocess
+import struct
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import psp
@@ -49,6 +56,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def answer_late(server):
+    client = server.accept()[0]
+    time.sleep(4)
+    client.sendall(struct.pack('>I', 12) + b'answered')
+    time.sleep(2)
+
+
+def talk(server, context):
+    client, request = context.wrap_socket(server.accept()[0], server_side=True), b''
+    while b'\r\n\r\n' not in request:
+        request += client.recv(4096)
+    key = re.search(rb'Sec-WebSocket-Key: (\S+)', request)[1] + b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
+    client.sendall(b'HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: ' + base64.b64encode(hashlib.sha1(key).digest()) + b'\r\n\r\n')
+    # A short message, a cluster of 200 KB, a ping, then silence.
+    client.sendall(b'\x81\x05hello' + b'\x81\x7f' + struct.pack('>Q', 200000) + b'x' * 200000 + b'\x89\x02hi')
+    time.sleep(20)
+
+
 def main():
     app = ROOT / 'build/run-tls'
     shutil.rmtree(app, ignore_errors=True)
@@ -70,15 +95,26 @@ def main():
         with open(eboot.parent / 'assets/cacert.pem', 'a') as store:
             store.write('\n' + (folder / 'known.pem').read_text())
         good = f'https://localhost:{ports["good"]}/good'
-        urls = '\n'.join([*(f'https://localhost:{ports[n]}/{n}' for n in names), good, good, 'wifi-off', good])
-        game = psp.run(eboot, app, 8, flags=[f'fetch={urls}\n', 'ui-demo=library'], timeout=30, realtime=True, network=True)
+        silent, late, web = (socket.create_server(('127.0.0.1', 0), backlog=16) for _ in range(3))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(folder / 'good.pem', folder / 'good.key')
+        threading.Thread(target=answer_late, args=(late,), daemon=True).start()
+        threading.Thread(target=talk, args=(web, context), daemon=True).start()
+        urls = '\n'.join([*(f'https://localhost:{ports[n]}/{n}' for n in names), good, good, 'wifi-off', good,
+                          f'waits 3 https://127.0.0.1:{silent.getsockname()[1]}/',
+                          f'link 127.0.0.1:{late.getsockname()[1]}', f'socket localhost:{web.getsockname()[1]}'])
+        game = psp.run(eboot, app, 28, flags=[f'fetch={urls}\n', 'ui-demo=library'], timeout=50, realtime=True, network=True)
     log = (game / 'spotipsp.log').read_text()
-    print('\n'.join(line for line in log.splitlines() if re.search('certificates|fetch|transport|HTTP|wifi', line)))
+    print('\n'.join(line for line in log.splitlines() if re.search('certificates|fetch|waits|link|socket|transport|HTTP|wifi', line)))
     status = re.findall(r'fetch \S+/(\w+) status=(\d+)', log)
     assert status == [('good', '200'), ('unknown', '0'), ('wrongname', '0'), ('expired', '0')] + [('good', '200')] * 3, status
     assert 'wifi-off lost=1 joined=1' in log, 'the Wi-Fi is joined again'
     assert clients[-3] == clients[-2] != clients[-1], f'one connection kept, a new one after the Wi-Fi came back: {clients}'
-    print('PASS TLS: known root accepted; unknown authority, wrong name and expired certificate refused; new connection after a Wi-Fi loss')
+    left = int(re.search(r'waits 3 leave=(\d+)%', log)[1])
+    assert left >= 90, f'three requests that wait leave {left} % of the processor'
+    assert 'link bytes=12' in log, 'the link waits for a late answer'
+    assert 'socket open=1 messages=2 seconds=8 end=mine' in log, 'the websocket stays open'
+    print('PASS TLS: known root accepted; unknown authority, wrong name and expired certificate refused; new connection after a Wi-Fi loss; quiet waits; late answer; websocket')
 
 
 if __name__ == '__main__':

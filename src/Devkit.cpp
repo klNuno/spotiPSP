@@ -8,12 +8,17 @@
 #include "Ui.h"
 #include "Utils.h"
 #include "Config.h"
+#include "WebSocket.h"
+#include <PlainConnection.h>
+#include <Logger.h>
 #include <SpircController.h>
+#include <TaskPriority.h>
 #include <cJSON.h>
 #include <malloc.h>
 #include <pspnet_apctl.h>
 #include <pspkernel.h>
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -102,7 +107,35 @@ CatalogItem itemOf(cJSON *j,const std::string &uri){
 }
 unsigned Devkit::takeButtons(){return std::exchange(buttons,0);}
 // fetch.flag: one address per line, the outcome of each in the log. "wifi-off"
-// loses the Wi-Fi as a sleep does, then joins it again.
+// loses the Wi-Fi as a sleep does, then joins it again. "waits <n> <address>":
+// what n requests nobody answers leave of the processor to a thread that comes
+// after them, as a share of what it has alone.
+static std::atomic<bool> counting{false};
+static std::atomic<uint32_t> counted{0};
+static uint32_t spare(){
+    counted=0;counting=true;
+    start_pthread([](void*)->void*{sceKernelChangeThreadPriority(0,42);uint32_t n=0;while(counting)n++;counted=n;return nullptr;},nullptr,16*1024);
+    sceKernelDelayThread(2000000);counting=false;sceKernelDelayThread(200000);return counted;
+}
+static void waits(const char *line){
+    static char url[256];int n=0;if(sscanf(line,"waits %d %255s",&n,url)!=2)return;
+    uint32_t alone=spare();
+    for(int i=0;i<n;i++)start_pthread([](void*)->void*{setTaskPriority(TaskPriority::Network);uint8_t *b=nullptr;download(url,&b);free(b);return nullptr;},nullptr,512*1024);
+    sceKernelDelayThread(1000000);
+    logLine("waits %d leave=%u%%",n,unsigned(uint64_t(spare())*100/std::max(1u,unsigned(alone))));
+}
+// "link <address:port>": the kind of socket cspot reads, which must wait for an
+// answer. "socket <address:port>": a websocket, for as long as it lives, 8 s at most.
+static void readLink(const char *address){
+    bell::setDefaultLogger();uint64_t t=nowMicros();unsigned size=0;
+    try{PlainConnection c;c.connectToAp(address);size=c.recvPacket().size();}catch(const std::exception &e){logLine("link: %s",e.what());}
+    logLine("link bytes=%u ms=%u",size,unsigned((nowMicros()-t)/1000));
+}
+static void socketLife(const char *address){
+    WebSocket s;bool open=s.connect(address,"/");uint64_t t=nowMicros();int messages=0,r=0;std::string m;
+    while(open&&nowMicros()-t<8000000&&(r=s.receive(m))>=0){messages+=r;sceKernelDelayThread(50000);}
+    logLine("socket open=%d messages=%d seconds=%u end=%s",open,messages,unsigned((nowMicros()-t)/1000000),r<0||!open?s.failure.c_str():"mine");
+}
 void Devkit::fetch(){
     FILE *f=fopen("fetch.flag","rb");if(!f)return;
     char line[256];init_network();
@@ -114,6 +147,9 @@ void Devkit::fetch(){
             bool lost=!network_up();
             logLine("wifi-off lost=%d joined=%d",lost,init_network());continue;
         }
+        if(!strncmp(line,"waits",5)){waits(line);continue;}
+        if(!strncmp(line,"link ",5)){readLink(line+5);continue;}
+        if(!strncmp(line,"socket ",7)){socketLife(line+7);continue;}
         uint8_t *body=nullptr;long status=0;uint64_t t=nowMicros();
         int n=download(line,&body,"GET","",{},&status);free(body);
         logLine("fetch %s status=%ld bytes=%d ms=%u",line,status,n,unsigned((nowMicros()-t)/1000));
@@ -164,6 +200,9 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
         for(int k:{1,2,4}){CatalogItem r=songs[k];r.kind=CatalogItem::ALBUM;r.uri="spotify:album:demo"+std::to_string(k);r.subtitle=k==1?"Album, 2026":"Single, 2025";r.durationMs=0;browser.rows.push_back(r);}
     }
     if(what.find("unsaved")!=std::string::npos)runtime.credentialsSaved=false;
+    if(what.find("nowifi")!=std::string::npos)runtime.trouble=Runtime::NoWifi;
+    if(what.find("nospotify")!=std::string::npos)runtime.trouble=Runtime::NoSpotify;
+    if(what.find("saving")!=std::string::npos)runtime.wifiSaving=true;
     if(what.find("remote")!=std::string::npos){
         ConnectState s;s.valid=true;s.activeId="test-device";s.deviceName="Kitchen";s.title=songs[1].name;s.artist=songs[1].subtitle;s.imageUrl=songs[1].imageUrl;
         s.trackUri=songs[1].uri;s.playing=true;s.durationMs=songs[1].durationMs;s.positionMs=62000;s.receivedAtUs=now;runtime.connect.inject(s);

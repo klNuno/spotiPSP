@@ -20,7 +20,7 @@ Sign-in, browsing and short playback were seen on a PSP-3000 with ARK. The curre
 ## Install on PSP
 
 1. Copy the `spotiPSP` folder of the package into `PSP/GAME/` on the memory stick, with its `assets` folder.
-2. Set up Wi-Fi as network 1 in the PSP's settings. WPA2 needs custom firmware that supports it: ARK includes it, 6.61 PRO needs [wpa2psp](https://github.com/Kethen/wpa2psp).
+2. Set up Wi-Fi as network 1 in the PSP's settings. WPA2 needs custom firmware that supports it: ARK includes it, 6.61 PRO needs [wpa2psp](https://github.com/Kethen/wpa2psp). If songs stop, turn off WLAN Power Save in the PSP's Power Save Settings.
 3. Start spotiPSP from the PSP's Game menu.
 4. On a phone on the same Wi-Fi, play a song in Spotify, open its list of devices and pick `spotiPSP`.
 
@@ -67,7 +67,7 @@ The fonts and icons in `assets/ui` are drawn by `tools/ui/bake.py`, the sounds i
 Native tests, with the address and undefined behaviour sanitizers. The last four need the mbedTLS 2 headers, and `pairing` Python's `cryptography`:
 
 ```sh
-for t in player_state player link net_worker rtc_clock browse_cache psp_audio psp_audio_output semaphore api_retry \
+for t in player_state player link net_worker rtc_clock browse_cache psp_audio psp_audio_output sockets semaphore api_retry \
          vorbis audio_chunk read_ahead audio_stream pairing; do sh tests/$t.sh || break; done
 ```
 
@@ -83,7 +83,7 @@ export PPSSPP_HEADLESS=$PWD/build/emulator/out/PPSSPPHeadless
 pip install -r tools/requirements.txt
 python3 tools/demo.py build/demo        # an invented library
 python3 tools/check_ui.py               # menu, sorting, player, queue, saved choices
-python3 tools/check_tls.py              # refuses unknown, expired and misnamed certificates
+python3 tools/check_tls.py              # certificates, connections, waits and the Wi-Fi joined again
 python3 tools/check_release.py          # the package, and its hardware test
 python3 tools/psp.py run build/dev/EBOOT.PBP --seconds 5 --flag ui-demo=play --press 2:select --shot 4:player.png
 ```

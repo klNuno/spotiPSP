@@ -4,6 +4,7 @@
 #include <mbedtls/entropy.h>
 #include <mbedtls/sha1.h>
 #include <cstring>
+#include <cstdlib>
 #include <algorithm>
 namespace {
 bool randomBytes(unsigned char *out,size_t n){mbedtls_entropy_context e;mbedtls_entropy_init(&e);int r=mbedtls_entropy_func(&e,out,n);mbedtls_entropy_free(&e);return r==0;}
@@ -23,7 +24,7 @@ bool WebSocket::connect(const std::string &host,const std::string &path){
     curl=curl_easy_init();if(!curl)return false;curl_apply_tls(curl);
     std::string url="https://"+host;
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());curl_easy_setopt(curl,CURLOPT_CONNECT_ONLY,1L);
-    if(curl_easy_perform(curl)!=CURLE_OK)return false;
+    if(auto r=curl_easy_perform(curl))return closing("no connection",r)>=0;
     unsigned char nonce[16];if(!randomBytes(nonce,sizeof(nonce)))return false;
     std::string key=base64(nonce,sizeof(nonce));
     std::string request="GET "+path+" HTTP/1.1\r\nHost: "+host+"\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: "+key+"\r\n\r\n";
@@ -35,7 +36,7 @@ bool WebSocket::connect(const std::string &host,const std::string &path){
         if(r!=CURLE_OK||!n||input.size()>16384)return false;input.append(buffer,n);
     }
     std::string headers=input.substr(0,end);input.erase(0,end+4);
-    if(headers.find("HTTP/1.1 101")!=0)return false;
+    if(headers.find("HTTP/1.1 101")!=0)return closing("refused",atoi(headers.c_str()+std::min<size_t>(9,headers.size())))>=0;
     std::string accept=key+"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";unsigned char sha[20];
     mbedtls_sha1_ret((const unsigned char*)accept.data(),accept.size(),sha);
     return headers.find(base64(sha,sizeof(sha)))!=std::string::npos;
@@ -48,24 +49,25 @@ bool WebSocket::sendFrame(unsigned opcode,const std::string &s){
     else{frame+=char(0xfe);frame+=char(s.size()>>8);frame+=char(s.size());}
     frame.append((char*)mask,4);for(size_t i=0;i<s.size();i++)frame+=char(s[i]^mask[i%4]);return write(frame);
 }
+int WebSocket::closing(const char *reason,int code){failure=std::string(reason)+" ("+std::to_string(code)+")";return -1;}
 int WebSocket::receive(std::string &message){
     char buf[16384];size_t n=0;auto r=curl_easy_recv(curl,buf,sizeof(buf),&n);
-    if(r!=CURLE_OK&&r!=CURLE_AGAIN)return -1;
-    if(r==CURLE_OK&&!n)return -1;
-    input.append(buf,n);if(input.size()>MAX_MESSAGE+16)return -1;
+    if(r!=CURLE_OK&&r!=CURLE_AGAIN)return closing("read error",r);
+    if(r==CURLE_OK&&!n)return closing("closed without a word");
+    input.append(buf,n);if(input.size()>MAX_MESSAGE+16)return closing("too much data");
     while(input.size()>=2){
         auto p=(const unsigned char*)input.data();bool fin=p[0]&128;unsigned op=p[0]&15;
-        if(p[0]&0x70||p[1]&128)return -1;
+        if(p[0]&0x70||p[1]&128)return closing("not a frame",p[0]);
         uint64_t len=p[1]&127;size_t header=2;
         if(len==126){if(input.size()<4)return 0;len=(p[2]<<8)|p[3];header=4;}
         else if(len==127){if(input.size()<10)return 0;len=0;for(int i=2;i<10;i++)len=(len<<8)|p[i];header=10;}
-        if(len>MAX_MESSAGE)return -1;if(input.size()<header+len)return 0;
+        if(len>MAX_MESSAGE)return closing("message too long",int(len));if(input.size()<header+len)return 0;
         std::string payload=input.substr(header,len);input.erase(0,header+len);
-        if(op>=8){if(!fin||len>125)return -1;if(op==8)return -1;if(op==9&&!sendFrame(10,payload))return -1;continue;}
-        if(op!=0&&op!=1)return -1;
-        if((op==0&&!fragmented)||(op==1&&fragmented))return -1;
+        if(op>=8){if(!fin||len>125)return closing("not a frame",p[0]);if(op==8)return closing("closed by Spotify",len<2?0:(uint8_t(payload[0])<<8)|uint8_t(payload[1]));if(op==9&&!sendFrame(10,payload))return closing("no answer to a ping sent");continue;}
+        if(op!=0&&op!=1)return closing("unknown frame",op);
+        if((op==0&&!fragmented)||(op==1&&fragmented))return closing("fragments out of order",op);
         if(op==1)fragmented=!fin;
-        fragment+=payload;if(fragment.size()>MAX_MESSAGE)return -1;
+        fragment+=payload;if(fragment.size()>MAX_MESSAGE)return closing("message too long");
         if(fin){message=std::move(fragment);fragment.clear();fragmented=false;return 1;}
     }return 0;
 }

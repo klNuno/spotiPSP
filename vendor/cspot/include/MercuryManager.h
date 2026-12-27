@@ -64,7 +64,8 @@ public:
   // The Wi-Fi goes away while the console sleeps and nothing brings it back.
   // connectNetwork does, before each attempt to reach Spotify again.
   std::function<bool()> networkUp;
-  std::function<void()> connectNetwork;
+  // True: leave the network first, two attempts in a row went nowhere.
+  std::function<void(bool)> connectNetwork;
 private:
   Header tempMercuryHeader;
   std::map<uint64_t, mercuryCallback> callbacks;

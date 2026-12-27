@@ -34,6 +34,7 @@ private:
     APResponseMessage apResponse;
 
     std::shared_ptr<PlainConnection> conn;
+    std::string accessPoint;
     std::unique_ptr<Crypto> crypto;
     std::vector<uint8_t> sendClientHelloRequest();
     void processAPHelloResponse(std::vector<uint8_t> &helloPacket);

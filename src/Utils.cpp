@@ -1,4 +1,5 @@
 #include "Utils.h"
+#include "Sockets.h"
 #include "Config.h"
 #include <TaskPriority.h>
 #include <curl/curl.h>
@@ -10,6 +11,7 @@
 #include <pspnet_apctl.h>
 #include <pspnet_resolver.h>
 #include <psputility.h>
+#include <psputility_sysparam.h>
 #include <pspthreadman.h>
 #include <algorithm>
 #include <cstdarg>
@@ -48,6 +50,7 @@ std::string httpFailureMessage() {
     switch (lastHttpFailure) {
     case CURLE_PEER_FAILED_VERIFICATION: return "HTTPS certificate rejected. Press X to retry.";
     case CURLE_SSL_CACERT_BADFILE: return "CA file unavailable. Reinstall app assets.";
+    case CURLE_COULDNT_CONNECT: return "Spotify does not answer. Check Wi-Fi.";
     case CURLE_COULDNT_RESOLVE_HOST: return "Spotify lookup failed. Check Wi-Fi.";
     case CURLE_OPERATION_TIMEDOUT: return "Spotify request timed out. Press X to retry.";
     default: return "Could not get an account token. Press X to retry.";
@@ -125,27 +128,78 @@ bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
 // and nothing says so until it times out.
 static std::atomic<unsigned> networkJoined{0};
 bool network_up() {int state=0;return sceNetApctlGetState(&state)>=0&&state==4;}
-bool init_network() {
+// What the firmware says of the Wi-Fi. It calls from a thread of its own, which
+// must not take our locks: the lines are written later, by logWifi.
+struct WifiEvent{uint64_t at;int from,to,event,error;};
+static WifiEvent wifiEvents[32];
+static std::atomic<unsigned> wifiEventCount{0};
+static void onWifi(int from,int to,int event,int error,void*){
+    unsigned n=wifiEventCount;wifiEvents[n%32]={nowMicros(),from,to,event,error};wifiEventCount=n+1;
+}
+template<class T> static T wifiInfo(int code,T SceNetApctlInfo::*field,T other){
+    SceNetApctlInfo info{};return sceNetApctlGetInfo(code,&info)<0?other:info.*field;
+}
+// The interface and the thread that joins the Wi-Fi both report.
+static std::mutex wifiMutex;
+void logWifi(){
+    std::lock_guard<std::mutex> guard(wifiMutex);static unsigned written=0;
+    for(unsigned n=wifiEventCount;written!=n;written++){
+        if(n-written>32)written=n-32;
+        auto e=wifiEvents[written%32];
+        logLine("wifi %llu state %d>%d event=%d error=%08x",static_cast<unsigned long long>(e.at/1000),e.from,e.to,e.event,unsigned(e.error));
+    }
+}
+std::string wifiReport(){
+    std::lock_guard<std::mutex> guard(wifiMutex);
+    SceNetMallocStat memory{};sceNetGetMallocStat(&memory);
+    SceKernelSystemStatus system{};system.size=sizeof(system);sceKernelReferSystemStatus(&system);
+    static uint64_t idleBefore=0,before=0;
+    uint64_t idle=(uint64_t(system.idleClocks.hi)<<32)|system.idleClocks.low,now=nowMicros(),span=now-before;
+    unsigned busy=before&&span?100-unsigned(std::min<uint64_t>(100,(idle-idleBefore)*100/span)):0;
+    idleBefore=idle;before=now;
+    char text[160];
+    snprintf(text,sizeof(text),"wifi=%d signal=%u channel=%u lost_starts=%u net_free=%u net_least=%u kernel_free=%u cpu=%u",network_up(),
+        unsigned(wifiInfo(PSP_NET_APCTL_INFO_STRENGTH,&SceNetApctlInfo::strength,(unsigned char)0)),
+        unsigned(wifiInfo(PSP_NET_APCTL_INFO_CHANNEL,&SceNetApctlInfo::channel,(unsigned char)0)),
+        takeRetries(),unsigned(memory.free),unsigned(memory.pool-memory.maximum),unsigned(sceKernelTotalFreeMemSize()),busy);
+    return text;
+}
+bool wifiSaving(){
+    int saving=0;return sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_WLAN_POWERSAVE,&saving)>=0&&saving==PSP_SYSTEMPARAM_WLAN_POWERSAVE_ON;
+}
+static void logJoined(uint64_t began){
+    SceNetApctlInfo access{},first{},second{},router{};
+    sceNetApctlGetInfo(PSP_NET_APCTL_INFO_BSSID,&access);sceNetApctlGetInfo(PSP_NET_APCTL_INFO_GATEWAY,&router);
+    sceNetApctlGetInfo(PSP_NET_APCTL_INFO_PRIMDNS,&first);sceNetApctlGetInfo(PSP_NET_APCTL_INFO_SECDNS,&second);
+    // The end of its address tells one access point of the house from another.
+    logLine("network connected in %u ms, access point %02x:%02x, router %s, names %s %s, power save %d, %s",unsigned((nowMicros()-began)/1000),
+        access.bssid[4],access.bssid[5],router.gateway,first.primaryDns,second.secondaryDns,wifiSaving(),wifiReport().c_str());
+}
+bool init_network(bool again) {
     static bool initialized=false;
     if(!initialized){
     sceUtilityLoadNetModule(PSP_NET_MODULE_COMMON);
     sceUtilityLoadNetModule(PSP_NET_MODULE_INET);
-    int r=sceNetInit(512*1024,42,32*1024,42,32*1024);
-    logLine("net init=%08x",r);
-    sceNetInetInit(); sceNetResolverInit(); sceNetApctlInit(32*1024,48);
+    // These threads carry every packet. At their usual 42 and 48 they came after
+    // the decoder, the handshakes and whoever waited for them.
+    int r=-1,priority=0;
+    for(int p:{int(TaskPriority::Stack),42})if((r=sceNetInit(512*1024,p,32*1024,p,32*1024))>=0){priority=p;break;}
+    logLine("net init=%08x priority=%d",r,priority);if(!priority)priority=42;
+    sceNetInetInit(); sceNetResolverInit(); r=sceNetApctlInit(32*1024,priority);if(r<0)logLine("apctl init=%08x",r);sceNetApctlAddHandler(onWifi,nullptr);
     initialized=true;
     }
-    if(network_up())return true;
+    if(network_up()&&!again)return true;
     sceNetApctlDisconnect();
+    for(int i=0;i<20&&network_up();i++)sceKernelDelayThread(100000);
     int r=-1;
     uint64_t begin=nowMicros();
     while(nowMicros()-begin<30000000) {
         // Refused while the last connection is still closing.
         if(r<0){r=sceNetApctlConnect(1);logLine("network profile 1 connect=%08x",r);}
-        if(network_up()) { networkJoined++;logLine("network connected"); return true; }
+        if(network_up()) { networkJoined++;logWifi();logJoined(begin); return true; }
         sceKernelDelayThread(r<0?1000000:100000);
     }
-    logLine("network connection timed out"); return false;
+    logWifi();logLine("network connection timed out"); return false;
 }
 // The root certificates, read once. curl read the file and decoded every root
 // again for each connection, and each connection kept its own copy.
@@ -173,6 +227,11 @@ static CURLcode trustRoots(CURL*,void *config,void*) {
     static const mbedtls_ecp_group_id curves[]={MBEDTLS_ECP_DP_SECP256R1,MBEDTLS_ECP_DP_CURVE25519,MBEDTLS_ECP_DP_SECP384R1,MBEDTLS_ECP_DP_SECP521R1,MBEDTLS_ECP_DP_NONE};
     mbedtls_ssl_conf_curves(c,curves);return CURLE_OK;
 }
+static curl_socket_t openForCurl(void*,curlsocktype,curl_sockaddr *to){
+    int s=to->family==AF_INET?openSocket(*reinterpret_cast<sockaddr_in*>(&to->addr)):-1;
+    return s<0?CURL_SOCKET_BAD:s;
+}
+static int alreadyConnected(void*,curl_socket_t,curlsocktype){return CURL_SOCKOPT_ALREADY_CONNECTED;}
 void curl_apply_tls(void *handle) {
     CURL *h=static_cast<CURL*>(handle);
     curl_easy_setopt(h,CURLOPT_USERAGENT,USER_AGENT);
@@ -182,7 +241,10 @@ void curl_apply_tls(void *handle) {
     curl_easy_setopt(h,CURLOPT_SSL_VERIFYPEER,1L);
     curl_easy_setopt(h,CURLOPT_SSL_VERIFYHOST,2L);
     curl_easy_setopt(h,CURLOPT_SSLVERSION,CURL_SSLVERSION_TLSv1_2);
-    curl_easy_setopt(h,CURLOPT_CONNECTTIMEOUT,12L);
+    // The socket comes connected: twelve seconds at most for that, then the handshake.
+    curl_easy_setopt(h,CURLOPT_OPENSOCKETFUNCTION,openForCurl);
+    curl_easy_setopt(h,CURLOPT_SOCKOPTFUNCTION,alreadyConnected);
+    curl_easy_setopt(h,CURLOPT_CONNECTTIMEOUT,20L);
     curl_easy_setopt(h,CURLOPT_TIMEOUT,30L);
     curl_easy_setopt(h,CURLOPT_NOSIGNAL,1L);
 }

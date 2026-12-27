@@ -191,8 +191,10 @@ bool Ui::step(const Pad &pad,float dt){
     if(washed<1){washed=std::min(1.f,washed+dt/.3f);moving=true;}
     // One message at a time, over the list.
     alert=true;std::string text=status==3&&!browser.rows.empty()?browser.error:"";
+    if(int trouble=status==3?runtime.trouble.load():0){alert=false;text=trouble==Runtime::NoWifi?"Wi-Fi lost. Joining it again.":"Spotify does not answer. Trying again.";}
     if(text.empty()&&browser.sorting){alert=false;text="Reading titles to sort: "+std::to_string(browser.sortReady)+" of "+std::to_string(browser.rows.size());}
     if(text.empty()&&status==3&&!runtime.credentialsSaved)text="Your account was not saved: free some memory stick space.";
+    if(text.empty()&&status==3&&runtime.wifiSaving)text="If songs stop, turn off WLAN Power Save on the PSP.";
     if(text!=notice){if(text.empty()||alert||notice.empty())noticeAge=0;notice=text;moving=true;}
     noticeAge+=dt;
     if(status>=0&&(status<3||buffering()||browser.busy)){angle+=dt*5;if(angle>6.2832f)angle-=6.2832f;moving=true;}

@@ -26,6 +26,9 @@
 static std::atomic<bool> failNextWrite{false};
 void spotivita_fail_next_write() { failNextWrite = true; }
 
+// Sockets.cpp: name, several attempts, then a socket that blocks.
+int spotipsp_connect(const char *host, int port);
+
 PlainConnection::PlainConnection()
 {
 	this->apSock = -1;
@@ -40,15 +43,8 @@ void PlainConnection::connectToAp(std::string apAddress)
 {
     std::string host = apAddress.substr(0, apAddress.find(':'));
     int port = std::stoi(apAddress.substr(apAddress.find(':') + 1));
-    hostent *entry = gethostbyname(host.c_str());
-    if (!entry || !entry->h_addr) throw std::runtime_error("AP DNS failed");
-    sockaddr_in addr{};
-    addr.sin_family = AF_INET; addr.sin_port = htons(port);
-    memcpy(&addr.sin_addr, entry->h_addr, 4);
-    apSock = socket(AF_INET, SOCK_STREAM, 0);
-    if (apSock < 0 || connect(apSock, (sockaddr *)&addr, sizeof(addr)) < 0) {
-        closeSocket(); throw std::runtime_error("AP connection failed");
-    }
+    apSock = spotipsp_connect(host.c_str(), port);
+    if (apSock < 0) throw std::runtime_error("AP connection failed");
     // PSP socket timeouts are a 32-bit count of microseconds, not timeval.
     int timeout=3000000;
     setsockopt(apSock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));

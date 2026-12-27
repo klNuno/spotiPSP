@@ -169,12 +169,14 @@ void MercuryManager::reconnect()
     }
     this->lastRequestAt = 0;
     this->audioChunkManager->failAllChunks();
-    while (isRunning)
+    // Handshakes: the decoder and the screen go first until the link is back.
+    setTaskPriority(TaskPriority::Network);
+    for (int failures = 0; isRunning; failures++)
     {
         CSPOT_LOG(debug, "Trying to reconnect...");
         try
         {
-            if (connectNetwork) connectNetwork();
+            if (connectNetwork) connectNetwork(failures > 0 && failures % 2 == 0);
             auto fresh = std::make_unique<Session>();
             fresh->connectWithRandomAp();
             // A refusal is no link: taken for one, it was lost at once and asked
@@ -190,6 +192,7 @@ void MercuryManager::reconnect()
                 connected = true;
             }
             linked.notify_all();
+            setTaskPriority(TaskPriority::Receive);
             CSPOT_LOG(debug, "Reconnected successfuly :)");
             return;
         }
@@ -199,6 +202,7 @@ void MercuryManager::reconnect()
             usleep(RECONNECTION_RETRY_MS * 1000);
         }
     }
+    setTaskPriority(TaskPriority::Receive);
 }
 
 bool MercuryManager::dropLink(bool writeOnly)

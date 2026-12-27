@@ -16,7 +16,14 @@ int spclient_get(const char *url, const std::string &bearer, uint8_t **out,
     const std::string *body = nullptr, const char *contentType = nullptr);
 int image_get(const char *url, uint8_t **out);
 // Joins the Wi-Fi of the first saved connection unless it already has it.
-bool init_network();
+// `again`: leaves it first, for a connection through which nothing comes.
+bool init_network(bool again = false);
+// What the firmware said of the Wi-Fi since the last call, in the log.
+void logWifi();
+// Signal, memory of the stack and processor time, for the log.
+std::string wifiReport();
+// The PSP's own "WLAN Power Save" setting.
+bool wifiSaving();
 bool network_up();
 void logLine(const char *format, ...);
 // Writes buffered log lines now; called before exit.

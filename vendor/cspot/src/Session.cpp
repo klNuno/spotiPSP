@@ -1,6 +1,8 @@
 #include "Session.h"
 #include "MercuryManager.h"
 #include "Logger.h"
+#include <mutex>
+#include <string>
 
 using random_bytes_engine = std::independent_bits_engine<std::default_random_engine, CHAR_BIT, uint8_t>;
 
@@ -30,12 +32,22 @@ void Session::connect(std::unique_ptr<PlainConnection> connection)
     this->processAPHelloResponse(helloPacket);
 }
 
+// The access point of the last login. Once, before asking for a list again:
+// that takes a TLS connection, on a network that may barely answer.
+static std::mutex lastAccessPointMutex;
+static std::string lastAccessPoint;
+std::string spotivita_ap_override();
+
 void Session::connectWithRandomAp()
 {
-    auto apResolver = std::make_unique<ApResolve>();
     this->conn = std::make_unique<PlainConnection>();
-
-    auto apAddr = apResolver->fetchFirstApAddress();
+    std::string apAddr;
+    {
+        std::lock_guard<std::mutex> guard(lastAccessPointMutex);
+        apAddr.swap(lastAccessPoint);
+    }
+    if (apAddr.empty() || !spotivita_ap_override().empty()) apAddr = std::make_unique<ApResolve>()->fetchFirstApAddress();
+    accessPoint = apAddr;
     CSPOT_LOG(debug, "Connecting with AP <%s>", apAddr.c_str());
     this->conn->connectToAp(apAddr);
     auto helloPacket = this->sendClientHelloRequest();
@@ -79,6 +91,10 @@ std::vector<uint8_t> Session::authenticate(std::shared_ptr<LoginBlob> blob)
     case AUTH_SUCCESSFUL_COMMAND:
     {
         CSPOT_LOG(debug, "Authorization successful");
+        {
+            std::lock_guard<std::mutex> guard(lastAccessPointMutex);
+            lastAccessPoint = accessPoint;
+        }
 
         // @TODO store the reusable credentials
         // PBWrapper<APWelcome>  welcomePacket(packet->data)

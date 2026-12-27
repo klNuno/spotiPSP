@@ -156,6 +156,7 @@ void *Runtime::run(void *arg){
         while(r.loginRequest.exchange(LoginAction::None)!=LoginAction::Retry)sceKernelDelayThread(50000);
         r.status=saved?SavedAccount:0;
     }
+    r.wifiSaving=::wifiSaving();
     curl_global_init(CURL_GLOBAL_DEFAULT);
     // Another account can be asked for while the Wi-Fi connects, which takes
     // longer than this: no wait is added.
@@ -203,7 +204,7 @@ void *Runtime::run(void *arg){
     r.credentialsSaved=files->writeFile("authBlob.json",blob->toJson());
     logLine("credentials saved=%d",r.credentialsSaved.load());
     auto mercury=std::make_shared<MercuryManager>(std::move(session));
-    mercury->networkUp=network_up;mercury->connectNetwork=[]{init_network();};
+    mercury->networkUp=network_up;mercury->connectNetwork=[](bool again){init_network(again);};
     mercury->startTask();
     while(!mercury->isRunning)sceKernelDelayThread(10000);
     auto drainMercury=[&]{
@@ -265,7 +266,13 @@ void *Runtime::run(void *arg){
     logLine("cspot ready");
     r.net.start();r.connect.start();r.status=3;
     setTaskPriority(TaskPriority::Control);
+    uint64_t looked=0,well=nowMicros();
     for(;;){
+        if(uint64_t now=nowMicros();now-looked>500000){
+            looked=now;int trouble=!network_up()?NoWifi:!mercury->isConnected()?NoSpotify:None;
+            if(!trouble)well=now;
+            r.trouble=now-well>2000000?trouble:None;
+        }
         try{
             std::deque<std::function<void(SpircController&)>> cmds;
             {std::lock_guard<std::mutex> g(r.commandsMutex);cmds.swap(r.commands);}

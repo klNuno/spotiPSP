@@ -19,7 +19,7 @@ struct Server {
     static inline std::condition_variable changed;
     static inline std::deque<Packet> sent, answers;
     static inline bool dead = false, away = false;
-    static inline int logins = 0, refusals = 0;   // refusals: logins to turn down
+    static inline int logins = 0, refusals = 0, unreachable = 0;   // logins to turn down, connections that fail
     template <class F> static void change(F f) { { std::lock_guard<std::mutex> g(mutex); f(); } changed.notify_all(); }
 };
 struct PlainConnection { std::function<bool()> timeoutHandler; int apSock = -1; };
@@ -43,6 +43,7 @@ struct Session {
     void connectWithRandomAp() {
         std::unique_lock<std::mutex> g(Server::mutex);
         Server::changed.wait(g, [] { return !Server::away; });
+        if (Server::unreachable > 0) { Server::unreachable--; throw std::runtime_error("no connection"); }
         Server::dead = false;
     }
     // Empty when Spotify turns the login down, as the real one.
