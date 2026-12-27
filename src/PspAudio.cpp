@@ -81,7 +81,7 @@ void *PspAudio::run(void *arg){
             if(generation!=s.generation){generation=s.generation;started=false;starved=false;}
             bool ending=s.ending;
             if(s.cut){s.cut=false;started=false;starved=false;}
-            else if(!started && s.used>=(ending?Block:Start)){started=true;starved=false;}
+            else if(!started && s.used>=(ending?Block:starved?Restart:Start)){started=true;starved=false;}
             if(started && s.used>=Block){
                 size_t a=std::min(Block,Capacity-s.readAt);
                 memcpy(raw,s.ring.data()+s.readAt,a);memcpy(raw+a,s.ring.data(),Block-a);
@@ -100,6 +100,6 @@ void *PspAudio::run(void *arg){
         int r=sceAudioOutputBlocking(ch,s.gain,raw);
         if(r<0){logLine("audio output error=%08x",r);sceKernelDelayThread(10000);continue;}
         next^=1;
-        if(real){if(s.blocks++==0)spotipsp_diagnostic("first PCM output");s.bytes+=Block;for(size_t i=0;i<Block;i++)if(raw[i]){s.nonzeroBlocks++;break;}}
+        if(real){s.soundedIn=generation;if(s.blocks++==0)spotipsp_diagnostic("first PCM output");s.bytes+=Block;for(size_t i=0;i<Block;i++)if(raw[i]){s.nonzeroBlocks++;break;}}
     }
 }

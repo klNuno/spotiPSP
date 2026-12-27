@@ -33,11 +33,11 @@ int sceAudioOutputBlocking(int,int,void *data){
     outputs++;
     if(real){
         realOutputs++;
-        if(gaps)check(gaps>=2,"Starved stream resumed on a single block instead of rebuffering");
+        if(gaps)check(gaps>=3,"Starved stream resumed with a third of a second: the next hole is right behind");
         if(realOutputs==17)throw Finished{};
     }else{
         gaps++;
-        std::vector<uint8_t> refill(gaps==1?4096:61440,1);
+        std::vector<uint8_t> refill(gaps==1?4096:gaps==2?61440:PspAudio::Restart-65536,1);
         sink->feedPCMFrames(refill.data(),refill.size());
     }
     check(outputs<25,"Rebuffered stream never resumed");
@@ -48,9 +48,11 @@ int main(){
     std::vector<uint8_t> initial(65536,1);
     audio.feedPCMFrames(initial.data(),initial.size());audio.setPaused(false);
     try{worker(argument);}catch(const Finished&){}
-    check(realOutputs==17&&gaps==2,"Buffering must resume after a complete refill");
-    check(audio.rebufferings==1&&audio.underruns==2,"Rebuffer diagnostics must count the episode and silent output blocks");
+    check(realOutputs==17&&gaps==3,"Buffering must resume after a complete refill");
+    check(audio.rebufferings==1&&audio.underruns==3,"Rebuffer diagnostics must count the episode and silent output blocks");
+    check(audio.sounded(),"music came out");
     audio.flush();
+    check(!audio.sounded(),"none since the skip");
     std::vector<uint8_t> full(PspAudio::Capacity,1),block(4096,1);
     audio.feedPCMFrames(full.data(),full.size());
     check(decoderPriority==0x24,"A full buffer must let the interface pass in front of the decoder");

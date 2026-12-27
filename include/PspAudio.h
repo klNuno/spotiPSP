@@ -10,6 +10,9 @@ public:
     // the output, enough to ride out a Wi-Fi stall or a list being parsed.
     static constexpr size_t Capacity=512*1024;
     static constexpr size_t Start=64*1024;
+    // After a gap. With as little as at the start of a song a weak Wi-Fi gave
+    // half a second of music, a hole, half a second more.
+    static constexpr size_t Restart=256*1024;
     static constexpr size_t Frames=1024, Block=Frames*4;
 private:
     std::array<uint8_t,Capacity> ring{};
@@ -21,6 +24,7 @@ private:
     std::atomic<int> gain{0x8000};
     std::atomic<uint32_t> fed{0},heard{0};      // bytes, wrapping
     std::atomic<bool> ending{false};
+    std::atomic<unsigned> soundedIn{~0u};       // the generation of the last block with music
     bool cut=false;                             // sound was taken out: fade before the rest
     // Filling three seconds takes the CPU about half a second at 320 kbit/s.
     // With Comfort buffered the decoder yields to the interface; under Low it
@@ -49,5 +53,7 @@ public:
     // listener has got there.
     uint32_t mark() const {return fed;}
     bool reached(uint32_t mark) const {return int32_t(mark-heard)<int32_t(Block);}
+    // Whether any music came out since the last flush.
+    bool sounded() const {return soundedIn==generation;}
     size_t buffered(){std::lock_guard<std::mutex> g(mutex);return used;}
 };
