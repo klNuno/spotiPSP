@@ -81,7 +81,7 @@ typedef struct{
   int   ampdB;
 
   int   numbooks; /* <= 16 */
-  char  books[16];
+  unsigned char  books[16];
 
 } vorbis_info_floor0;
 
@@ -143,8 +143,8 @@ typedef struct coupling_step{
 } coupling_step;
 
 typedef struct submap{
-  char floor;
-  char residue;
+  unsigned char floor;
+  unsigned char residue;
 } submap;
 
 typedef struct vorbis_info_mapping{

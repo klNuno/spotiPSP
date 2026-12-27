@@ -49,15 +49,18 @@ vorbis_dsp_state *vorbis_dsp_create(vorbis_info *vi){
   vorbis_dsp_state *v=_ogg_calloc(1,sizeof(*v));
   codec_setup_info *ci=(codec_setup_info *)vi->codec_setup;
 
+  if(!v)return NULL;
   v->vi=vi;
   
-  v->work=(ogg_int32_t **)_ogg_malloc(vi->channels*sizeof(*v->work));
-  v->mdctright=(ogg_int32_t **)_ogg_malloc(vi->channels*sizeof(*v->mdctright));
+  v->work=(ogg_int32_t **)_ogg_calloc(vi->channels,sizeof(*v->work));
+  v->mdctright=(ogg_int32_t **)_ogg_calloc(vi->channels,sizeof(*v->mdctright));
+  if(!v->work || !v->mdctright)goto err_out;
   for(i=0;i<vi->channels;i++){
     v->work[i]=(ogg_int32_t *)_ogg_calloc(1,(ci->blocksizes[1]>>1)*
 					  sizeof(*v->work[i]));
     v->mdctright[i]=(ogg_int32_t *)_ogg_calloc(1,(ci->blocksizes[1]>>2)*
 					       sizeof(*v->mdctright[i]));
+    if(!v->work[i] || !v->mdctright[i])goto err_out;
   }
 
   v->lW=0; /* previous window size */
@@ -65,6 +68,10 @@ vorbis_dsp_state *vorbis_dsp_create(vorbis_info *vi){
 
   vorbis_dsp_restart(v);
   return v;
+
+ err_out:
+  vorbis_dsp_destroy(v);
+  return NULL;
 }
 
 void vorbis_dsp_destroy(vorbis_dsp_state *v){
@@ -147,6 +154,7 @@ long vorbis_packet_blocksize(vorbis_info *vi,ogg_packet *op){
   int modebits=0;
   int v=ci->modes;
  
+  if(!op->packet)return(OV_EBADPACKET); /* an empty one */
   oggpack_readinit(&opb,op->packet);
 
   /* Check the packet type */
@@ -177,11 +185,19 @@ static int ilog(ogg_uint32_t v){
   return(ret);
 }
 
+/* What to take off a block that passes its place in the sound: the place comes
+   from the file, and never takes more than there is. */
+static int beyond(const vorbis_dsp_state *vd,ogg_int64_t count,ogg_int64_t place){
+  int all=vd->out_end-vd->out_begin;
+  return place<count-all?all:(int)(count-place);
+}
+
 int vorbis_dsp_synthesis(vorbis_dsp_state *vd,ogg_packet *op,int decodep){
   vorbis_info          *vi=vd->vi;
   codec_setup_info     *ci=(codec_setup_info *)vi->codec_setup;
   int                   mode,i;
 
+  if(!op->packet)return OV_EBADPACKET; /* an empty one */
   oggpack_readinit(&vd->opb,op->packet);
 
   /* Check the packet type */
@@ -263,12 +279,10 @@ int vorbis_dsp_synthesis(vorbis_dsp_state *vd,ogg_packet *op,int decodep){
 	  /* granulepos could be -1 due to a seek, but that would result
 	     in a long coun t, not short count */
 	  
-	  vd->out_end-=vd->sample_count-vd->granulepos;
+	  vd->out_end-=beyond(vd,vd->sample_count,vd->granulepos);
 	}else{
 	  /* trim the beginning */
-	  vd->out_begin+=vd->sample_count-vd->granulepos;
-	  if(vd->out_begin>vd->out_end)
-	    vd->out_begin=vd->out_end;
+	  vd->out_begin+=beyond(vd,vd->sample_count,vd->granulepos);
 	}
 	
       }
@@ -280,13 +294,10 @@ int vorbis_dsp_synthesis(vorbis_dsp_state *vd,ogg_packet *op,int decodep){
     if(op->granulepos!=-1 && vd->granulepos!=op->granulepos){
       
       if(vd->granulepos>op->granulepos){
-	long extra=vd->granulepos-op->granulepos;
-	
-	if(extra)
-	  if(op->e_o_s){
-	    /* partial last frame.  Strip the extra samples off */
-	    vd->out_end-=extra;
-	  } /* else {Shouldn't happen *unless* the bitstream is out of
+	if(op->e_o_s){
+	  /* partial last frame.  Strip the extra samples off */
+	  vd->out_end-=beyond(vd,vd->granulepos,op->granulepos);
+	} /* else {Shouldn't happen *unless* the bitstream is out of
 	       spec.  Either way, believe the bitstream } */
       } /* else {Shouldn't happen *unless* the bitstream is out of
 	   spec.  Either way, believe the bitstream } */

@@ -54,9 +54,10 @@ static int ilog(unsigned int v){
   return(ret);
 }
 
-static void vorbis_mergesort(char *index,ogg_uint16_t *vals,ogg_uint16_t n){
+static int vorbis_mergesort(char *index,ogg_uint16_t *vals,ogg_uint16_t n){
   ogg_uint16_t i,j;
   char *temp,*A=index,*B=_ogg_malloc(n*sizeof(*B));
+  if(!B)return -1;
 
   for(i=1;i<n;i<<=1){
     for(j=0;j+i<n;){
@@ -82,6 +83,7 @@ static void vorbis_mergesort(char *index,ogg_uint16_t *vals,ogg_uint16_t n){
     _ogg_free(A);
   }else
     _ogg_free(B);
+  return 0;
 }
 
 
@@ -90,18 +92,22 @@ vorbis_info_floor *floor1_info_unpack (vorbis_info *vi,oggpack_buffer *opb){
   int j,k,count=0,maxclass=-1,rangebits;
   
   vorbis_info_floor1 *info=(vorbis_info_floor1 *)_ogg_calloc(1,sizeof(*info));
+  if(!info)return(NULL);
   /* read partitions */
   info->partitions=oggpack_read(opb,5); /* only 0 to 31 legal */
   info->partitionclass=
-    (char *)_ogg_malloc(info->partitions*sizeof(*info->partitionclass));
+    (char *)_ogg_malloc(info->partitions*sizeof(*info->partitionclass)+1);
+  if(!info->partitionclass)goto err_out;
   for(j=0;j<info->partitions;j++){
     info->partitionclass[j]=oggpack_read(opb,4); /* only 0 to 15 legal */
     if(maxclass<info->partitionclass[j])maxclass=info->partitionclass[j];
   }
+  if(oggpack_eop(opb))goto err_out; /* a class of -1 is outside the list */
 
   /* read partition classes */
   info->class=
-    (floor1class *)_ogg_malloc((maxclass+1)*sizeof(*info->class));
+    (floor1class *)_ogg_malloc((maxclass+2)*sizeof(*info->class));
+  if(!info->class)goto err_out;
   for(j=0;j<maxclass+1;j++){
     info->class[j].class_dim=oggpack_read(opb,3)+1; /* 1 to 8 */
     info->class[j].class_subs=oggpack_read(opb,2); /* 0,1,2,3 bits */
@@ -121,6 +127,7 @@ vorbis_info_floor *floor1_info_unpack (vorbis_info *vi,oggpack_buffer *opb){
   /* read the post list */
   info->mult=oggpack_read(opb,2)+1;     /* only 1,2,3,4 legal now */ 
   rangebits=oggpack_read(opb,4);
+  if(rangebits<0)goto err_out;
 
   for(j=0,k=0;j<info->partitions;j++)
     count+=info->class[info->partitionclass[j]].class_dim; 
@@ -129,9 +136,11 @@ vorbis_info_floor *floor1_info_unpack (vorbis_info *vi,oggpack_buffer *opb){
   info->forward_index=
     (char *)_ogg_malloc((count+2)*sizeof(*info->forward_index));
   info->loneighbor=
-    (char *)_ogg_malloc(count*sizeof(*info->loneighbor));
+    (char *)_ogg_malloc((count+1)*sizeof(*info->loneighbor));
   info->hineighbor=
-    (char *)_ogg_malloc(count*sizeof(*info->hineighbor));
+    (char *)_ogg_malloc((count+1)*sizeof(*info->hineighbor));
+  if(!info->postlist || !info->forward_index ||
+     !info->loneighbor || !info->hineighbor)goto err_out;
 
   count=0;
   for(j=0,k=0;j<info->partitions;j++){
@@ -149,7 +158,7 @@ vorbis_info_floor *floor1_info_unpack (vorbis_info *vi,oggpack_buffer *opb){
 
   /* also store a sorted position index */
   for(j=0;j<info->posts;j++)info->forward_index[j]=j;
-  vorbis_mergesort(info->forward_index,info->postlist,info->posts);
+  if(vorbis_mergesort(info->forward_index,info->postlist,info->posts))goto err_out;
   
   /* discover our neighbors for decode where we don't use fit flags
      (that would push the neighbors outward) */

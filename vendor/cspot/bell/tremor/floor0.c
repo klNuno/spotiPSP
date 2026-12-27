@@ -349,6 +349,7 @@ vorbis_info_floor *floor0_info_unpack (vorbis_info *vi,oggpack_buffer *opb){
   int j;
 
   vorbis_info_floor0 *info=(vorbis_info_floor0 *)_ogg_malloc(sizeof(*info));
+  if(!info)return(NULL);
   info->order=oggpack_read(opb,8);
   info->rate=oggpack_read(opb,16);
   info->barkmap=oggpack_read(opb,16);
@@ -356,8 +357,10 @@ vorbis_info_floor *floor0_info_unpack (vorbis_info *vi,oggpack_buffer *opb){
   info->ampdB=oggpack_read(opb,8);
   info->numbooks=oggpack_read(opb,4)+1;
   
-  if(info->order<1)goto err_out;
-  if(info->rate<1)goto err_out;
+  if(info->order<2)goto err_out; /* the curve reads two */
+  if(info->rate<2)goto err_out;  /* and divides by half of it, */
+  if(info->rate>>1>=barklook[53])goto err_out; /* inside its table */
+  if(info->ampbits>31)goto err_out;
   if(info->barkmap<1)goto err_out;
     
   for(j=0;j<info->numbooks;j++){
