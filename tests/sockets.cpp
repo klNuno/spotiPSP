@@ -76,7 +76,7 @@ int main() {
     check(resolveName("127.0.0.9", a) && ntohl(a.s_addr) == 0x7f000009 && lookups == 0, "an address needs no lookup");
     check(resolveName("a1", a) && resolveName("a1", a) && ntohl(a.s_addr) == 0x7f000001 && lookups == 1, "a name is asked for once");
     s = spotipsp_connect("a1", ntohs(at.sin_port));
-    check(s >= 0 && !(fcntl(s, F_GETFL, 0) & O_NONBLOCK), "cspot gets a socket that blocks"); close(s);
+    check(s >= 0 && fcntl(s, F_GETFL, 0) & O_NONBLOCK, "cspot too gets a socket that does not block"); close(s);
     lost = 4; check(spotipsp_connect("a1", ntohs(at.sin_port)) < 0, "no connection"); lost = 0;
     lookups = 0; deafNames = true;
     check(resolveName("a1", a) && lookups == 1 && ntohl(a.s_addr) == 0x7f000001, "after that the name is asked for again, its old address used if nobody answers");

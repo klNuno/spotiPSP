@@ -288,18 +288,30 @@ void MercuryManager::stop() {
     CSPOT_LOG(debug, "mercury stopped");
 }
 
-void MercuryManager::updateQueue() {
-    if (queueSemaphore->twait() == 0) {
+void MercuryManager::wake() {
+    queueSemaphore->give();
+}
+
+bool MercuryManager::flush() {
+    std::lock_guard<std::mutex> guard(sessionMutex);
+    return !connected || this->session->shanConn->conn->flush();
+}
+
+// One packet each time, and the loop around it slept: an answer that came
+// behind a few others took a tenth of a second to be read.
+void MercuryManager::updateQueue(long waitMs) {
+    queueSemaphore->twait(waitMs);
+    for (;;) {
         std::unique_ptr<Packet> packet;
         {
             std::lock_guard<std::mutex> guard(queueMutex);
-            if (queue.empty()) return;
+            if (queue.empty()) break;
             packet = std::move(this->queue[0]);
             this->queue.erase(this->queue.begin());
         }
         {
             if(packet == nullptr){
-                return;
+                continue;
             }
             CSPOT_LOG(debug, "Received packet with code %d of length %d", packet->command, packet->data.size());
             switch (static_cast<MercuryType>(packet->command))
@@ -383,6 +395,7 @@ void MercuryManager::updateQueue() {
             }
         }
     }
+    flush();
 }
 
 void MercuryManager::handleQueue()

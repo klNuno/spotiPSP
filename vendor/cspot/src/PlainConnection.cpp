@@ -18,15 +18,19 @@
 // A packet bigger than this is a desynced stream, not a real packet.
 #define MAX_PACKET_SIZE (4 * 1024 * 1024)
 // Without a timeout handler (handshake, login), give up after this many
-// socket timeouts of 3 s.
+// waits of 3 s.
 #define MAX_BARE_TIMEOUTS 5
+#define READ_WAIT_MS 3000
+// What a link that takes nothing may hold before it counts as dead: a dozen
+// queues of a hundred songs.
+#define MAX_LEFT (128 * 1024)
 
 // Spotivita devkit ("netdrop write"): the next write fails, as a send on a
 // dead Wi-Fi link does.
 static std::atomic<bool> failNextWrite{false};
 void spotivita_fail_next_write() { failNextWrite = true; }
 
-// Sockets.cpp: name, several attempts, then a socket that blocks.
+// Sockets.cpp: name, several attempts, and a socket that never blocks.
 int spotipsp_connect(const char *host, int port);
 
 PlainConnection::PlainConnection()
@@ -45,10 +49,6 @@ void PlainConnection::connectToAp(std::string apAddress)
     int port = std::stoi(apAddress.substr(apAddress.find(':') + 1));
     apSock = spotipsp_connect(host.c_str(), port);
     if (apSock < 0) throw std::runtime_error("AP connection failed");
-    // PSP socket timeouts are a 32-bit count of microseconds, not timeval.
-    int timeout=3000000;
-    setsockopt(apSock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    setsockopt(apSock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
     int flag = 1;
     setsockopt(apSock, IPPROTO_TCP, TCP_NODELAY, &flag, sizeof(flag));
     CSPOT_LOG(debug, "Connected to spotify server");
@@ -103,6 +103,7 @@ std::vector<uint8_t> PlainConnection::readBlock(size_t size)
     size_t idx = 0;
     int retries = 0;
     int bareTimeouts = 0;
+    int waited = 0;
 
     while (idx < size)
     {
@@ -110,9 +111,14 @@ std::vector<uint8_t> PlainConnection::readBlock(size_t size)
         {
             throw std::runtime_error("Reconnection required");
         }
-        fd_set ready;FD_ZERO(&ready);FD_SET(apSock,&ready);timeval wait{3,0};
+        int most=hasLeft&&!flush()?50:READ_WAIT_MS;
+        fd_set ready;FD_ZERO(&ready);FD_SET(apSock,&ready);timeval wait{most/1000,most%1000*1000};
         int selected=select(apSock+1,&ready,nullptr,nullptr,&wait);
-        if(selected==0){if(timedOut(timeoutHandler,bareTimeouts))throw std::runtime_error("Read timeout");continue;}
+        if(selected==0){
+            if((waited+=most)<READ_WAIT_MS)continue;
+            waited=0;if(timedOut(timeoutHandler,bareTimeouts))throw std::runtime_error("Read timeout");
+            continue;
+        }
         if(selected<0){if(errno==EINTR)continue;throw std::runtime_error("Socket select failed");}
         ssize_t n = recv(this->apSock, &buf[idx], size - idx, 0);
         if (n > 0)
@@ -142,51 +148,65 @@ std::vector<uint8_t> PlainConnection::readBlock(size_t size)
     return buf;
 }
 
+// Upstream waited here, 64 bytes at a time, on the thread that answers the
+// buttons: while the Wi-Fi stalled each press held the next ones back.
 size_t PlainConnection::writeBlock(const std::vector<uint8_t> &data)
 {
-    size_t idx = 0;
-    int retries = 0;
-    int bareTimeouts = 0;
-
+    std::lock_guard<std::mutex> guard(outMutex);
     if (failNextWrite.exchange(false))
     {
         throw std::runtime_error("Error in write (devkit)");
     }
-    while (idx < data.size())
+    if (left.size() + data.size() > MAX_LEFT)
+    {
+        throw std::runtime_error("Nothing goes out any more");
+    }
+    // In order: behind what is left from before.
+    size_t sent = left.empty() ? push(data.data(), data.size()) : 0;
+    left.insert(left.end(), data.begin() + sent, data.end());
+    hasLeft = !left.empty();
+    return data.size();
+}
+
+bool PlainConnection::flush()
+{
+    if (!hasLeft) return true;
+    std::lock_guard<std::mutex> guard(outMutex);
+    try
+    {
+        left.erase(left.begin(), left.begin() + push(left.data(), left.size()));
+    }
+    catch (const std::exception &)
+    {
+        left.clear();
+        if (this->apSock >= 0) shutdown(this->apSock, SHUT_RDWR);
+    }
+    hasLeft = !left.empty();
+    return !hasLeft;
+}
+
+// What the network takes right now.
+size_t PlainConnection::push(const uint8_t *data, size_t size)
+{
+    size_t idx = 0;
+    while (idx < size)
     {
         if (this->apSock < 0)
         {
             throw std::runtime_error("Reconnection required");
         }
-        ssize_t n = send(this->apSock, &data[idx], data.size() - idx, 0);
+        ssize_t n = send(this->apSock, data + idx, size - idx, 0);
         if (n > 0)
         {
             idx += static_cast<size_t>(n);
             continue;
         }
-        if (n == 0)
-        {
-            usleep(100 * 1000);   // nothing sent and no error: do not spin
-        }
-        switch (n == 0 ? EAGAIN : errno)
-        {
-        case EAGAIN:
-        case ETIMEDOUT:
-            if (timedOut(timeoutHandler, bareTimeouts))
-            {
-                throw std::runtime_error("Reconnection required");
-            }
-            break;
-        case EINTR:
-            break;
-        default:
-            CSPOT_LOG(error, "send failed, errno %d", errno);
-            if (retries++ > 4) throw std::runtime_error("Error in write");
-            usleep(100 * 1000);
-        }
+        if (n == 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == ETIMEDOUT || errno == ENOBUFS) break;
+        if (errno == EINTR) continue;
+        CSPOT_LOG(error, "send failed, errno %d", errno);
+        throw std::runtime_error("Error in write");
     }
-
-    return data.size();
+    return idx;
 }
 
 void PlainConnection::closeSocket()

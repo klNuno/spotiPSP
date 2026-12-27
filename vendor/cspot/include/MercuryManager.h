@@ -114,7 +114,11 @@ public:
   uint64_t execute(MercuryType method, std::string uri, mercuryCallback &callback, mercuryCallback &subscription);
   uint64_t execute(MercuryType method, std::string uri, mercuryCallback &callback, mercuryParts &payload);
   uint64_t execute(MercuryType method, std::string uri, mercuryCallback &callback);
-  void updateQueue();
+  // Waits this long for a packet, a wake() or neither, then handles all that came.
+  void updateQueue(long waitMs = 10);
+  void wake();
+  // True when nothing waits to be sent. Never waits.
+  bool flush();
   void stop();
   void handleQueue();
   void requestAudioKey(std::vector<uint8_t> trackId, std::vector<uint8_t> fileId, audioKeyCallback &audioCallback, const void *owner = nullptr);

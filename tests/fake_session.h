@@ -22,7 +22,7 @@ struct Server {
     static inline int logins = 0, refusals = 0, unreachable = 0;   // logins to turn down, connections that fail
     template <class F> static void change(F f) { { std::lock_guard<std::mutex> g(mutex); f(); } changed.notify_all(); }
 };
-struct PlainConnection { std::function<bool()> timeoutHandler; int apSock = -1; };
+struct PlainConnection { std::function<bool()> timeoutHandler; int apSock = -1; bool flush() { return true; } };
 struct ShannonConnection {
     std::shared_ptr<PlainConnection> conn = std::make_shared<PlainConnection>();
     static inline std::function<bool()> *timeout = nullptr;   // of the running link

@@ -86,13 +86,11 @@ int openSocket(const sockaddr_in &to){
     logLine("no connection after %u ms",unsigned((nowMicros()-began)/1000));
     doubt(to.sin_addr);return -1;
 }
-// For cspot. Its reads and writes block.
+// For cspot, which waits by itself: a write must never hold the buttons.
 int spotipsp_connect(const char *host,int port){
     sockaddr_in to{};to.sin_family=AF_INET;to.sin_port=htons(port);
     if(!resolveName(host,to.sin_addr))return -1;
-    int s=openSocket(to);
-    if(s>=0)fcntl(s,F_SETFL,fcntl(s,F_GETFL,0)&~O_NONBLOCK);
-    return s;
+    return openSocket(to);
 }
 
 extern "C" {
