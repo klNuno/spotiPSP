@@ -54,16 +54,19 @@ static std::string keyboard(){
     return result;
 }
 
-static Ui::Pad readPad(unsigned &previous){
+// Presses since the last call, even released since: a frame that takes long,
+// while a list is read, used to lose them.
+static unsigned takePresses(){SceCtrlLatch latch{};sceCtrlReadLatch(&latch);return latch.uiMake&0xffff;}
+static Ui::Pad readPad(){
     SceCtrlData raw{};sceCtrlPeekBufferPositive(&raw,1);
     // The top bits report switches (WLAN, disc, memory stick), not buttons.
-    Ui::Pad pad;pad.held=(raw.Buttons&0xffff);pad.pressed=pad.held&~previous;pad.stick=int(raw.Ly)-128;previous=pad.held;
+    Ui::Pad pad;pad.held=(raw.Buttons&0xffff);pad.pressed=takePresses();pad.stick=int(raw.Ly)-128;
 #ifdef SPOTIPSP_DEVKIT
     pad.pressed|=Devkit::takeButtons();
 #endif
     return pad;
 }
-static void hardwareTest(){HardwareTest::run();}
+static void hardwareTest(){HardwareTest::run();takePresses();}
 
 int main(){
     start_pthread(exitThread,nullptr,32*1024);
@@ -72,16 +75,17 @@ int main(){
     sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     u64 clock=0;sceRtcGetCurrentTick(&clock);srand(unsigned(clock));   // for shuffle
     Draw::init();art.init();
-    ui.keyboard=keyboard;ui.hardwareTest=hardwareTest;
+    ui.keyboard=[]{auto words=keyboard();takePresses();return words;};ui.hardwareTest=hardwareTest;
     // Started with R held: no account, no Wi-Fi.
     SceCtrlData first{};sceCtrlPeekBufferPositive(&first,1);
-    if(first.Buttons&PSP_CTRL_RTRIGGER)HardwareTest::run();
+    if(first.Buttons&PSP_CTRL_RTRIGGER)hardwareTest();
+    takePresses();
     bool opened=false;
 #ifdef SPOTIPSP_DEVKIT
     Devkit::fetch();opened=Devkit::demo(runtime,browser,ui);
 #endif
     if(!opened)runtime.start();
-    unsigned held=0,seen=0;uint64_t before=nowMicros(),built=0,reported=0;std::string cover;
+    unsigned seen=0;uint64_t before=nowMicros(),built=0,reported=0;std::string cover;
     for(;;){
         uint64_t now=nowMicros();float dt=std::min(.05f,float(now-before)/1e6f);before=now;
         bool changed=runtime.net.drainResults();
@@ -89,7 +93,7 @@ int main(){
         browser.continueSort();
         changed|=runtime.followSound();
         if(runtime.queueEnded.exchange(false))browser.continueQueue();
-        changed|=ui.step(readPad(held),dt);
+        changed|=ui.step(readPad(),dt);
         changed|=art.step(dt)|SystemFont::waiting();
         // Without an event the screen is looked at again four times a second:
         // enough for the clock, and the frame is sent only if it differs.
@@ -106,7 +110,7 @@ int main(){
         if(runtime.audio&&now-reported>10000000){
             // decode_pct: Tremor CPU time per second of PCM produced; near 100 cannot keep up.
             auto decode=takeDecodeStats();unsigned decodePct=decode.bytes?unsigned(uint64_t(decode.micros)*1764/100/decode.bytes):0;
-            reported=now;logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d decode_pct=%u decoded_kb=%u bitrate=%d %s",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),runtime.model.snapshot().paused,decodePct,unsigned(decode.bytes/1024),runtime.bitrate.load(),wifiReport().c_str());
+            reported=now;logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d decode_pct=%u decoded_kb=%u bitrate=%d %s threads%s",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),runtime.model.snapshot().paused,decodePct,unsigned(decode.bytes/1024),runtime.bitrate.load(),wifiReport().c_str(),threadReport().c_str());
         }
         logWifi();
 #ifdef SPOTIPSP_DEVKIT

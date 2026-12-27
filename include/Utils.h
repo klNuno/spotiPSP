@@ -22,6 +22,8 @@ bool init_network(bool again = false);
 void logWifi();
 // Signal, memory of the stack and processor time, for the log.
 std::string wifiReport();
+// Percent of the processor each thread took since the last call, by priority.
+std::string threadReport();
 // The PSP's own "WLAN Power Save" setting.
 bool wifiSaving();
 bool network_up();

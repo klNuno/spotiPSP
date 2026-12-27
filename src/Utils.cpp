@@ -22,6 +22,7 @@
 #include <ctime>
 #include <malloc.h>
 #include <atomic>
+#include <vector>
 #ifdef SPOTIPSP_DEVKIT
 static std::atomic<uint32_t> httpRequests{0},httpConnections{0},httpTime{0};
 HttpProfile httpProfile() { return {httpRequests.load(),httpConnections.load(),httpTime.load()}; }
@@ -163,6 +164,24 @@ std::string wifiReport(){
         unsigned(wifiInfo(PSP_NET_APCTL_INFO_CHANNEL,&SceNetApctlInfo::channel,(unsigned char)0)),
         takeRetries(),unsigned(memory.free),unsigned(memory.pool-memory.maximum),unsigned(sceKernelTotalFreeMemSize()),busy);
     return text;
+}
+std::string threadReport(){
+    struct Ran{SceUID id;uint64_t micros;};
+    static std::vector<Ran> last;static uint64_t before=0;
+    SceUID ids[64];int count=0;std::vector<Ran> current;std::string text;
+    if(sceKernelGetThreadmanIdList(SCE_KERNEL_TMID_Thread,ids,64,&count)<0)return text;
+    uint64_t now=nowMicros(),span=now-before;
+    for(int i=0;i<std::min(count,64);i++){
+        SceKernelThreadRunStatus status{};status.size=sizeof(status);
+        if(sceKernelReferThreadRunStatus(ids[i],&status)<0)continue;
+        Ran ran{ids[i],(uint64_t(status.runClocks.hi)<<32)|status.runClocks.low};current.push_back(ran);
+        for(const Ran &old:last)if(old.id==ran.id){
+            // TaskPriority.h says who a priority is.
+            unsigned share=unsigned((ran.micros-old.micros)*100/span);char one[16];
+            if(share){snprintf(one,sizeof(one)," %x=%u",unsigned(status.currentPriority),share);text+=one;}
+        }
+    }
+    last.swap(current);before=now;return text;
 }
 bool wifiSaving(){
     int saving=0;return sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_WLAN_POWERSAVE,&saving)>=0&&saving==PSP_SYSTEMPARAM_WLAN_POWERSAVE_ON;
