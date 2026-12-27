@@ -8,9 +8,9 @@ std::shared_ptr<ConfigJSON> configMan;
 char deviceId[]="test-device";
 class QuietLogger:public bell::AbstractLogger{
 public:
- void debug(std::string,int,std::string,const char*,...)override{}
- void info(std::string,int,std::string,const char*,...)override{}
- void error(std::string,int,std::string,const char*,...)override{}
+ void debug(const char*,int,const char*,const char*,...)override{}
+ void info(const char*,int,const char*,const char*,...)override{}
+ void error(const char*,int,const char*,const char*,...)override{}
 };
 static std::vector<uint8_t> read(const char *path){std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
 int main(int argc,char **argv){

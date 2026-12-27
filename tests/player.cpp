@@ -9,9 +9,9 @@
 std::shared_ptr<ConfigJSON> configMan;
 char deviceId[] = "test-device";
 struct Quiet : bell::AbstractLogger {
-    void debug(std::string, int, std::string, const char *, ...) override {}
-    void info(std::string, int, std::string, const char *, ...) override {}
-    void error(std::string, int, std::string, const char *, ...) override {}
+    void debug(const char *, int, const char *, const char *, ...) override {}
+    void info(const char *, int, const char *, const char *, ...) override {}
+    void error(const char *, int, const char *, const char *, ...) override {}
 };
 struct Sink : AudioSink { void feedPCMFrames(const uint8_t *, size_t) override {} };
 static void check(bool ok, const char *message) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::_Exit(1); } }

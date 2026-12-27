@@ -46,9 +46,15 @@ public:
 class FileLogger : public bell::AbstractLogger {
     void emit(const char *level,const char *fmt,va_list ap){char b[768];vsnprintf(b,sizeof(b),fmt,ap);logLine("%s %s",level,b);}
 public:
-    void debug(std::string,int,std::string,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("D",fmt,ap);va_end(ap);}
-    void info(std::string,int,std::string,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("I",fmt,ap);va_end(ap);}
-    void error(std::string,int,std::string,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("E",fmt,ap);va_end(ap);}
+    void debug(const char *,int,const char *,const char *fmt,...) override {
+#ifndef SPOTIPSP_NO_DEBUG_LOG
+        va_list ap;va_start(ap,fmt);emit("D",fmt,ap);va_end(ap);
+#else
+        (void)fmt;
+#endif
+    }
+    void info(const char *,int,const char *,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("I",fmt,ap);va_end(ap);}
+    void error(const char *,int,const char *,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("E",fmt,ap);va_end(ap);}
 };
 void Runtime::start(){
     bell::bellGlobalLogger=std::make_shared<FileLogger>();

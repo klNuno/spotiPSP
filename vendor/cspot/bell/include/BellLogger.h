@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <stdarg.h>
+#include <cstring>
 #include <string>
 #include <memory>
 
@@ -13,9 +14,9 @@ namespace bell
     {
     public:
         bool enableSubmodule = false;
-        virtual void debug(std::string filename, int line, std::string submodule, const char *format, ...) = 0;
-        virtual void error(std::string filename, int line, std::string submodule, const char *format, ...) = 0;
-        virtual void info(std::string filename, int line, std::string submodule, const char *format, ...) = 0;
+        virtual void debug(const char *filename, int line, const char *submodule, const char *format, ...) = 0;
+        virtual void error(const char *filename, int line, const char *submodule, const char *format, ...) = 0;
+        virtual void info(const char *filename, int line, const char *submodule, const char *format, ...) = 0;
     };
 
     extern std::shared_ptr<bell::AbstractLogger> bellGlobalLogger;
@@ -23,14 +24,14 @@ namespace bell
     {
     public:
         // static bool enableColors = true;
-        void debug(std::string filename, int line, std::string submodule, const char *format, ...)
+        void debug(const char *filename, int line, const char *submodule, const char *format, ...) override
         {
 
             printf(colorRed);
             printf("D ");
             if (enableSubmodule) {
                 printf(colorReset);
-                printf("[%s] ", submodule.c_str());
+                printf("[%s] ", submodule);
             }
             printFilename(filename);
             printf(":%d: ", line);
@@ -41,14 +42,14 @@ namespace bell
             printf("\n");
         };
 
-        void error(std::string filename, int line, std::string submodule, const char *format, ...)
+        void error(const char *filename, int line, const char *submodule, const char *format, ...) override
         {
 
             printf(colorRed);
             printf("E ");
             if (enableSubmodule) {
                 printf(colorReset);
-                printf("[%s] ", submodule.c_str());
+                printf("[%s] ", submodule);
             }
             printFilename(filename);
             printf(":%d: ", line);
@@ -60,14 +61,14 @@ namespace bell
             printf("\n");
         };
 
-        void info(std::string filename, int line, std::string submodule, const char *format, ...)
+        void info(const char *filename, int line, const char *submodule, const char *format, ...) override
         {
 
             printf(colorBlue);
             printf("I ");
             if (enableSubmodule) {
                 printf(colorReset);
-                printf("[%s] ", submodule.c_str());
+                printf("[%s] ", submodule);
             }
             printFilename(filename);
             printf(":%d: ", line);
@@ -79,18 +80,19 @@ namespace bell
             printf("\n");
         };
 
-        void printFilename(std::string filename)
+        void printFilename(const char *filename)
         {
-            std::string basenameStr(filename.substr(filename.rfind("/") + 1));
+            const char *slash = strrchr(filename, '/');
+            const char *base = slash ? slash + 1 : filename;
             unsigned long hash = 5381;
-            for (char const &c : basenameStr)
+            for (const char *p = base; *p; ++p)
             {
-                hash = ((hash << 5) + hash) + c; /* hash * 33 + c */
+                hash = ((hash << 5) + hash) + (unsigned char)*p; /* hash * 33 + c */
             }
 
             printf("\e[0;%dm", allColors[hash % NColors]);
 
-            printf("%s", basenameStr.c_str());
+            printf("%s", base);
             printf(colorReset);
         }
 
