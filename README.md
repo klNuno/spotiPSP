@@ -58,17 +58,17 @@ sh tools/build.sh release
 python3 tools/package.py
 ```
 
-This writes `build/release/EBOOT.PBP` and `dist/spotiPSP.zip`. `sh tools/build.sh dev` adds the command files the checks below use. `BUILD_JOBS` sets the number of jobs (2 by default).
+This writes `build/release/EBOOT.PBP` and `dist/spotiPSP.zip`. `sh tools/build.sh dev` adds the command files the checks below use. `BUILD_JOBS` sets the number of jobs (2 by default). The first build also downloads mbedTLS and curl, with their checksums, and compiles only the parts the app uses (`tools/build_deps.sh`).
 
 The fonts and icons in `assets/ui` are drawn by `tools/ui/bake.py`, the sounds in `assets/test` by `tools/make_audio.py`. Both are committed: a build needs neither.
 
 ## Check
 
-Native tests, with the address and undefined behaviour sanitizers. The last four need the mbedTLS 2 headers, and `pairing` Python's `cryptography`:
+Native tests, with the address and undefined behaviour sanitizers. `link` and the last five need the mbedTLS 2 headers, and `pairing` Python's `cryptography`:
 
 ```sh
-for t in player_state player link net_worker rtc_clock browse_cache psp_audio psp_audio_output sockets semaphore api_retry \
-         vorbis audio_chunk read_ahead audio_stream pairing; do sh tests/$t.sh || break; done
+for t in player_state player remote connection link net_worker rtc_clock browse_cache psp_audio psp_audio_output sockets semaphore api_retry \
+         vorbis audio_chunk read_ahead audio_stream pairing random; do sh tests/$t.sh || break; done
 ```
 
 `SANITIZE=-fsanitize=thread` looks for data races instead, in `player`, `link`, `read_ahead` and `audio_stream`.
