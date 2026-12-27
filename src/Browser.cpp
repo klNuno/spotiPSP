@@ -104,7 +104,7 @@ void Browser::finishTrackSort(){
 void Browser::continueSort(){
     if(!sorting||metadataBusy||busy||nowMicros()<nextSortRequest)return;
     // Give decoding/output time to refill before another bulk HTTPS request.
-    if(runtime.audio&&!runtime.model.snapshot().paused&&runtime.audio->buffered()<128*1024)return;
+    if(runtime.audio&&!runtime.model.isPaused()&&runtime.audio->buffered()<128*1024)return;
     std::vector<std::string> ids;sortReady=0;uint64_t now=nowMicros();
     for(auto &r:rows){
         if(!r.metadataReady)if(auto m=cache.metadata(r.uri,now))applyMetadata(r,*m);
@@ -293,7 +293,7 @@ void Browser::showQueue(){
     showTracks(playingQueue);selected=std::max(0,at);metadata(selected);
 }
 int Browser::playingIndex() const {
-    auto uri=runtime.model.snapshot().uri;int n=int(playingQueue.size());
+    auto uri=runtime.model.currentUri();int n=int(playingQueue.size());
     for(int k=0;k<n&&!uri.empty();k++)if(playingQueue[(lastIndex+k)%n]==uri)return lastIndex=(lastIndex+k)%n;
     return -1;
 }

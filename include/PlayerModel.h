@@ -35,6 +35,7 @@ class PlayerModel {
         positionAnchorMs_ = interpLocked();
         anchorAtUs_ = nowUs();
         paused_ = paused;
+        pausedAtomic_.store(paused, std::memory_order_relaxed);
     }
 
     // From SEEK / LOAD / PLAYBACK_START events, or an optimistic local seek.
@@ -55,11 +56,13 @@ class PlayerModel {
 
     // Hold it too while the sound buffer refills. Called every frame.
     void setStalled(bool stalled) {
+        if (stalled == stalledAtomic_.load(std::memory_order_relaxed)) return;
         std::lock_guard<std::mutex> g(mutex_);
         if (stalled == stalled_) return;
         positionAnchorMs_ = interpLocked();
         anchorAtUs_ = nowUs();
         stalled_ = stalled;
+        stalledAtomic_.store(stalled, std::memory_order_relaxed);
     }
 
     void setError(std::string error) {
@@ -68,6 +71,11 @@ class PlayerModel {
     }
 
     void setVolume(int volume0_65535) { volume_.store(volume0_65535); }
+    bool isPaused() const { return pausedAtomic_.load(std::memory_order_relaxed); }
+    std::string currentUri() {
+        std::lock_guard<std::mutex> g(mutex_);
+        return uri_;
+    }
 
     struct Snapshot {
         std::string name, album, artist, imageUrl;
@@ -123,5 +131,7 @@ class PlayerModel {
     bool paused_ = true;
     bool loading_ = false;
     bool stalled_ = false;
+    std::atomic<bool> pausedAtomic_{true};
+    std::atomic<bool> stalledAtomic_{false};
     std::atomic<int> volume_{65535};   // Runtime.cpp starts at full digital volume.
 };

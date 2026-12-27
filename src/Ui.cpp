@@ -35,18 +35,18 @@ std::string describe(const CatalogItem &r){
     if(r.size>0)add(count(r.size,"song"));
     add(r.subtitle);return s;
 }
-std::string clock(int ms){char s[16];snprintf(s,sizeof(s),"%d:%02d",ms/60000,ms/1000%60);return s;}
+const char *formatClock(char *s,size_t cap,int ms){snprintf(s,cap,"%d:%02d",ms/60000,ms/1000%60);return s;}
 const char *greeting(){
     ScePspDateTime t{};sceRtcGetCurrentClockLocalTime(&t);
     return t.hour>=5&&t.hour<12?"Good morning":t.hour>=12&&t.hour<18?"Good afternoon":"Good evening";
 }
 // A key of the console beside what it does.
-int hint(Draw::Icon key,int x,int baseline,const std::string &label,uint32_t color=Grey){
+int hint(Draw::Icon key,int x,int baseline,const char *label,uint32_t color=Grey){
     Draw::icon(key,x+8,baseline-4,Grey);
     return x+20+Draw::text(Font::Small,x+20,baseline,label,color);
 }
-int hintWidth(const std::string &label){return 20+Draw::width(Font::Small,label);}
-void hintRight(Draw::Icon key,int right,int baseline,const std::string &label,uint32_t color=Grey){hint(key,right-hintWidth(label),baseline,label,color);}
+int hintWidth(const char *label){return 20+Draw::width(Font::Small,label);}
+void hintRight(Draw::Icon key,int right,int baseline,const char *label,uint32_t color=Grey){hint(key,right-hintWidth(label),baseline,label,color);}
 int wordKey(const char *name,int x,int baseline){
     int w=Draw::width(Font::Small,name)+10;
     Draw::round(x,baseline-11,w,15,4,rgb(0xffffff,30));Draw::text(Font::Small,x+5,baseline,name,Grey);return x+w;
@@ -190,12 +190,13 @@ bool Ui::step(const Pad &pad,float dt){
     if(color!=washTo){washFrom=washTo?wash():color;washTo=color;washed=0;}
     if(washed<1){washed=std::min(1.f,washed+dt/.3f);moving=true;}
     // One message at a time, over the list.
-    alert=true;std::string text=status==3&&!browser.rows.empty()?browser.error:"";
+    alert=true;char sortBuf[64];
+    const char *text=status==3&&!browser.rows.empty()?browser.error.c_str():"";
     if(int trouble=status==3?runtime.trouble.load():0){alert=false;text=trouble==Runtime::NoWifi?"Wi-Fi lost. Joining it again.":"Spotify does not answer. Trying again.";}
-    if(text.empty()&&browser.sorting){alert=false;text="Reading titles to sort: "+std::to_string(browser.sortReady)+" of "+std::to_string(browser.rows.size());}
-    if(text.empty()&&status==3&&!runtime.credentialsSaved)text="Your account was not saved: free some memory stick space.";
-    if(text.empty()&&status==3&&runtime.wifiSaving)text="If songs stop, turn off WLAN Power Save on the PSP.";
-    if(text!=notice){if(text.empty()||alert||notice.empty())noticeAge=0;notice=text;moving=true;}
+    if(!*text&&browser.sorting){alert=false;snprintf(sortBuf,sizeof(sortBuf),"Reading titles to sort: %u of %u",unsigned(browser.sortReady),unsigned(browser.rows.size()));text=sortBuf;}
+    if(!*text&&status==3&&!runtime.credentialsSaved)text="Your account was not saved: free some memory stick space.";
+    if(!*text&&status==3&&runtime.wifiSaving)text="If songs stop, turn off WLAN Power Save on the PSP.";
+    if(notice!=text){if(!*text||alert||notice.empty())noticeAge=0;notice=text;moving=true;}
     noticeAge+=dt;
     if(status>=0&&(status<3||buffering()||browser.busy)){angle+=dt*5;if(angle>6.2832f)angle-=6.2832f;moving=true;}
     // A title that is too long slides once, then comes back.
@@ -207,9 +208,10 @@ int Ui::head() const {return nested()?130:at==Search?(browser.isSearch?76:48):42
 int Ui::entries() const {return at==Settings?settingCount:int(browser.rows.size());}
 // What was played last on this PSP comes first, then the library's own order.
 void Ui::findTiles(){
-    auto &all=browser.libraryRows;auto first=browser.recent.empty()?std::string():browser.recent[0];
+    auto &all=browser.libraryRows;
+    const char *first=browser.recent.empty()?"":browser.recent[0].c_str();
     uint64_t key=browser.libraryFetched+all.size();
-    if(key==tilesOf&&first==tilesFirst)return;
+    if(key==tilesOf&&tilesFirst==first)return;
     tilesOf=key;tilesFirst=first;tiles.clear();
     for(auto &uri:browser.recent)for(size_t i=0;i<all.size();i++)if(all[i].uri==uri){tiles.push_back(int(i));break;}
     for(size_t i=0;i<all.size()&&tiles.size()<8;i++)if(std::find(tiles.begin(),tiles.end(),int(i))==tiles.end())tiles.push_back(int(i));
@@ -346,8 +348,10 @@ void Ui::homePage(){
         if(art.thumb(url,u,v)){Draw::image(art.scaled(),x,y,TileH,TileH,u,v,Art::ThumbSize,Art::ThumbSize);if(r.uri==LikedUri)Draw::icon(Draw::Heart,x+18,y+18,White);}
         else{Draw::round(x,y,TileH,TileH,4,Empty);Draw::icon(Draw::Note,x+18,y+18,Grey);}
         bool here=r.uri==browser.playingContext&&!now.elsewhere&&!now.nothing();
-        std::string line[2];int room=TileW-TileH-16-(here?18:0),n=Draw::wrap(Font::Strong,r.name,room,line,2);
-        for(int k=0;k<n;k++)Draw::text(Font::Strong,x+TileH+9,y+(n>1?16:23)+k*15,line[k],White,room);
+        int room=TileW-TileH-16-(here?18:0);
+        auto &cache=tileLines[i];
+        if(cache.room!=room||cache.name!=r.name){cache.room=room;cache.name=r.name;cache.count=Draw::wrap(Font::Strong,r.name,room,cache.text,2);}
+        for(int k=0;k<cache.count;k++)Draw::text(Font::Strong,x+TileH+9,y+(cache.count>1?16:23)+k*15,cache.text[k],White,room);
         if(here)bars(x+TileW-20,y+23);
     }
 }
@@ -416,11 +420,11 @@ void Ui::row(const CatalogItem &r,int index,int y,bool selected){
         // Spotify counts the songs, and dances on the one that plays.
         if(playing)bars(X+20,y+23);
         else if(selected)Draw::icon(Draw::Play,X+26,y+18,White);
-        else Draw::textCenter(Font::Body,X+26,y+23,std::to_string(index+1),Grey);
+        else{char num[16];snprintf(num,sizeof(num),"%d",index+1);Draw::textCenter(Font::Body,X+26,y+23,num,Grey);}
         x=X+44;
     }
     if(!song||browser.about.kind!=CatalogItem::ALBUM||!nested()){picture(pictureOf(r),r,x,y+2);x+=Art::ThumbSize+10;}
-    if(song&&r.durationMs>0){Draw::textRight(Font::Small,right,y+22,clock(r.durationMs),Grey);right-=42;}
+    if(song&&r.durationMs>0){char dur[16];Draw::textRight(Font::Small,right,y+22,formatClock(dur,sizeof(dur),r.durationMs),Grey);right-=42;}
     if(playing&&!(nested()&&song)){bars(right-12,y+23);right-=22;}
     int room=right-x;
     if(r.name.empty()){
@@ -428,7 +432,8 @@ void Ui::row(const CatalogItem &r,int index,int y,bool selected){
         unsigned h=unsigned(r.uri.empty()?index:r.uri.back())*37&63;
         Draw::round(x,y+8,90+h,8,4,High);Draw::round(x,y+21,54+h/2,7,3,High);return;
     }
-    auto below=describe(r);
+    std::string described;
+    const std::string &below=(r.kind==CatalogItem::TRACK||r.kind==CatalogItem::ARTIST)?r.subtitle:(described=describe(r));
     Draw::text(Font::Body,x,y+(below.empty()?23:16),r.name,playing?Green:r.metadataUnavailable?Faint:White,room,selected?slide(Draw::width(Font::Body,r.name),room):0);
     if(below.empty())return;
     if(r.uri==LikedUri){Draw::icon(Draw::Pin,x+6,y+26,Green);x+=16;room-=16;}
@@ -566,11 +571,12 @@ void Ui::track(){
     Draw::icon(Draw::KeyL,Center-53,y+34,quiet);Draw::icon(Draw::Cross,Center,y+34,quiet);Draw::icon(Draw::KeyR,Center+53,y+34,quiet);
     if(!s.error.empty())Draw::textCenter(Font::Small,240,258,s.error,Red,440);
     else if(now.elsewhere){Draw::icon(Draw::Device,CoverX+8,254,Green);Draw::text(Font::Small,CoverX+22,258,now.device,Green,200);}
-    else Draw::text(Font::Small,CoverX,258,std::to_string(runtime.bitrate.load())+" kbit/s",rgb(0xffffff,150));
+    else{char rate[24];snprintf(rate,sizeof(rate),"%d kbit/s",runtime.bitrate.load());Draw::text(Font::Small,CoverX,258,rate,rgb(0xffffff,150));}
     if(s.error.empty())Draw::textRight(Font::Small,Right,258,"Left, Right: 10 seconds",quiet);
 }
-void Ui::draw(){
-    now=runtime.playing();
+void Ui::draw(){draw(runtime.playing());}
+void Ui::draw(const Playing &state){
+    now=state;
     if(runtime.status<3){signIn();return;}
     // A playlist without a picture of its own takes its first song's.
     auto &r=browser.about;

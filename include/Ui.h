@@ -17,6 +17,7 @@ public:
     // True if the screen has to be drawn again.
     bool step(const Pad&,float dt);
     void draw();
+    void draw(const Playing&);
     void show(Section);
     int section() const {return at;}
     int tileIndex() const {return tile;}
@@ -35,6 +36,7 @@ private:
     uint32_t washFrom=0,washTo=0;float washed=1;    // the panel's colour, from one page to the next
     std::string notice,slid;float noticeAge=0;bool alert=false;
     std::vector<int> tiles;uint64_t tilesOf=~0ull;std::string tilesFirst;
+    struct TileLines { int room=0,count=0; std::string name,text[2]; } tileLines[8];
     bool nested() const;
     bool onHome() const {return at==Home&&!nested();}
     bool buffering();

@@ -121,7 +121,7 @@ void Art::open(const std::string &url){
     listCurrent=url;list.picture=true;list.color=LikedColor;listMix=1;Draw::changed();
 }
 // A download costs the Wi-Fi time the next seconds of sound may need.
-bool Art::quiet(){return !runtime.audio||runtime.model.snapshot().paused||runtime.audio->buffered()>=160*1024;}
+bool Art::quiet(){return !runtime.audio||runtime.model.isPaused()||runtime.audio->buffered()>=160*1024;}
 bool Art::step(float dt){
     now++;
     if(!busy&&runtime.status==3){

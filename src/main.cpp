@@ -88,14 +88,16 @@ int main(){
     Devkit::fetch();opened=Devkit::demo(runtime,browser,ui);
 #endif
     if(!opened)runtime.start();
-    unsigned seen=0;uint64_t before=nowMicros(),built=0,reported=0;std::string cover;
+    unsigned seen=0;int lastStatus=-999;uint64_t before=nowMicros(),built=0,reported=0;
     for(;;){
         uint64_t now=nowMicros();float dt=std::min(.05f,float(now-before)/1e6f);before=now;
         bool changed=runtime.net.drainResults();
-        if(runtime.status==3&&!opened){opened=true;ui.show(Ui::Home);}
+        int status=runtime.status;
+        if(status!=lastStatus){lastStatus=status;changed=true;}
+        if(status==3&&!opened){opened=true;ui.show(Ui::Home);changed=true;}
         browser.continueSort();
         changed|=runtime.followSound();
-        if(runtime.queueEnded.exchange(false))browser.continueQueue();
+        if(runtime.queueEnded.exchange(false)){browser.continueQueue();changed=true;}
         changed|=ui.step(readPad(),dt);
         changed|=art.step(dt)|SystemFont::waiting();
         // Without an event the screen is looked at again four times a second:
@@ -105,15 +107,15 @@ int main(){
             auto playing=runtime.playing();
             if(playing.version!=seen){
                 seen=playing.version;
-                if(playing.elsewhere&&!playing.song.paused&&!runtime.model.snapshot().paused)runtime.command([](SpircController &p){p.yieldPlayback();});
+                if(playing.elsewhere&&!playing.song.paused&&!runtime.model.isPaused())runtime.command([](SpircController &p){p.yieldPlayback();});
             }
             art.show(playing.nothing()?"":playing.song.imageUrl);
-            Draw::begin();ui.draw();Draw::end();
+            Draw::begin();ui.draw(playing);Draw::end();
         }else sceDisplayWaitVblankStart();
         if(runtime.audio&&now-reported>10000000){
             // decode_pct: Tremor CPU time per second of PCM produced; near 100 cannot keep up.
             auto decode=takeDecodeStats();unsigned decodePct=decode.bytes?unsigned(uint64_t(decode.micros)*1764/100/decode.bytes):0;
-            reported=now;logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d decode_pct=%u decoded_kb=%u bitrate=%d %s threads%s",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),runtime.model.snapshot().paused,decodePct,unsigned(decode.bytes/1024),runtime.bitrate.load(),wifiReport().c_str(),threadReport().c_str());
+            reported=now;logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d decode_pct=%u decoded_kb=%u bitrate=%d %s threads%s",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),runtime.model.isPaused(),decodePct,unsigned(decode.bytes/1024),runtime.bitrate.load(),wifiReport().c_str(),threadReport().c_str());
         }
         logWifi();
 #ifdef SPOTIPSP_DEVKIT
