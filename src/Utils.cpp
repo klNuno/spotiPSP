@@ -1,5 +1,6 @@
 #include "Utils.h"
 #include "Sockets.h"
+#include "WifiJoin.h"
 #include "Config.h"
 #include <TaskPriority.h>
 #include <curl/curl.h>
@@ -146,9 +147,10 @@ bool network_up() {int state=0;return sceNetApctlGetState(&state)>=0&&state==4;}
 // must not take our locks: the lines are written later, by logWifi.
 struct WifiEvent{uint64_t at;int from,to,event,error;};
 static WifiEvent wifiEvents[32];
-static std::atomic<unsigned> wifiEventCount{0};
+static std::atomic<unsigned> wifiEventCount{0},wifiErrors{0};
 static void onWifi(int from,int to,int event,int error,void*){
     unsigned n=wifiEventCount;wifiEvents[n%32]={nowMicros(),from,to,event,error};wifiEventCount=n+1;
+    if(event==PSP_NET_APCTL_EVENT_ERROR)wifiErrors++;
 }
 template<class T> static T wifiInfo(int code,T SceNetApctlInfo::*field,T other){
     SceNetApctlInfo info{};return sceNetApctlGetInfo(code,&info)<0?other:info.*field;
@@ -223,15 +225,18 @@ bool init_network(bool again) {
     if(network_up()&&!again)return true;
     sceNetApctlDisconnect();
     for(int i=0;i<20&&network_up();i++)sceKernelDelayThread(100000);
-    int r=-1;
-    uint64_t begin=nowMicros();
-    while(nowMicros()-begin<30000000) {
-        // Refused while the last connection is still closing.
-        if(r<0){r=sceNetApctlConnect(1);logLine("network profile 1 connect=%08x",r);}
-        if(network_up()) { networkJoined++;logWifi();logJoined(begin); return true; }
-        sceKernelDelayThread(r<0?1000000:100000);
-    }
-    logWifi();logLine("network connection timed out"); return false;
+    struct Firmware {
+        uint64_t now(){return nowMicros();}
+        bool up(){return network_up();}
+        unsigned errors(){return wifiErrors;}
+        void leave(){logWifi();sceNetApctlDisconnect();}
+        int join(){int r=sceNetApctlConnect(1);logLine("network profile 1 connect=%08x",r);return r;}
+        void wait(unsigned us){sceKernelDelayThread(us);}
+    } firmware;
+    uint64_t begin=nowMicros();bool joined=joinWifi(firmware,30000000);
+    logWifi();
+    if(!joined){logLine("network connection timed out");return false;}
+    networkJoined++;logJoined(begin);return true;
 }
 // The root certificates, read once. curl read the file and decoded every root
 // again for each connection, and each connection kept its own copy.
