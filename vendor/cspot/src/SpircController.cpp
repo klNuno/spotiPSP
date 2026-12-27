@@ -273,7 +273,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
         break;
     }
     case MessageType_kMessageTypeSeek: {
-        CSPOT_LOG(debug, "Seek command");
+        CSPOT_LOG(info, "Seek command");
         seek(state->remoteFrame.position);
         break;
     }
@@ -296,7 +296,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
         prevSong();
         break;
     case MessageType_kMessageTypeLoad: {
-        CSPOT_LOG(debug, "Load frame!");
+        CSPOT_LOG(info, "Load frame!");
         if (!state->remoteFrame.state.track_count) break;
 
         state->setActive(true);

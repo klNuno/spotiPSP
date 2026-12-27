@@ -52,13 +52,13 @@ bool MercuryManager::timeoutHandler()
     uint32_t asked = this->lastRequestAt, pinged = this->lastPingAt, now = AudioChunk::clockMs();
     if (asked != 0 && int32_t(now - asked) > AUDIOCHUNK_TIMEOUT_MS)
     {
-        CSPOT_LOG(debug, "Reconnection required, no mercury response");
+        CSPOT_LOG(info, "Reconnection required, no mercury response");
         return true;
     }
 
     if (int32_t(now - pinged) > PING_TIMEOUT_MS)
     {
-        CSPOT_LOG(debug, "Reconnection required, no ping received");
+        CSPOT_LOG(info, "Reconnection required, no ping received");
         return true;
     }
     return false;
@@ -172,7 +172,7 @@ void MercuryManager::reconnect()
     setTaskPriority(TaskPriority::Network);
     for (int failures = 0; isRunning; failures++)
     {
-        CSPOT_LOG(debug, "Trying to reconnect...");
+        CSPOT_LOG(info, "Trying to reconnect...");
         try
         {
             if (connectNetwork) connectNetwork(failures > 0 && failures % 2 == 0);
@@ -192,12 +192,12 @@ void MercuryManager::reconnect()
             }
             linked.notify_all();
             setTaskPriority(TaskPriority::Receive);
-            CSPOT_LOG(debug, "Reconnected successfuly :)");
+            CSPOT_LOG(info, "Reconnected successfuly :)");
             return;
         }
         catch (...)
         {
-            CSPOT_LOG(debug, "Reconnection failed, willl retry in %d secs", RECONNECTION_RETRY_MS / 1000);
+            CSPOT_LOG(info, "Reconnection failed, willl retry in %d secs", RECONNECTION_RETRY_MS / 1000);
             usleep(RECONNECTION_RETRY_MS * 1000);
         }
     }

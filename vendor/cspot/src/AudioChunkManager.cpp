@@ -26,7 +26,7 @@ AudioChunkManager::registerNewChunk(uint16_t seqId,
     auto chunk =
         std::make_shared<AudioChunk>(seqId, audioKey, startPos * 4, endPos * 4);
     this->chunks.push_back(chunk);
-    CSPOT_LOG(debug, "Chunk requested %d", seqId);
+    CSPOT_LOG(info, "Chunk requested %d", seqId);
 #ifdef SPOTIPSP_DEVKIT
     if (testDropNth.load() > 0 && --testDropNth == 0) {
         testDroppedSeq = seqId;
@@ -120,8 +120,7 @@ void AudioChunkManager::runTask() {
                             if (chunk->endPosition > chunk->headerFileSize) {
                                 chunk->endPosition = chunk->headerFileSize;
                             }
-                            CSPOT_LOG(debug, "ID: %d: finalize chunk!",
-                                      seqId);
+                            CSPOT_LOG(info, "Chunk %d is here", seqId);
                                 chunk->finalize();
                             chunk->isLoadedSemaphore->give();
                             break;

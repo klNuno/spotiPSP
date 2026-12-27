@@ -221,7 +221,9 @@ void ConnectWatch::applyCluster(cJSON *cluster) {
     }
     s.devices = list;
 
+#ifdef SPOTIPSP_DEVKIT
     char *printed = cJSON_PrintUnformatted(cluster);
+#endif
     std::lock_guard<std::mutex> g(mutex_);
     clusters_++;
     auto &old = view_.look(s.receivedAtUs);
@@ -230,10 +232,12 @@ void ConnectWatch::applyCluster(cJSON *cluster) {
                   s.playing ? "playing" : "paused", s.trackUri.c_str());
     }
     view_.apply(s, s.receivedAtUs);
+#ifdef SPOTIPSP_DEVKIT
     if (printed != NULL) {
         sample_.assign(printed, strnlen(printed, 6000));
         free(printed);
     }
+#endif
 }
 
 ConnectState ConnectWatch::snapshot() const {

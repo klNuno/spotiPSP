@@ -142,7 +142,7 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
         }
         else
         {
-            CSPOT_LOG(debug, "--- Loaded file");
+            CSPOT_LOG(info, "--- Loaded file");
         }
         int errors = 0;
 
@@ -205,7 +205,7 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
 
         ov_clear(&vorbisFile);
         vorbisCallbacks = {};
-        CSPOT_LOG(debug, "Track finished");
+        CSPOT_LOG(info, "Track finished");
         finished = true;
 
         // A read cut short by a skip looks like the end of the song.

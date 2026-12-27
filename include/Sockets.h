@@ -3,7 +3,7 @@
 #include <atomic>
 #include <cstdint>
 // How long to sleep before asking the stack again, after `waited` microseconds.
-inline uint32_t socketPause(uint64_t waited) { return waited < 800 ? 100 : waited > 40000 ? 5000 : uint32_t(waited / 8); }
+inline uint32_t socketPause(uint64_t waited) { return waited < 800 ? 100 : waited > 160000 ? 20000 : uint32_t(waited / 8); }
 // The address of a name, from memory when it is recent. False when nobody knows it.
 bool resolveName(const char *name, in_addr &out);
 // A connected socket that does not block, or -1. A first packet that got lost is
