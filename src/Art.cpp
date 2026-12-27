@@ -41,62 +41,119 @@ void liked(uint32_t *out,int stride,int size){
 }
 constexpr uint32_t LikedColor=0xffa03850;       // #5038a0
 
-// Shrinks the centred square of a picture by averaging what each pixel covers.
-void shrink(const uint8_t *in,int w,int h,int size,uint32_t *out){
-    int side=std::min(w,h);in+=((h-side)/2*w+(w-side)/2)*4;
-    // Columns first, into 8.6 values; then rows.
-    struct Span { int first,count,start,end; };
-    std::vector<Span> spans(size);
+// Shrinks the centred square of a picture by averaging what each pixel covers,
+// streaming one source row at a time through L1-resident stack buffers.
+template<int Ch>
+void shrinkImpl(const uint8_t *in,int inStrideBytes,int w,int h,int size,uint32_t *out,int outStride){
+    int side=std::min(w,h);
+    in+=size_t((h-side)/2)*inStrideBytes+size_t((w-side)/2)*Ch;
+    struct Span { int first,count; unsigned start,end; uint32_t hRecip,vRecip; };
+    Span spans[256];
     for(int i=0;i<size;i++){
         int a=i*side*256/size,b=std::max((i+1)*side*256/size,a+256);b=std::min(b,side*256);a=std::min(a,b-1);
-        spans[i]={a>>8,((b-1)>>8)-(a>>8)+1,256-(a&255),((b-1)&255)+1};
+        int first=a>>8,count=((b-1)>>8)-first+1;
+        unsigned start=256-(a&255),end=((b-1)&255)+1;
+        unsigned n=count==1?256u:start+end+unsigned(count-2)*256u;
+        uint32_t hRecip=uint32_t(((64ULL<<32)+n-1)/n);
+        uint32_t vRecip=uint32_t(((1ULL<<32)+n-1)/n);
+        spans[i]={first,count,start,end,hRecip,vRecip};
     }
-    auto weight=[](const Span &s,int k){return s.count==1?256:k==0?s.start:k==s.count-1?s.end:256;};
-    std::vector<uint16_t> rows(size_t(size)*side*3);
-    for(int y=0;y<side;y++)for(int x=0;x<size;x++){
-        auto &s=spans[x];auto p=in+(y*w+s.first)*4;unsigned sum[3]={},n=0;
-        for(int k=0;k<s.count;k++,p+=4){unsigned t=weight(s,k);n+=t;for(int c=0;c<3;c++)sum[c]+=p[c]*t;}
-        for(int c=0;c<3;c++)rows[(size_t(y)*size+x)*3+c]=uint16_t((sum[c]*64+n/2)/n);
-    }
-    for(int y=0;y<size;y++){
-        auto &s=spans[y];unsigned n=0;for(int k=0;k<s.count;k++)n+=weight(s,k);
-        for(int x=0;x<size;x++){
-            uint32_t pixel=0xff000000;
-            for(int c=0;c<3;c++){
-                unsigned sum=0;for(int k=0;k<s.count;k++)sum+=rows[(size_t(s.first+k)*size+x)*3+c]*weight(s,k);
-                pixel|=std::min(255u,(sum/n+32)>>6)<<(c*8);
+    uint16_t line[256*3];
+    uint32_t acc[256*3];
+    int cachedRow=-1;
+    auto shrinkRow=[&](int sy){
+        const uint8_t *rowIn=in+size_t(sy)*inStrideBytes;
+        uint16_t *dst=line;
+        for(int x=0;x<size;x++,dst+=3){
+            const auto &s=spans[x];
+            const uint8_t *p=rowIn+size_t(s.first)*Ch;
+            if(s.count==1){
+                dst[0]=uint16_t(p[0]<<6);dst[1]=uint16_t(p[1]<<6);dst[2]=uint16_t(p[2]<<6);
+            }else if(s.count==2){
+                unsigned r=p[0]*s.start+p[Ch]*s.end;
+                unsigned g=p[1]*s.start+p[Ch+1]*s.end;
+                unsigned b=p[2]*s.start+p[Ch+2]*s.end;
+                uint32_t hr=s.hRecip;
+                dst[0]=uint16_t((uint64_t(r)*hr+(1ULL<<31))>>32);
+                dst[1]=uint16_t((uint64_t(g)*hr+(1ULL<<31))>>32);
+                dst[2]=uint16_t((uint64_t(b)*hr+(1ULL<<31))>>32);
+            }else{
+                unsigned r=p[0]*s.start,g=p[1]*s.start,b=p[2]*s.start;
+                p+=Ch;
+                unsigned mr=0,mg=0,mb=0;
+                for(int k=s.count-2;k>0;k--,p+=Ch){mr+=p[0];mg+=p[1];mb+=p[2];}
+                r+=(mr<<8)+p[0]*s.end;g+=(mg<<8)+p[1]*s.end;b+=(mb<<8)+p[2]*s.end;
+                uint32_t hr=s.hRecip;
+                dst[0]=uint16_t((uint64_t(r)*hr+(1ULL<<31))>>32);
+                dst[1]=uint16_t((uint64_t(g)*hr+(1ULL<<31))>>32);
+                dst[2]=uint16_t((uint64_t(b)*hr+(1ULL<<31))>>32);
             }
-            out[y*size+x]=pixel;
+        }
+        cachedRow=sy;
+    };
+    int len=size*3;
+    for(int y=0;y<size;y++){
+        const auto &s=spans[y];
+        uint32_t *dst=out+size_t(y)*outStride;
+        if(s.count==1){
+            if(s.first!=cachedRow)shrinkRow(s.first);
+            const uint16_t *p=line;
+            for(int x=0;x<size;x++,p+=3){
+                unsigned r=std::min(255u,unsigned(p[0]+32)>>6);
+                unsigned g=std::min(255u,unsigned(p[1]+32)>>6);
+                unsigned b=std::min(255u,unsigned(p[2]+32)>>6);
+                dst[x]=0xff000000u|r|(g<<8)|(b<<16);
+            }
+            continue;
+        }
+        if(s.first!=cachedRow)shrinkRow(s.first);
+        unsigned st=s.start;
+        for(int i=0;i<len;i++)acc[i]=line[i]*st;
+        for(int k=1;k<s.count-1;k++){
+            shrinkRow(s.first+k);
+            for(int i=0;i<len;i++)acc[i]+=uint32_t(line[i])<<8;
+        }
+        shrinkRow(s.first+s.count-1);
+        unsigned en=s.end;
+        uint32_t vr=s.vRecip;
+        const uint16_t *p=line;
+        const uint32_t *a=acc;
+        for(int x=0;x<size;x++,p+=3,a+=3){
+            unsigned r=std::min<unsigned>(255u,(uint32_t((uint64_t(a[0]+p[0]*en)*vr)>>32)+32)>>6);
+            unsigned g=std::min<unsigned>(255u,(uint32_t((uint64_t(a[1]+p[1]*en)*vr)>>32)+32)>>6);
+            unsigned b=std::min<unsigned>(255u,(uint32_t((uint64_t(a[2]+p[2]*en)*vr)>>32)+32)>>6);
+            dst[x]=0xff000000u|r|(g<<8)|(b<<16);
         }
     }
 }
 uint8_t *decode(const uint8_t *data,int size,int &w,int &h){
     int n=0;if(size<=0||!stbi_info_from_memory(data,size,&w,&h,&n)||w<8||h<8||w>1024||h>1024)return nullptr;
-    return stbi_load_from_memory(data,size,&w,&h,&n,4);
+    return stbi_load_from_memory(data,size,&w,&h,&n,3);
 }
 }
 
 bool Art::prepare(const uint8_t *data,int size,Ready &out){
-    int w,h;auto rgba=decode(data,size,w,h);if(!rgba)return false;
-    std::vector<uint32_t> big(Big*Big),small(Small*Small),plain(256*256);
-    shrink(rgba,w,h,Big,big.data());stbi_image_free(rgba);
-    shrink(reinterpret_cast<const uint8_t*>(big.data()),Big,Big,Small,small.data());out.color=Tint::of(small.data(),Small*Small);
-    for(int y=0;y<Big;y++)memcpy(&plain[y*256],&big[y*Big],Big*4);
+    int w,h;auto rgb=decode(data,size,w,h);if(!rgb)return false;
+    std::vector<uint32_t> plain(Big*256);
+    shrinkImpl<3>(rgb,w*3,w,h,Big,plain.data(),256);stbi_image_free(rgb);
+    uint32_t small[Small*Small];
+    shrinkImpl<4>(reinterpret_cast<const uint8_t*>(plain.data()),256*4,Big,Big,Small,small,Small);
+    out.color=Tint::of(small,Small*Small);
     for(int y=0;y<Small;y++)memcpy(&plain[y*256+SmallU],&small[y*Small],Small*4);
     cut(plain.data(),256,Big,8);cut(plain.data()+SmallU,256,Small,4);
-    out.pixels.resize(256*256);Draw::swizzle(out.pixels.data(),plain.data(),1024,256);
+    out.pixels.resize(256*256);Draw::swizzle(out.pixels.data(),plain.data(),1024,Big);
     return true;
 }
 bool Art::preparePage(const uint8_t *data,int size,Ready &out){
-    int w,h;auto rgba=decode(data,size,w,h);if(!rgba)return false;
-    std::vector<uint32_t> page(Page*Page);shrink(rgba,w,h,Page,page.data());stbi_image_free(rgba);
+    int w,h;auto rgb=decode(data,size,w,h);if(!rgb)return false;
+    std::vector<uint32_t> page(Page*Page);shrinkImpl<3>(rgb,w*3,w,h,Page,page.data(),Page);stbi_image_free(rgb);
     out.color=Tint::of(page.data(),Page*Page);out.pixels.resize(128*128);
     for(int y=0;y<Page;y++)memcpy(&out.pixels[y*128],&page[y*Page],Page*4);
     cut(out.pixels.data(),128,Page,4);return true;
 }
 bool Art::prepareThumb(const uint8_t *data,int size,uint32_t *out){
-    int w,h;auto rgba=decode(data,size,w,h);if(!rgba)return false;
-    shrink(rgba,w,h,ThumbSize,out);stbi_image_free(rgba);return true;
+    int w,h;auto rgb=decode(data,size,w,h);if(!rgb)return false;
+    shrinkImpl<3>(rgb,w*3,w,h,ThumbSize,out,ThumbSize);stbi_image_free(rgb);return true;
 }
 
 void Art::init(){
