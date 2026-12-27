@@ -10,6 +10,17 @@ add_link_options(-Wl,--wrap=select,--wrap=gethostbyname,--wrap=pte_osSemaphoreCa
 include_directories(include vendor vendor/cspot/include vendor/cspot/generated
   vendor/cspot/bell/include vendor/cspot/bell/include/platform
   vendor/cspot/bell/tremor vendor/cspot/bell/cJSON vendor/cspot/bell/nanopb)
+set(SPOTIPSP_DEPS "${CMAKE_SOURCE_DIR}/build/deps/install")
+if(EXISTS "${SPOTIPSP_DEPS}/lib/libcurl.a" AND EXISTS "${SPOTIPSP_DEPS}/lib/libmbedtls.a")
+  include_directories(BEFORE "${SPOTIPSP_DEPS}/include")
+  set(SPOTIPSP_NET_LIBS
+    "${SPOTIPSP_DEPS}/lib/libcurl.a"
+    "${SPOTIPSP_DEPS}/lib/libmbedtls.a"
+    "${SPOTIPSP_DEPS}/lib/libmbedx509.a"
+    "${SPOTIPSP_DEPS}/lib/libmbedcrypto.a")
+else()
+  set(SPOTIPSP_NET_LIBS curl mbedtls mbedx509 mbedcrypto z)
+endif()
 file(GLOB CSPOT vendor/cspot/src/*.cpp vendor/cspot/generated/protobuf/*.c)
 list(FILTER CSPOT EXCLUDE REGEX "ZeroconfAuthenticator.cpp$")
 file(GLOB BELL vendor/cspot/bell/src/*.cpp vendor/cspot/bell/src/*.c
@@ -38,7 +49,7 @@ else()
   target_compile_definitions(cspot PRIVATE SPOTIPSP_NO_DEBUG_LOG)
 endif()
 target_link_options(spotipsp PRIVATE -Wl,--gc-sections)
-target_link_libraries(spotipsp cspot curl mbedtls mbedx509 mbedcrypto z m
+target_link_libraries(spotipsp cspot ${SPOTIPSP_NET_LIBS} m
   pspgu pspge pspdisplay pspctrl pspaudio psppower pspnet_apctl
   pspnet pspdebug psprtc)
 create_pbp_file(TARGET spotipsp TITLE spotiPSP MEMSIZE 1 BUILD_PRX
@@ -46,6 +57,7 @@ create_pbp_file(TARGET spotipsp TITLE spotiPSP MEMSIZE 1 BUILD_PRX
 add_custom_command(TARGET spotipsp POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets)
 add_executable(probe tests/probe.cpp src/Utils.cpp src/Sockets.cpp src/Waits.cpp src/PspClock.cpp)
-target_link_libraries(probe curl mbedtls mbedx509 mbedcrypto z m pspdebug pspge pspdisplay
+target_link_options(probe PRIVATE -Wl,--gc-sections)
+target_link_libraries(probe ${SPOTIPSP_NET_LIBS} m pspdebug pspge pspdisplay
   pspctrl psppower pspnet_apctl pspnet psprtc)
 create_pbp_file(TARGET probe TITLE "spotiPSP network probe" MEMSIZE 1 OUTPUT_DIR ${CMAKE_BINARY_DIR}/probe-package BUILD_PRX)

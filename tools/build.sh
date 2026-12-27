@@ -8,6 +8,7 @@ case "$kind" in
   dev) dev=ON ;;
   *) echo "usage: tools/build.sh [release|dev]" >&2; exit 2 ;;
 esac
+sh tools/build_deps.sh
 psp-cmake -S . -B "build/$kind" -DSPOTIPSP_DEVKIT="$dev"
 cmake --build "build/$kind" -j "${BUILD_JOBS:-2}"
 # A new SDK that names it otherwise would bring back the wait that never sleeps.
