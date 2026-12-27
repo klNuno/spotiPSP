@@ -78,19 +78,36 @@ ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<
         };
 }
 
+void ChunkedAudioStream::setPaused(bool paused)
+{
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        isPaused = paused;
+    }
+    stateCv.notify_all();
+}
+
 // In this order: the loop checks for an abort after it sets isRunning, so a
 // cancel is never lost, even one that arrives before the loop starts.
 void ChunkedAudioStream::cancel()
 {
     byteStream->abort();
-    isRunning = false;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        isRunning = false;
+    }
+    stateCv.notify_all();
 }
 
 // The playback loop makes the jump. The decoder may still be opening the file,
 // and a jump waits for its chunk, which must not hold the buttons.
 void ChunkedAudioStream::seekMs(uint32_t positionMs)
 {
-    seekTo = positionMs;
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        seekTo = positionMs;
+    }
+    stateCv.notify_all();
 }
 
 void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
@@ -99,8 +116,10 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
     spotipsp_diagnostic("decoder open begin");
 #endif
     try {
-        isRunning = true;
-        if (byteStream->isAborted()) isRunning = false;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            isRunning = !byteStream->isAborted();
+        }
 
         byteStream->setEnableLoadAhead(false);
         // The end of the file tells the decoder how long the song is, which
@@ -177,7 +196,10 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
             }
             else
             {
-                BELL_SLEEP_MS(100);
+                std::unique_lock<std::mutex> lock(stateMutex);
+                stateCv.wait(lock, [this]() {
+                    return !isPaused.load() || !isRunning.load() || seekTo.load() >= 0;
+                });
             }
         }
 

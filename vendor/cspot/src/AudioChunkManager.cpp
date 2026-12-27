@@ -75,7 +75,7 @@ void AudioChunkManager::runTask() {
     this->isRunning = true;
     std::pair<std::vector<uint8_t>, bool> audioPair;
     while (isRunning) {
-        if (this->audioChunkDataQueue.wtpop(audioPair, 100)) {
+        if (this->audioChunkDataQueue.wpop(audioPair)) {
             std::scoped_lock lock(this->chunkMutex);
             const auto &data = audioPair.first;
             if (data.size() < 2) continue;

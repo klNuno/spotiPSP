@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <condition_variable>
 #include <mutex>
 #include <ctime>
 #include <malloc.h>
@@ -62,8 +63,10 @@ std::string httpFailureMessage() {
 // Every line used to open, append and close the log on the Memory Stick under
 // one lock, from the network, chunk and decoder threads alike. On hardware a
 // Memory Stick write can block for tens of milliseconds. Lines now go to a
-// bounded buffer that a low-priority thread appends every 200 ms.
+// bounded buffer that a low-priority thread wakes to coalesce over 200 ms and
+// then sleeps until the next line arrives.
 static std::mutex logBufferMutex;
+static std::condition_variable logBufferCv;
 static std::string logPending;
 static uint32_t logDropped = 0;
 static bool logWriterStarted = false;
@@ -91,6 +94,10 @@ void logFlush() {
 static void *logWriter(void *) {
     setTaskPriority(TaskPriority::Log);
     for (;;) {
+        {
+            std::unique_lock<std::mutex> g(logBufferMutex);
+            logBufferCv.wait(g, [] { return !logPending.empty() || logDropped != 0; });
+        }
         sceKernelDelayThread(200000);
         logFlush();
     }
@@ -105,10 +112,15 @@ void logLine(const char *format, ...) {
     va_end(args);
     size_t length = std::min(sizeof(line) - 2, size_t(n) + size_t(m < 0 ? 0 : m));
     line[length] = '\n';
-    std::lock_guard<std::mutex> g(logBufferMutex);
-    if (!logWriterStarted) logWriterStarted = start_pthread(logWriter, nullptr, 16 * 1024);
-    if (logPending.size() + length + 1 > LogBufferLimit) { logDropped++; return; }
-    logPending.append(line, length + 1);
+    bool wake = false;
+    {
+        std::lock_guard<std::mutex> g(logBufferMutex);
+        if (!logWriterStarted) logWriterStarted = start_pthread(logWriter, nullptr, 16 * 1024);
+        wake = logPending.empty() && logDropped == 0;
+        if (logPending.size() + length + 1 > LogBufferLimit) { logDropped++; }
+        else { logPending.append(line, length + 1); }
+    }
+    if (wake) logBufferCv.notify_one();
 }
 
 static std::atomic<uint32_t> decodeMicros{0}, decodeBytes{0};

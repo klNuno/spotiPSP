@@ -22,7 +22,7 @@ void fadeIn(Block &pcm){
 }
 
 PspAudio::PspAudio(){softwareVolumeControl=false;start_pthread(run,this,64*1024);}
-void PspAudio::setPaused(bool v){paused=v;cv.notify_all();}
+void PspAudio::setPaused(bool v){{std::lock_guard<std::mutex> g(mutex);paused=v;}cv.notify_all();}
 void PspAudio::flush(){std::lock_guard<std::mutex> g(mutex);used=readAt=writeAt=0;heard=fed.load();generation++;decoderAhead(false);cv.notify_all();}
 void PspAudio::dropUntil(uint32_t mark){
     std::lock_guard<std::mutex> g(mutex);
@@ -75,7 +75,11 @@ void *PspAudio::run(void *arg){
         bool real=false;
         if(s.paused){
             started=false;starved=false;s.buffering=false;
-            if(silent){sceKernelDelayThread(10000);continue;}
+            if(silent){
+                std::unique_lock<std::mutex> g(s.mutex);
+                s.cv.wait(g,[&]{return !s.paused.load();});
+                continue;
+            }
         }else{
             std::lock_guard<std::mutex> g(s.mutex);
             if(generation!=s.generation){generation=s.generation;started=false;starved=false;}

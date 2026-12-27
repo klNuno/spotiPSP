@@ -60,6 +60,7 @@ struct ChunkedAudioStream {
     std::shared_ptr<AudioSink> audioSink;
     pcmDataCallback pcmCallback;
     ChunkedAudioStream(std::vector<uint8_t> gid, uint32_t startMs, bool paused) : gid(gid), startMs(startMs), isPaused(paused) {}
+    void setPaused(bool p) { isPaused = p; }
     void cancel() { cancelled = true; }
     void seekMs(uint32_t ms) { soughtMs = int(ms); }
     void startPlaybackLoop(uint8_t *, size_t) {

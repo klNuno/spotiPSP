@@ -5,6 +5,7 @@
 #include <string>
 #include <functional>
 #include <atomic>
+#include <condition_variable>
 #include <mutex>
 
 #include "Utils.h"
@@ -13,7 +14,6 @@
 #include "Session.h"
 #include "SpotifyTrack.h"
 #include "AudioSink.h"
-#include <mutex>
 #include "Task.h"
 
 class Player : public bell::Task {
@@ -23,7 +23,8 @@ private:
     SpotifyTrack *nextTrack = nullptr;
     std::shared_ptr<AudioSink> audioSink;
     std::mutex loadTrackMutex;
-    WrappedMutex nextTrackMutex;
+    std::mutex nextTrackMutex;
+    std::condition_variable nextTrackCv;
     WrappedMutex currentTrackMutex;
     void runTask();
 

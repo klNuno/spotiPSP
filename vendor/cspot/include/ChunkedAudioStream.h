@@ -5,7 +5,9 @@
 #include <array>
 #include <unistd.h>
 #include <atomic>
+#include <condition_variable>
 #include <functional>
+#include <mutex>
 #include "ivorbisfile.h"
 #include "MercuryManager.h"
 #include "AudioSink.h"
@@ -41,6 +43,8 @@ private:
     std::shared_ptr<MercuryManager> manager;
     std::vector<uint8_t> fileId;
     std::atomic<int32_t> seekTo{-1};    // jump asked for, in ms
+    std::mutex stateMutex;
+    std::condition_variable stateCv;
 
 public:
     ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<uint8_t> audioKey, uint32_t duration, std::shared_ptr<MercuryManager> manager, uint32_t startPositionMs, bool isPaused);
@@ -55,6 +59,7 @@ public:
     std::shared_ptr<AudioSink> audioSink;
 
     std::vector<uint8_t> read(size_t bytes);
+    void setPaused(bool paused);
     /** Asks for a jump. Does not wait for it. */
     void seekMs(uint32_t positionMs);
     void seek(size_t pos, Whence whence);

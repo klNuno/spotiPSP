@@ -24,7 +24,7 @@ void Player::pause()
     {
         if (currentTrack->audioStream != nullptr)
         {
-            this->currentTrack->audioStream->isPaused = true;
+            this->currentTrack->audioStream->setPaused(true);
         }
     }
     currentTrackMutex.unlock();
@@ -37,7 +37,7 @@ void Player::play()
     {
         if (currentTrack->audioStream != nullptr)
         {
-            this->currentTrack->audioStream->isPaused = false;
+            this->currentTrack->audioStream->setPaused(false);
         }
     }
     currentTrackMutex.unlock();
@@ -110,17 +110,21 @@ void Player::runTask()
     while (isRunning)
     {
         // Looked at under the lock: a skip may be deleting this very track.
-        this->nextTrackMutex.lock();
-        SpotifyTrack *ready = nextTrack != nullptr && nextTrack->loaded ? nextTrack : nullptr;
-        uint32_t load = loads;
-        if (ready != nullptr)
+        SpotifyTrack *ready = nullptr;
+        uint32_t load = 0;
         {
+            std::unique_lock<std::mutex> nextLock(this->nextTrackMutex);
+            this->nextTrackCv.wait(nextLock, [this]() {
+                return !this->isRunning.load() || (this->nextTrack != nullptr && this->nextTrack->loaded);
+            });
+            if (!this->isRunning.load()) break;
+            ready = this->nextTrack;
+            load = loads;
             currentTrackMutex.lock();
             currentTrack = ready;
             this->nextTrack = nullptr;
             currentTrackMutex.unlock();
         }
-        this->nextTrackMutex.unlock();
         if (ready != nullptr)
         {
             try {
@@ -138,18 +142,17 @@ void Player::runTask()
             currentTrackMutex.unlock();
             delete finished;
         }
-        else
-        {
-            usleep(10000);
-        }
-
     }
     free(pcmOut);
 }
 
 void Player::stop() {
     CSPOT_LOG(info, "Trying to stop");
-    this->isRunning = false;
+    {
+        std::lock_guard<std::mutex> nextLock(this->nextTrackMutex);
+        this->isRunning = false;
+    }
+    this->nextTrackCv.notify_all();
     cancelCurrentTrack();
     std::scoped_lock lock(this->runningMutex);
     if(this->nextTrack != nullptr)
@@ -212,10 +215,11 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
         bool current = this->nextTrack == track;   // not replaced while its key was on the way
         this->nextTrackMutex.unlock();
         if (!current) return;
-        track->audioStream->isPaused = trackLoadedCallback();
+        track->audioStream->setPaused(trackLoadedCallback());
 
         // Before the new song is offered: the player task may take it at once.
         cancelCurrentTrack();
+        bool notify = false;
         this->nextTrackMutex.lock();
         if (this->nextTrack == track)
         {
@@ -223,8 +227,10 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
             track->audioStream->audioSink = this->audioSink;
             track->audioStream->pcmCallback = framesCallback;
             track->loaded = true;
+            notify = true;
         }
         this->nextTrackMutex.unlock();
+        if (notify) this->nextTrackCv.notify_one();
     };
     this->nextTrackMutex.lock();
     this->nextTrack = track;
