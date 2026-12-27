@@ -16,7 +16,10 @@
 #include <psprtc.h>
 #include <psputility.h>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+// Replacing libstdc++'s verbose terminate handler avoids linking the C++ demangler.
+namespace __gnu_cxx { void __verbose_terminate_handler() { std::abort(); } }
 PSP_MODULE_INFO("spotiPSP",0,1,0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 PSP_HEAP_SIZE_KB(32*1024);
