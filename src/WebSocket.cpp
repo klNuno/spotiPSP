@@ -6,8 +6,14 @@
 #include <cstring>
 #include <cstdlib>
 #include <algorithm>
+#include <mutex>
 namespace {
-bool randomBytes(unsigned char *out,size_t n){mbedtls_entropy_context e;mbedtls_entropy_init(&e);int r=mbedtls_entropy_func(&e,out,n);mbedtls_entropy_free(&e);return r==0;}
+bool randomBytes(unsigned char *out,size_t n){
+    struct Entropy{mbedtls_entropy_context ctx;Entropy(){mbedtls_entropy_init(&ctx);}~Entropy(){mbedtls_entropy_free(&ctx);}};
+    static std::mutex m;static Entropy e;
+    std::lock_guard<std::mutex> g(m);
+    return mbedtls_entropy_func(&e.ctx,out,n)==0;
+}
 std::string base64(const unsigned char *p,size_t n){unsigned char out[128];size_t len=0;mbedtls_base64_encode(out,sizeof(out),&len,p,n);return std::string((char*)out,len);}
 constexpr size_t MAX_MESSAGE=512*1024;
 }
@@ -44,14 +50,14 @@ bool WebSocket::connect(const std::string &host,const std::string &path){
 bool WebSocket::sendFrame(unsigned opcode,const std::string &s){
     if(s.size()>65535)return false;
     unsigned char mask[4];if(!randomBytes(mask,4))return false;
-    std::string frame;frame+=char(0x80|opcode);
+    std::string frame;frame.reserve(8+s.size());frame+=char(0x80|opcode);
     if(s.size()<126)frame+=char(0x80|s.size());
     else{frame+=char(0xfe);frame+=char(s.size()>>8);frame+=char(s.size());}
     frame.append((char*)mask,4);for(size_t i=0;i<s.size();i++)frame+=char(s[i]^mask[i%4]);return write(frame);
 }
 int WebSocket::closing(const char *reason,int code){failure=std::string(reason)+" ("+std::to_string(code)+")";return -1;}
 int WebSocket::receive(std::string &message){
-    char buf[16384];size_t n=0;auto r=curl_easy_recv(curl,buf,sizeof(buf),&n);
+    char buf[4096];size_t n=0;auto r=curl_easy_recv(curl,buf,sizeof(buf),&n);
     if(r!=CURLE_OK&&r!=CURLE_AGAIN)return closing("read error",r);
     if(r==CURLE_OK&&!n)return closing("closed without a word");
     input.append(buf,n);if(input.size()>MAX_MESSAGE+16)return closing("too much data");
