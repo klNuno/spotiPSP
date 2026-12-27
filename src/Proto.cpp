@@ -15,33 +15,38 @@ bool pbVarint(const uint8_t **p, const uint8_t *end, uint64_t *v) {
     return false;
 }
 
+bool pbNext(const uint8_t **p, const uint8_t *end, PbTag *out) {
+    uint64_t key = 0;
+    if (*p >= end || !pbVarint(p, end, &key)) return false;
+    out->field = static_cast<int>(key >> 3);
+    out->wire = static_cast<int>(key & 7);
+    out->val = 0;
+    out->bytes = {nullptr, 0};
+    if (out->wire == 2) {
+        uint64_t len = 0;
+        if (!pbVarint(p, end, &len) || len > static_cast<uint64_t>(end - *p)) return false;
+        out->bytes = {*p, static_cast<size_t>(len)};
+        *p += len;
+        return true;
+    }
+    if (out->wire == 0) {
+        return pbVarint(p, end, &out->val);
+    }
+    if (out->wire == 5 || out->wire == 1) {
+        size_t len = out->wire == 5 ? 4 : 8;
+        if (static_cast<size_t>(end - *p) < len) return false;
+        out->bytes = {*p, len};
+        *p += len;
+        return true;
+    }
+    return false;
+}
+
 std::vector<PbField> pbLenFields(const uint8_t *p, const uint8_t *end, int want) {
     std::vector<PbField> out;
-    uint64_t key = 0;
-    while (p < end && pbVarint(&p, end, &key)) {
-        int field = static_cast<int>(key >> 3), wt = static_cast<int>(key & 7);
-        uint64_t len = 0;
-        if (wt == 2) {
-            if (!pbVarint(&p, end, &len) || len > static_cast<uint64_t>(end - p)) {
-                break;
-            }
-            if (field == want) {
-                out.push_back({p, static_cast<size_t>(len)});
-            }
-        } else if (wt == 0) {
-            if (!pbVarint(&p, end, &len)) {
-                break;
-            }
-            len = 0;
-        } else if (wt == 5 || wt == 1) {
-            len = wt == 5 ? 4 : 8;
-            if (static_cast<uint64_t>(end - p) < len) {
-                break;
-            }
-        } else {
-            break;
-        }
-        p += len;
+    PbTag t;
+    while (pbNext(&p, end, &t)) {
+        if (t.wire == 2 && t.field == want) out.push_back(t.bytes);
     }
     return out;
 }
@@ -55,23 +60,9 @@ std::string pbString(const PbField &f) {
 }
 
 uint64_t pbVarintField(const uint8_t *p, const uint8_t *end, int want) {
-    uint64_t key = 0;
-    while (p < end && pbVarint(&p, end, &key)) {
-        int field = static_cast<int>(key >> 3), wt = static_cast<int>(key & 7);
-        uint64_t v = 0;
-        if (wt == 0) {
-            if (!pbVarint(&p, end, &v)) break;
-            if (field == want) return v;
-        } else if (wt == 2) {
-            if (!pbVarint(&p, end, &v) || v > static_cast<uint64_t>(end - p)) break;
-            p += v;
-        } else if (wt == 5 || wt == 1) {
-            size_t len = wt == 5 ? 4 : 8;
-            if (static_cast<size_t>(end - p) < len) break;
-            p += len;
-        } else {
-            break;
-        }
+    PbTag t;
+    while (pbNext(&p, end, &t)) {
+        if (t.wire == 0 && t.field == want) return t.val;
     }
     return 0;
 }
@@ -85,11 +76,11 @@ int32_t pbZigzag(uint64_t z) {
 }
 
 // The gid is a big-endian 128-bit number; its base62 form has 22 digits.
-std::string gid_to_base62(const std::string &gid) {
+std::string gid_to_base62(const uint8_t *gid, size_t len) {
     static const char *digits = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-    if (gid.size() != 16) return "";
+    if (!gid || len != 16) return "";
     uint8_t n[16];
-    memcpy(n, gid.data(), sizeof(n));
+    memcpy(n, gid, sizeof(n));
     char out[22];
     for (int k = 21; k >= 0; k--) {
         unsigned rem = 0;
@@ -103,13 +94,21 @@ std::string gid_to_base62(const std::string &gid) {
     return std::string(out, sizeof(out));
 }
 
-std::string bytes_to_hex(const std::string &bytes) {
+std::string gid_to_base62(const std::string &gid) {
+    return gid_to_base62(reinterpret_cast<const uint8_t*>(gid.data()), gid.size());
+}
+
+std::string bytes_to_hex(const uint8_t *bytes, size_t len) {
     static const char *hex = "0123456789abcdef";
-    std::string out;
-    out.reserve(bytes.size() * 2);
-    for (unsigned char c : bytes) {
-        out += hex[c >> 4];
-        out += hex[c & 0x0F];
+    std::string out(len * 2, '\0');
+    for (size_t i = 0; i < len; i++) {
+        unsigned char c = bytes[i];
+        out[i * 2] = hex[c >> 4];
+        out[i * 2 + 1] = hex[c & 0x0F];
     }
     return out;
+}
+
+std::string bytes_to_hex(const std::string &bytes) {
+    return bytes_to_hex(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
 }

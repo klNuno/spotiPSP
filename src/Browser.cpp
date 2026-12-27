@@ -10,8 +10,13 @@
 #include <cstring>
 
 static PbField field(const std::string &s){return {reinterpret_cast<const uint8_t*>(s.data()),s.size()};}
-static std::string stringField(PbField p,int n){auto f=pbLenFields(p,n);return f.empty()?"":pbString(f[0]);}
-static CatalogItem item(std::string uri,std::string name,CatalogItem::Kind kind=CatalogItem::TRACK){CatalogItem i;i.uri=uri;i.name=name;i.kind=kind;return i;}
+static std::string stringField(PbField p,int n){
+    std::string out;
+    pbForEach(p,[&](int f,int wt,uint64_t,PbField b){if(f==n&&wt==2){out.assign(reinterpret_cast<const char*>(b.first),b.second);return false;}return true;});
+    return out;
+}
+static bool hasPrefix(PbField b,const char *pre){size_t n=strlen(pre);return b.second>=n&&memcmp(b.first,pre,n)==0;}
+static CatalogItem item(std::string uri,std::string name,CatalogItem::Kind kind=CatalogItem::TRACK){CatalogItem i;i.uri=std::move(uri);i.name=std::move(name);i.kind=kind;return i;}
 static void applyMetadata(CatalogItem &row,const TrackMeta &meta){
     row.name=meta.name;row.subtitle=meta.artist;row.imageUrl=meta.coverUrl;
     row.durationMs=meta.durationMs;row.album=meta.albumLink;row.artists=meta.artists;row.metadataReady=true;row.metadataUnavailable=false;
@@ -140,13 +145,30 @@ void Browser::library(bool force){
                 size_t m=meta.size()==entries.size()?j:pi++;std::string name;
                 std::string picture,large;int songs=0;
                 if(m<meta.size()){
-                    songs=int(pbVarintField(meta[m],3));
-                    auto attrs=pbLenFields(meta[m],2);
-                    if(!attrs.empty()){
-                        name=stringField(attrs[0],1);
-                        // Sizes of the playlist's own picture, smallest first when named so.
-                        for(auto p:pbLenFields(attrs[0],13)){auto u=stringField(p,2),size=stringField(p,1);if(picture.empty()||size=="small")picture=u;if(size!="small"&&size!="xlarge")large=u;}
-                    }
+                    bool hasSongs=false,hasAttrs=false;
+                    pbForEach(meta[m],[&](int f,int wt,uint64_t v,PbField b){
+                        if(f==3&&wt==0&&!hasSongs){songs=int(v);hasSongs=true;}
+                        else if(f==2&&wt==2&&!hasAttrs){
+                            hasAttrs=true;bool hasName=false;
+                            pbForEach(b,[&](int af,int awt,uint64_t,PbField ab){
+                                if(af==1&&awt==2&&!hasName){name.assign(reinterpret_cast<const char*>(ab.first),ab.second);hasName=true;}
+                                else if(af==13&&awt==2){
+                                    // Sizes of the playlist's own picture, smallest first when named so.
+                                    PbField u{nullptr,0},sz{nullptr,0};
+                                    pbForEach(ab,[&](int pf,int pwt,uint64_t,PbField pb){
+                                        if(pf==1&&pwt==2&&!sz.first)sz=pb;
+                                        else if(pf==2&&pwt==2&&!u.first)u=pb;
+                                        return !sz.first||!u.first;
+                                    });
+                                    bool isSmall=sz.second==5&&memcmp(sz.first,"small",5)==0;
+                                    bool isXlarge=sz.second==6&&memcmp(sz.first,"xlarge",6)==0;
+                                    if(picture.empty()||isSmall){if(u.first)picture.assign(reinterpret_cast<const char*>(u.first),u.second);else picture.clear();}
+                                    if(!isSmall&&!isXlarge){if(u.first)large.assign(reinterpret_cast<const char*>(u.first),u.second);else large.clear();}
+                                }
+                            });
+                        }
+                        return !hasSongs||!hasAttrs;
+                    });
                 }
                 if(name.empty())name="Playlist "+std::to_string(list.size());
                 auto row=item(uri,name,CatalogItem::PLAYLIST);row.imageUrl=picture;row.largeUrl=large;row.size=songs;
@@ -183,17 +205,43 @@ void Browser::open(CatalogItem entry){
                 if(gen!=generation.load())return;
                 auto res=runtime.api.get_liked_page(next,200);logLine("liked page HTTP=%ld bytes=%u",res.status,unsigned(res.body.size()));
                 if(!res.ok()){ok=false;break;}ok=true;
-                for(auto p:pbLenFields(field(res.body),1)){
-                    auto uri=stringField(p,1);
-                    if(!pbVarintField(p,3)&&uri.find(SPOTIFY_TRACK_HEADER)==0)ids.push_back(uri);
-                    if(ids.size()>=10000)break;
-                }
-                auto token=stringField(field(res.body),2);if(token==next)break;next=token;
+                PbField tok{nullptr,0};
+                pbForEach(field(res.body),[&](int f,int wt,uint64_t,PbField b){
+                    if(f==1&&wt==2){
+                        if(ids.size()>=10000)return;
+                        PbField uri{nullptr,0};uint64_t removed=0;bool hasRemoved=false;
+                        pbForEach(b,[&](int ef,int ewt,uint64_t ev,PbField eb){
+                            if(ef==1&&ewt==2&&!uri.first)uri=eb;
+                            else if(ef==3&&ewt==0&&!hasRemoved){removed=ev;hasRemoved=true;}
+                            return !uri.first||!hasRemoved;
+                        });
+                        if(!removed&&uri.first&&hasPrefix(uri,SPOTIFY_TRACK_HEADER))
+                            ids.emplace_back(reinterpret_cast<const char*>(uri.first),uri.second);
+                    }else if(f==2&&wt==2&&!tok.first){
+                        tok=b;
+                    }
+                });
+                std::string token=tok.first?pbString(tok):std::string();
+                if(token==next)break;next=std::move(token);
             }while(!next.empty()&&ids.size()<10000);
         }else if(entry.kind==CatalogItem::PLAYLIST){
             auto res=runtime.api.get_playlist(entry.uri.substr(17));ok=res.ok();
-            auto c=pbLenFields(field(res.body),5);
-            if(!c.empty())for(auto p:pbLenFields(c[0],3)){auto uri=stringField(p,1);if(uri.find(SPOTIFY_TRACK_HEADER)==0)ids.push_back(uri);if(ids.size()>=10000)break;}
+            pbForEach(field(res.body),[&](int f,int wt,uint64_t,PbField c){
+                if(f!=5||wt!=2)return true;
+                pbForEach(c,[&](int ef,int ewt,uint64_t,PbField p){
+                    if(ef!=3||ewt!=2)return true;
+                    pbForEach(p,[&](int uf,int uwt,uint64_t,PbField uri){
+                        if(uf==1&&uwt==2){
+                            if(hasPrefix(uri,SPOTIFY_TRACK_HEADER))
+                                ids.emplace_back(reinterpret_cast<const char*>(uri.first),uri.second);
+                            return false;
+                        }
+                        return true;
+                    });
+                    return ids.size()<10000;
+                });
+                return false;
+            });
         }else if(entry.kind==CatalogItem::ALBUM){
             auto res=runtime.api.get_extended({entry.uri},EXT_ALBUM_V4);auto entities=parseExtendedEntities(res.body);AlbumMeta album;
             ok=res.ok()&&parseAlbumMeta(entities[entry.uri],&album);ids=std::move(album.trackUris);
@@ -231,18 +279,21 @@ void Browser::metadata(int row){
 void Browser::fetchMetadata(std::vector<std::string> ids,bool forSort){
     if(ids.empty())return;
     unsigned gen=generation.load();metadataBusy=true;
-    runtime.net.post([this,gen,ids=std::move(ids),forSort]{
+    runtime.net.post([this,gen,ids=std::move(ids),forSort]()mutable{
         if(gen!=generation.load())return;
         uint64_t started=nowMicros();
         auto res=runtime.api.get_tracks_metadata(ids);std::map<std::string,TrackMeta> meta;parseExtendedMetadata(res.body,&meta);
         logLine("titles HTTP=%ld requested=%u resolved=%u ms=%u",res.status,unsigned(ids.size()),unsigned(meta.size()),unsigned((nowMicros()-started)/1000));
-        runtime.net.deliver([this,gen,ids,forSort,meta=std::move(meta),ok=res.ok()]{
+        std::sort(ids.begin(),ids.end());
+        runtime.net.deliver([this,gen,ids=std::move(ids),forSort,meta=std::move(meta),ok=res.ok()]{
             if(gen!=generation.load())return;metadataBusy=false;
-            for(auto &m:meta)cache.rememberMetadata(m.first,m.second,nowMicros());
+            uint64_t now=nowMicros();
+            for(auto &m:meta)cache.rememberMetadata(m.first,m.second,now);
             for(auto &row:rows){
+                if(row.metadataReady)continue;
                 auto found=meta.find(row.uri);
                 if(found!=meta.end()&&!found->second.name.empty())applyMetadata(row,found->second);
-                else if(ok&&std::find(ids.begin(),ids.end(),row.uri)!=ids.end()){row.metadataReady=true;row.metadataUnavailable=true;}
+                else if(ok&&std::binary_search(ids.begin(),ids.end(),row.uri)){row.metadataReady=true;row.metadataUnavailable=true;}
             }
             if(!ok){
                 error=sorting?"Spotify did not send the titles. Press Square to sort again.":"Spotify did not send some of the titles.";
