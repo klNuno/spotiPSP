@@ -104,7 +104,7 @@ python3 tools/check_account_api.py
 
 ## Sign-in and security
 
-The PSP announces itself on the local network only while the sign-in screen is open, for ten minutes at most. A guest network that isolates its devices hides it from the phone. `authBlob.json` is worth a password: the package never contains it, nor any log.
+The PSP announces itself on the local network only while the sign-in screen is open, for ten minutes at most. Meanwhile it writes one byte to each address of its network (the first three numbers of its own): on WPA2 the PSP hears nothing sent to everyone, so it has to speak first for a phone to reach it. A guest network that isolates its devices hides it from the phone. `authBlob.json` is worth a password: the package never contains it, nor any log.
 
 Every HTTPS connection checks the certificate and the host name against `assets/cacert.pem`. Dates come from the PSP's clock: if it is wrong, certificates are refused.
 
