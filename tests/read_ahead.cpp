@@ -18,7 +18,7 @@ int main() {
     auto manager = std::make_shared<MercuryManager>(MercuryManager::noise(10 * AUDIO_CHUNK_SIZE + 4321), key);
     ChunkedByteStream stream(manager);
     stream.setFileInfo(id, key);
-    stream.fetchFileInformation();
+    stream.fetchFileInformation(true);
     check(stream.size() == manager->plain.size(), "file size from the header chunk");
     stream.setEnableLoadAhead(true);
     // Chunk 5 gets no answer the first time.
@@ -62,7 +62,7 @@ int main() {
     auto play = [&](size_t bytes) {
         ChunkedByteStream song(slow);
         song.setFileInfo(id, key);
-        song.fetchFileInformation();
+        song.fetchFileInformation(true);
         check(song.size() == slow->plain.size(), "file size over a slow link");
         song.setEnableLoadAhead(true);
         song.seek(0);

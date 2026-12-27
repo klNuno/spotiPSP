@@ -42,6 +42,32 @@ int main(int, char **argv) {
         check(heard.finished == 1, "the end is announced once");
         check(heard.sum == 0xcd5919c9, "the samples the hardware test expects");
     }
+    // The length Spotify announces is enough to start: on a PSP-3000 the end of
+    // the file, read only to learn it, held a song back for 6.8 s. The length
+    // may be off, the samples are the same.
+    const uint32_t tail = (song.size() / 4 - 0x1000 + 3) / 4 * 16;
+    for (uint32_t announced : {8000, 7600, 8400}) {
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        manager->loseStart = tail;
+        manager->loseForever = true;
+        ChunkedAudioStream stream(id, key, announced, manager, 0, false);
+        Heard heard; listen(stream, heard);
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        check(!manager->requests(tail), "a song starts without the end of its file");
+        check(heard.bytes == 8 * 44100 * 4 && heard.sum == 0xcd5919c9 && heard.finished == 1, "and plays whole, the same samples");
+    }
+    for (uint32_t to : {1, 500, 2000, 4321, 6000, 7999}) {
+        uint32_t sums[2]; size_t lengths[2];
+        for (int known : {0, 1}) {
+            auto manager = std::make_shared<MercuryManager>(song, key);
+            ChunkedAudioStream stream(id, key, known ? 8000 : 0, manager, to, false);
+            Heard heard; listen(stream, heard);
+            stream.startPlaybackLoop(pcm.data(), pcm.size());
+            sums[known] = heard.sum; lengths[known] = heard.bytes;
+        }
+        check(sums[0] == sums[1] && lengths[0] == lengths[1], "a jump lands on the same sample without the end of the file");
+        check(lengths[1] == size_t(8 * 44100 - to * 441 / 10) * 4, "the one asked for");
+    }
     {
         // The Wi-Fi is away when the song opens. The other thread stands for
         // the decoder's: only that one may wait.
@@ -109,5 +135,5 @@ int main(int, char **argv) {
         stream.startPlaybackLoop(pcm.data(), pcm.size());
         check(heard.bytes == 0 && heard.finished == 0, "a track skipped before it starts stays silent");
     }
-    std::puts("PASS audio stream: lost header, link down, exact samples, jump while opening and playing, skip during a stall, skip before the start");
+    std::puts("PASS audio stream: start without the end of the file, lost header, link down, exact samples, jump while opening and playing, skip during a stall, skip before the start");
 }

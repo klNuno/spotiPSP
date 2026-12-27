@@ -103,8 +103,13 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
         if (byteStream->isAborted()) isRunning = false;
 
         byteStream->setEnableLoadAhead(false);
-        byteStream->fetchFileInformation();
-        int32_t r = ov_open_callbacks(this, &vorbisFile, NULL, 0, vorbisCallbacks);
+        // The end of the file tells the decoder how long the song is, which
+        // Spotify already said: it used to hold back the first note.
+        bool known = duration > 1000;
+        byteStream->fetchFileInformation(!known);
+        int64_t size = int64_t(byteStream->size()) - SPOTIFY_HEADER_SIZE;
+        int32_t r = known ? ov_open_known(this, &vorbisFile, size, duration, vorbisCallbacks)
+                          : ov_open_callbacks(this, &vorbisFile, NULL, 0, vorbisCallbacks);
     #ifdef __PSP__
         spotipsp_diagnostic("decoder open end");
     #endif

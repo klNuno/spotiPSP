@@ -62,7 +62,7 @@ void ChunkedByteStream::requestFileInformation() {
     beginChunk->keepInMemory = true;
 }
 
-void ChunkedByteStream::fetchFileInformation() {
+void ChunkedByteStream::fetchFileInformation(bool withEnd) {
     // A reconnect fails the header chunk too; ask again on the new link
     // rather than reading a zero file size (the stream then never opened).
     bool headerLoaded = false;
@@ -88,16 +88,18 @@ void ChunkedByteStream::fetchFileInformation() {
     this->fileSize = beginChunk->headerFileSize;
     chunks.push_back(beginChunk);
 
-    auto startPosition = (this->fileSize / 4) - 0x1000;
+    if (withEnd) {
+        auto startPosition = (this->fileSize / 4) - 0x1000;
 
-    // AES block size is 16, so the index must be divisible by it
-    while ((startPosition * 4) % 16 != 0)
-        startPosition++; // ik, ugly lol
+        // AES block size is 16, so the index must be divisible by it
+        while ((startPosition * 4) % 16 != 0)
+            startPosition++; // ik, ugly lol
 
-    auto endChunk = mercuryManager->fetchAudioChunk(fileId, audioKey, startPosition, fileSize / 4);
-    endChunk->keepInMemory = true;
+        auto endChunk = mercuryManager->fetchAudioChunk(fileId, audioKey, startPosition, fileSize / 4);
+        endChunk->keepInMemory = true;
 
-    chunks.push_back(endChunk);
+        chunks.push_back(endChunk);
+    }
 
     // The rest of the first chunk; its head is already on the way.
     if (this->fileSize > 0x4000 * 4)
@@ -116,7 +118,10 @@ std::shared_ptr<AudioChunk> ChunkedByteStream::getChunkForPosition(size_t positi
 }
 
 std::shared_ptr<AudioChunk> ChunkedByteStream::requestChunk(uint16_t position) {
-    auto chunk = this->mercuryManager->fetchAudioChunk(this->fileId, this->audioKey, position);
+    // Not past the end of the file.
+    uint32_t start = position * (AUDIO_CHUNK_SIZE / 4), end = start + AUDIO_CHUNK_SIZE / 4;
+    if (start < fileSize / 4) end = std::min<uint32_t>(end, (fileSize + 3) / 4);
+    auto chunk = this->mercuryManager->fetchAudioChunk(this->fileId, this->audioKey, start, end);
 
     // Store a reference internally
     chunks.push_back(chunk);

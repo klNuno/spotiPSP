@@ -345,42 +345,10 @@ static int _set_link_number_preserve_pos(OggVorbis_File *vf,int link){
   return 0;
 }
 
-/* last step of the OggVorbis_File initialization; get all the offset
-   positions.  Only called by the seekable initialization (local
-   stream storage is hacked slightly; pay attention to how that's
-   done) */
-
-/* this is void and does not propogate errors up because we want to be
-   able to open and use damaged bitstreams as well as we can.  Just
-   watch out for missing information for links in the OggVorbis_File
-   struct */
-static void _prefetch_all_offsets(OggVorbis_File *vf, ogg_int64_t dataoffset){
+/* fetch beginning PCM offset of a link; the cursor is after its headers */
+static void _first_pcm_offset(OggVorbis_File *vf,int i){
   ogg_page og={0,0,0,0};
-  int i;
   ogg_int64_t ret;
-  
-  vf->dataoffsets=_ogg_malloc(vf->links*sizeof(*vf->dataoffsets));
-  vf->pcmlengths=_ogg_malloc(vf->links*2*sizeof(*vf->pcmlengths));
-  
-  for(i=0;i<vf->links;i++){
-    if(i==0){
-      /* we already grabbed the initial header earlier.  Just set the offset */
-      vf->dataoffsets[i]=dataoffset;
-      _seek_helper(vf,dataoffset);
-
-    }else{
-
-      /* seek to the location of the initial header */
-
-      _seek_helper(vf,vf->offsets[i]);
-      if(_fetch_headers(vf,&vf->vi,&vf->vc,NULL,NULL)<0){
-    	vf->dataoffsets[i]=-1;
-      }else{
-	vf->dataoffsets[i]=vf->offset;
-      }
-    }
-
-    /* fetch beginning PCM offset */
 
     if(vf->dataoffsets[i]!=-1){
       ogg_int64_t accumulated=0,pos;
@@ -428,6 +396,45 @@ static void _prefetch_all_offsets(OggVorbis_File *vf, ogg_int64_t dataoffset){
 
       vf->pcmlengths[i*2]=accumulated;
     }
+  ogg_page_release(&og);
+}
+
+/* last step of the OggVorbis_File initialization; get all the offset
+   positions.  Only called by the seekable initialization (local
+   stream storage is hacked slightly; pay attention to how that's
+   done) */
+
+/* this is void and does not propogate errors up because we want to be
+   able to open and use damaged bitstreams as well as we can.  Just
+   watch out for missing information for links in the OggVorbis_File
+   struct */
+static void _prefetch_all_offsets(OggVorbis_File *vf, ogg_int64_t dataoffset){
+  ogg_page og={0,0,0,0};
+  int i;
+  ogg_int64_t ret;
+  
+  vf->dataoffsets=_ogg_malloc(vf->links*sizeof(*vf->dataoffsets));
+  vf->pcmlengths=_ogg_malloc(vf->links*2*sizeof(*vf->pcmlengths));
+  
+  for(i=0;i<vf->links;i++){
+    if(i==0){
+      /* we already grabbed the initial header earlier.  Just set the offset */
+      vf->dataoffsets[i]=dataoffset;
+      _seek_helper(vf,dataoffset);
+
+    }else{
+
+      /* seek to the location of the initial header */
+
+      _seek_helper(vf,vf->offsets[i]);
+      if(_fetch_headers(vf,&vf->vi,&vf->vc,NULL,NULL)<0){
+    	vf->dataoffsets[i]=-1;
+      }else{
+	vf->dataoffsets[i]=vf->offset;
+      }
+    }
+
+    _first_pcm_offset(vf,i);
 
     /* get the PCM length of this link. To do this,
        get the last page of the stream */
@@ -752,6 +759,32 @@ static int _ov_open2(OggVorbis_File *vf){
   return 0;
 }
 
+/* Same as ov_open_callbacks for one bitstream whose size and duration are
+   known: the end of the file is not read. The duration only guides the search
+   of a seek and bounds it, so it need not be exact. */
+int ov_open_known(void *f,OggVorbis_File *vf,ogg_int64_t end,
+		  ogg_int64_t milliseconds,ov_callbacks callbacks){
+  int ret=_ov_open1(f,vf,NULL,0,callbacks);
+  if(ret)return ret;
+  if(!vf->seekable || end<=vf->offset || milliseconds<=0)return _ov_open2(vf);
+
+  vf->end=end;
+  vf->offsets=_ogg_calloc(2,sizeof(*vf->offsets));
+  vf->serialnos=_ogg_calloc(1,sizeof(*vf->serialnos));
+  vf->dataoffsets=_ogg_calloc(1,sizeof(*vf->dataoffsets));
+  vf->pcmlengths=_ogg_calloc(2,sizeof(*vf->pcmlengths));
+  vf->offsets[1]=end;
+  vf->serialnos[0]=vf->current_serialno;
+  vf->dataoffsets[0]=vf->offset;
+  _first_pcm_offset(vf,0);
+  vf->pcmlengths[1]=milliseconds*vf->vi.rate/1000;
+  ret=ov_raw_seek(vf,0);
+  if(ret){
+    vf->datasource=NULL;
+    ov_clear(vf);
+  }
+  return ret;
+}
 
 /* clear out the OggVorbis_File struct */
 int ov_clear(OggVorbis_File *vf){

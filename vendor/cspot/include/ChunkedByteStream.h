@@ -82,9 +82,10 @@ public:
     void requestFileInformation();
 
     /**
-     * Waits for the head of the file, then asks for its end and the rest of its first chunk.
+     * Waits for the head of the file, then asks for the rest of its first chunk
+     * and, if the decoder needs it, its end.
      */
-    void fetchFileInformation();
+    void fetchFileInformation(bool withEnd);
 
     /**
      * Enables / disables load-ahead of chunks.
