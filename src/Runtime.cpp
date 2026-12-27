@@ -65,9 +65,11 @@ void Runtime::login(LoginAction action){
 }
 void Runtime::command(std::function<void(SpircController&)> fn){
     if(status<2||browsingOnly)return;
-    std::lock_guard<std::mutex> g(commandsMutex);if(commands.size()<32)commands.push_back(std::move(fn));
+    std::lock_guard<std::mutex> g(commandsMutex);if(commands.size()<32)commands.push_back({nowMicros(),std::move(fn)});
+    if(link)link->wake();
 }
 void Runtime::play(std::vector<std::string> tracks,std::string context,bool more,bool follows){
+    if(!follows)connect.claim();
     command([tracks=std::move(tracks),context,more,follows](SpircController &p){p.playTracks(tracks,context,0,more,follows);});
 }
 void Runtime::requeue(std::vector<std::string> tracks,std::string context,bool more){
@@ -98,8 +100,11 @@ void Runtime::next(){
 }
 Playing Runtime::playing(){
     Playing p;auto s=connect.snapshot();p.version=s.version;
-    p.elsewhere=s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID;
-    if(!p.elsewhere){p.song=model.snapshot();return p;}
+    p.song=model.snapshot();
+    // Paused there while music plays here: it is here.
+    p.elsewhere=s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID&&(s.playing||p.song.paused);
+    if(!p.elsewhere)return p;
+    p.song={};
     p.device=s.deviceName;p.song.name=s.title;p.song.artist=s.artist;p.song.imageUrl=s.imageUrl;p.song.uri=s.trackUri;
     p.song.durationMs=s.durationMs;p.song.paused=!s.playing;
     int64_t at=s.positionMs+(s.playing?(nowMicros()-s.receivedAtUs)/1000:0);
@@ -108,9 +113,17 @@ Playing Runtime::playing(){
 }
 void Runtime::transport(const std::string &action,int value){
     if(browsingOnly)return;
-    auto s=connect.snapshot();
-    if(s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID){
-        net.post([this,s,action,value]{connect.command(s.activeId,action=="toggle"?(s.playing?"pause":"resume"):action,value);},true);return;
+    if(auto there=playing();there.elsewhere){
+        std::string what=action=="toggle"?(there.song.paused?"resume":"pause"):action;
+        connect.expect(what,value);
+        if(presses.press(what,value,nowMicros()))net.post([this]{
+            RemotePresses::Press p;
+            while(presses.next(p,nowMicros()))if(!connect.command(connect.snapshot().activeId,p.action,p.value)){
+                logLine("the other device did not get %s",p.action.c_str());
+                if(p.action=="pause"||p.action=="resume")connect.expect(p.action=="pause"?"resume":"pause",-1);
+            }
+        },true);
+        return;
     }
     if(action=="skip_next"){next();return;}
     uint32_t end;
@@ -236,6 +249,7 @@ void *Runtime::run(void *arg){
     r.audio=std::make_shared<PspAudio>();
     auto player=std::make_shared<SpircController>(mercury,blob->username,r.audio);
     player->flushAudio=[&r]{r.audio->flush();};
+    player->heard=[&r]{return r.audio->sounded();};
     player->queueEnded=[&r]{r.queueEnded=true;};
     player->queueTaken=[&r](std::vector<std::vector<uint8_t>> gids,uint32_t index){
         std::vector<std::string> uris;
@@ -249,7 +263,7 @@ void *Runtime::run(void *arg){
         switch(e.eventType){
         case CSpotEventType::TRACK_INFO:
             if(auto t=std::get_if<TrackInfo>(&e.data)){logLine("track loaded duration=%d",t->duration);r.whenHeard([&r,t=*t]{r.model.setTrack(t.name,t.album,t.artist,t.imageUrl,t.duration,"spotify:track:"+spotify_hex_to_base62(t.gid));});}break;
-        case CSpotEventType::PLAY_PAUSE:if(auto p=std::get_if<bool>(&e.data)){r.audio->setPaused(*p);r.model.setPaused(*p);logLine("paused=%d",*p);}break;
+        case CSpotEventType::PLAY_PAUSE:if(auto p=std::get_if<bool>(&e.data)){if(!*p)r.connect.claim();r.audio->setPaused(*p);r.model.setPaused(*p);logLine("paused=%d",*p);}break;
         case CSpotEventType::SEEK:if(auto p=std::get_if<int>(&e.data))r.whenHeard([&r,p=*p]{r.model.setPosition(p);});break;
         case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.ending=false;r.whenHeard([&r,p=*p]{r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
         case CSpotEventType::PLAYBACK_START:logLine("playback started");r.whenHeard([&r,p=r.loadPosition.load()]{r.model.setPosition(p);r.model.setLoading(false);});break;
@@ -263,6 +277,7 @@ void *Runtime::run(void *arg){
         }
     });
     mercury->reconnectedCallback=[&r,player]{player->subscribe();r.command([](SpircController &p){p.reloadAfterReconnect();});};
+    {std::lock_guard<std::mutex> g(r.commandsMutex);r.link=mercury;}
     logLine("cspot ready");
     r.net.start();r.connect.start();r.status=3;
     setTaskPriority(TaskPriority::Control);
@@ -274,12 +289,17 @@ void *Runtime::run(void *arg){
             r.trouble=now-well>2000000?trouble:None;
         }
         try{
-            std::deque<std::function<void(SpircController&)>> cmds;
+            std::deque<Command> cmds;
             {std::lock_guard<std::mutex> g(r.commandsMutex);cmds.swap(r.commands);}
-            for(auto &fn:cmds)try{fn(*player);}catch(const std::exception &e){logLine("command: %s",e.what());}
+            for(auto &c:cmds){
+                uint64_t began=nowMicros();
+                try{c.run(*player);}catch(const std::exception &e){logLine("command: %s",e.what());}
+                uint64_t done=nowMicros();
+                if(done-c.at>200000)logLine("a button waited %u ms and took %u ms",unsigned((began-c.at)/1000),unsigned((done-began)/1000));
+            }
             player->update();
-            mercury->updateQueue();
-        }catch(const std::exception &e){logLine("player: %s",e.what());}
-        sceKernelDelayThread(10000);
+            // Until a button, an answer from Spotify or the end of a song.
+            mercury->updateQueue(50);
+        }catch(const std::exception &e){logLine("player: %s",e.what());sceKernelDelayThread(10000);}
     }
 }

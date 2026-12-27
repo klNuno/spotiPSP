@@ -31,11 +31,17 @@ struct MercuryManager {
     std::shared_ptr<TimeProvider> timeProvider = std::make_shared<TimeProvider>();
     static inline mercuryCallback frames;   // what the account's other devices say comes through here
     uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryCallback &subscription) { onCommandThread(); frames = subscription; return 0; }
+    static inline int told = 0, index = -1; // frames sent, and the song in the last one
+    static inline bool stalled = false;     // the network takes nothing
+    bool flush() { return !stalled; }
+    void wake() {}
     static inline bool active = false;      // what this one last told them: it has the sound
     uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryParts &parts) {
         onCommandThread();
         auto frame = pbDecode<Frame>(Frame_fields, parts[0]);
         active = frame.device_state.is_active;
+        told++;
+        index = int(frame.state.playing_track_index);
         pb_release(Frame_fields, &frame);
         return 0;
     }

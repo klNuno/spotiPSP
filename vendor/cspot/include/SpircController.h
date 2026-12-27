@@ -15,6 +15,7 @@
 #include <cassert>
 #include <variant>
 #include <atomic>
+#include <chrono>
 
 enum class CSpotEventType {
     PLAY_PAUSE,
@@ -50,6 +51,9 @@ private:
     std::atomic<bool> pausedWhileLoading{false};
     std::atomic<bool> stopped{false};   // the queue ended or its song failed: play loads the current one
     uint32_t loadPositionMs = 0;   // arguments of the running load, for reloadAfterReconnect
+    bool fromStart = false;   // the song loads, or plays, from its first note
+    std::chrono::steady_clock::time_point loadedAt, toldAt;   // when the load began, and the account was told
+    bool untold = false;   // something changed since
     bool followsSong = false;   // the running load comes after a song that ended, nobody asked for it
     std::unique_ptr<Player> player;
     std::unique_ptr<PlayerState> state;
@@ -63,6 +67,7 @@ private:
     void handleFrame(std::vector<uint8_t> &data);
     void loadTrack(uint32_t position_ms = 0, bool isPaused = 0, bool follows = false);
     void skipTo();
+    bool aboutToPlay(const pb_bytes_array_t *gid);
     // The queue belongs to the thread that runs the commands. The player ends a
     // song on its own thread and leaves the rest to update().
     std::mutex eventsMutex;
@@ -85,6 +90,11 @@ public:
     std::function<void()> flushAudio = []() {};
 
     /**
+     * @brief Whether any sound came out since the last flushAudio()
+     */
+    std::function<bool()> heard = []() { return true; };
+
+    /**
      * @brief Runs on the cspot thread when a queue from playTracks(..., true)
      * runs out (end of its last track, or next on it): the app then sends the
      * next part of its list. Repeat-all does not wrap such a queue.
@@ -102,7 +112,8 @@ public:
     void subscribe();
 
     /**
-     * @brief Goes on after a song that ended or failed. Call often, on the thread of the commands.
+     * @brief Goes on after a song that ended or failed, and tells the account what changed.
+     * Call often, on the thread of the commands.
      */
     void update();
 

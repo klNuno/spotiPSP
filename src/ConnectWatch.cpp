@@ -126,7 +126,7 @@ bool ConnectWatch::session() {
         sceKernelDelayThread(50000);
     }
     logLine("Connect dealer lost after %u s: %s",unsigned((nowUs()-began)/1000000),why?why:socket.failure.c_str());
-    {std::lock_guard<std::mutex> g(mutex_);connectionId_.clear();}
+    {std::lock_guard<std::mutex> g(mutex_);connectionId_.clear();view_.lost(nowUs());}
     setStatus("disconnected");return true;
 }
 
@@ -224,14 +224,12 @@ void ConnectWatch::applyCluster(cJSON *cluster) {
     char *printed = cJSON_PrintUnformatted(cluster);
     std::lock_guard<std::mutex> g(mutex_);
     clusters_++;
-    if (s.activeId != state_.activeId || s.playing != state_.playing || s.trackUri != state_.trackUri) {
+    auto &old = view_.look(s.receivedAtUs);
+    if (s.activeId != old.activeId || s.playing != old.playing || s.trackUri != old.trackUri) {
         CSPOT_LOG(info, "cluster: %s %s %s", s.deviceName.empty() ? "(none)" : s.deviceName.c_str(),
                   s.playing ? "playing" : "paused", s.trackUri.c_str());
     }
-    if (!injected_) {
-        s.version = state_.version + 1;
-        state_ = s;
-    }
+    view_.apply(s, s.receivedAtUs);
     if (printed != NULL) {
         sample_.assign(printed, strnlen(printed, 6000));
         free(printed);
@@ -240,12 +238,22 @@ void ConnectWatch::applyCluster(cJSON *cluster) {
 
 ConnectState ConnectWatch::snapshot() const {
     std::lock_guard<std::mutex> g(mutex_);
-    return state_;
+    return view_.look(nowUs());
+}
+
+void ConnectWatch::claim() {
+    std::lock_guard<std::mutex> g(mutex_);
+    view_.claim(nowUs());
+}
+
+void ConnectWatch::expect(const std::string &action, int64_t value) {
+    std::lock_guard<std::mutex> g(mutex_);
+    view_.expect(action, value, nowUs());
 }
 
 std::string ConnectWatch::debugJson() const {
     std::lock_guard<std::mutex> g(mutex_);
-    const ConnectState &s = state_;
+    const ConnectState &s = view_.look(nowUs());
     return "{\"status\":" + jsonQuote(status_) +
            ",\"messages\":" + std::to_string(messages_) +
            ",\"clusters\":" + std::to_string(clusters_) +
@@ -284,17 +292,12 @@ bool ConnectWatch::transfer(const std::string &targetId) {
 
 void ConnectWatch::inject(ConnectState s) {
     std::lock_guard<std::mutex> g(mutex_);
-    injected_ = true;
     s.valid = true;
     s.receivedAtUs = nowUs();
-    s.version = state_.version + 1;
-    state_ = s;
+    view_.freeze(s);
 }
 
 void ConnectWatch::release() {
     std::lock_guard<std::mutex> g(mutex_);
-    injected_ = false;
-    unsigned version = state_.version + 1;
-    state_ = ConnectState();
-    state_.version = version;
+    view_.thaw();
 }

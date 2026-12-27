@@ -3,12 +3,14 @@
 #include "ConnectWatch.h"
 #include "PlayerModel.h"
 #include "NetWorker.h"
+#include "RemotePresses.h"
 #include "PspAudio.h"
 #include <atomic>
 #include <deque>
 #include <functional>
 #include <memory>
 class SpircController;
+class MercuryManager;
 enum class LoginAction { None, Retry, Pair, Saved };
 struct LoginState {
     bool saved = false;
@@ -26,7 +28,10 @@ struct Playing {
 };
 class Runtime {
     std::mutex commandsMutex;
-    std::deque<std::function<void(SpircController&)>> commands;
+    struct Command { uint64_t at; std::function<void(SpircController&)> run; };
+    std::deque<Command> commands;
+    std::shared_ptr<MercuryManager> link;       // whose wait a command cuts short
+    RemotePresses presses;
     static void *run(void*);
     std::mutex loginMutex;
     LoginState loginState;

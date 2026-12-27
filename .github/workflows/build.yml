@@ -22,6 +22,8 @@ jobs:
           sh tests/psp_audio_output.sh
       - name: Check lost connections, names and waits
         run: sh tests/sockets.sh
+      - name: Check what the buttons do to another device
+        run: sh tests/remote.sh
       - name: Check semaphore timeouts used by chunk waits
         run: sh tests/semaphore.sh
       - name: Install pairing test dependencies

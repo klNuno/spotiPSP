@@ -4,6 +4,11 @@
 #include "SpotifyTrack.h"
 #include <cstring>
 
+// The account is told the whole queue, about 10 KB for a hundred songs.
+static constexpr std::chrono::milliseconds TELL_EVERY{250};
+// A song that is still silent after this can be asked for again.
+static constexpr std::chrono::seconds LOAD_PATIENCE{15};
+
 SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
                                  std::string username,
                                  std::shared_ptr<AudioSink> audioSink) {
@@ -27,6 +32,7 @@ void SpircController::post(uint32_t load, std::function<void()> event) {
     events.push_back([this, load, event = std::move(event)] {
         if (load == player->loads) event();   // else a skip came first
     });
+    manager->wake();
 }
 
 void SpircController::update() {
@@ -36,6 +42,13 @@ void SpircController::update() {
         ready.swap(events);
     }
     for (auto &event : ready) event();
+
+    // Not while the last word is still waiting for the network.
+    auto now = std::chrono::steady_clock::now();
+    if (!untold || now - toldAt < TELL_EVERY || !manager->flush()) return;
+    untold = false;
+    toldAt = now;
+    sendCmd(MessageType_kMessageTypeNotify);
 }
 
 void SpircController::songEnded() {
@@ -152,6 +165,16 @@ void SpircController::skipTo() {
     flushAudio();
 }
 
+// X pressed again on a song that takes a few seconds to come started it over
+// each time, from the first request.
+bool SpircController::aboutToPlay(const pb_bytes_array_t *gid) {
+    auto &s = state->innerFrame.state;
+    if (!fromStart || followsSong || stopped || !gid || s.playing_track_index >= s.track_count || (!loading && heard())) return false;
+    if (std::chrono::steady_clock::now() - loadedAt > LOAD_PATIENCE) return false;
+    auto own = s.track[s.playing_track_index].gid;
+    return own && own->size == gid->size && memcmp(own->bytes, gid->bytes, gid->size) == 0;
+}
+
 // Once stopped, R and L start from the song shown: the queue is back on its
 // first one.
 void SpircController::backToShown() {
@@ -182,9 +205,12 @@ void SpircController::nextSong() {
 }
 
 void SpircController::prevSong() {
-    skipTo();
     backToShown();
+    auto &s = state->innerFrame.state;
+    uint32_t left = s.playing_track_index;
     state->prevTrack();
+    if (s.playing_track_index == left && s.track_count && aboutToPlay(s.track[left].gid)) return;
+    skipTo();
     loadTrack();
     notify();
 }
@@ -414,6 +440,13 @@ void SpircController::playTracks(const std::vector<std::string> &uris,
     if (!queueTracks(uris, contextUri, index)) return;
     queueReplaced(continues);
     state->setActive(true);
+    auto &asked = state->remoteFrame.state;
+    if (!follows && aboutToPlay(asked.track[asked.playing_track_index].gid)) {
+        state->updateTracks();
+        if (loading ? pausedWhileLoading.load() : state->innerFrame.state.status == PlayStatus_kPlayStatusPause) setPause(false);
+        notify();
+        return;
+    }
     if (!follows) skipTo();
     state->updateTracks();
     state->updatePositionMs(0);
@@ -425,6 +458,7 @@ void SpircController::seek(uint32_t positionMs) {
     if (loading) {
         loadTrack(positionMs, pausedWhileLoading, followsSong);   // there is no stream to move yet
     } else {
+        fromStart = false;
         sendEvent(CSpotEventType::SEEK, (int) positionMs);
         player->seekMs(positionMs);
     }
@@ -462,6 +496,8 @@ void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follow
     followsSong = follows;
     loading = true;
     loadPositionMs = position_ms;
+    fromStart = position_ms == 0;
+    loadedAt = std::chrono::steady_clock::now();
     std::function<bool()> loadedLambda = [=]() {
         // Loading finished, notify that playback started. What was asked while
         // it loaded, pause or play, holds.
@@ -476,8 +512,10 @@ void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follow
                        isPaused);
 }
 
+// update() tells it. Each press used to send the queue, twice when a song
+// started, on the thread that answers the next press.
 void SpircController::notify() {
-    this->sendCmd(MessageType_kMessageTypeNotify);
+    untold = true;
 }
 
 void SpircController::sendEvent(CSpotEventType eventType, std::variant<TrackInfo, int, bool> data) {

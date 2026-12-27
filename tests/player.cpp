@@ -201,6 +201,68 @@ int main() {
     phone(MessageType_kMessageTypeLoad, false);
     check(Stream::playing == kept && !kept->cancelled, "an empty list from a phone changes nothing");
 
+    // X again and again on a song that takes its time: it loads once.
+    static std::atomic<bool> heard{false};
+    player.heard = [] { return heard.load(); };
+    std::vector<std::string> album = {song(1), song(2), song(3)}, longer = {song(0), song(1), song(2), song(3)};
+    flushes = 0;
+    player.playTracks(album, "", 1);
+    SpotifyTrack *only = SpotifyTrack::newest.exchange(nullptr);
+    player.playTracks(album, "", 1);
+    player.playTracks(longer, "", 2);
+    check(!SpotifyTrack::newest && flushes == 1, "a song that loads is not asked for again");
+    only->key();
+    Stream *patient = only->audioStream.get();
+    until([&] { return Stream::playing == patient; }, "it starts");
+    player.playTracks(longer, "", 2);
+    check(!SpotifyTrack::newest && !patient->cancelled && flushes == 1, "nor before its first note");
+    player.playToggle();
+    player.playTracks(longer, "", 2);
+    check(!patient->isPaused && !SpotifyTrack::newest, "X on it plays it if it was paused");
+    player.nextSong();
+    check(number(SpotifyTrack::newest.load()->gid) == 3, "the last list sent is the one that goes on");
+    player.prevSong();
+    hear(2);
+    heard = true;
+    player.playTracks(longer, "", 2);
+    hear(2);
+    check(flushes == 4, "once heard, X starts it again");
+    heard = false;
+    player.seek(30000);
+    player.playTracks(longer, "", 2);
+    hear(2);
+    player.playTracks(longer, "", 1);
+    hear(1);
+    player.playTracks(longer, "", 0);
+    hear(0);
+    player.prevSong();
+    check(!SpotifyTrack::newest, "L on the first song does not stop it before it is heard");
+    heard = true;
+    player.prevSong();
+    hear(0);
+
+    // Every button tells the account the whole queue, 10 KB: once in a while,
+    // the last state, and not while the network takes nothing.
+    auto pass = [&](int ms) { auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms); while (std::chrono::steady_clock::now() < end) { player.update(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); } };
+    pass(600);
+    MercuryManager::told = 0;
+    player.nextSong(); player.update();
+    check(MercuryManager::told == 1, "the first press is told at once");
+    player.nextSong(); player.update(); player.prevSong(); player.update(); player.nextSong(); player.update();
+    check(MercuryManager::told == 1, "the next ones together");
+    pass(300);
+    check(MercuryManager::told == 2 && MercuryManager::index == 2, "with where they led");
+    MercuryManager::stalled = true;
+    player.nextSong(); pass(300); player.prevSong(); pass(300);
+    check(MercuryManager::told == 2, "nothing piles up on a stalled link");
+    MercuryManager::stalled = false;
+    player.update();
+    check(MercuryManager::told == 3 && MercuryManager::index == 2, "the account hears where the music is once it is back");
+    hear(2);
+    player.playTracks({song(3), song(4), song(5)}, "", 1);
+    hear(4);
+    player.setPause(true);
+
     // Another device takes over: play here goes on where it was left.
     player.setPause(false);
     Stream *left = Stream::playing;
@@ -241,7 +303,7 @@ int main() {
         }
     }
     check(!trespassed, "one thread owns the queue");
-    std::puts("PASS player: buttons without a song, list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips");
+    std::puts("PASS player: a song that loads is not started again, few words to the account, buttons without a song, list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips");
     std::fflush(stdout);
     std::_Exit(0);
 }
