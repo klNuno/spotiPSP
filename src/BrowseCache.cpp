@@ -45,7 +45,10 @@ void sortLibrary(std::vector<CatalogItem> &rows,LibrarySort mode){
         std::string key=mode==LibrarySort::Folder?fold(rows[i].subtitle)+"\n":"";
         order.emplace_back(key+fold(rows[i].name),i);
     }
-    std::stable_sort(order.begin(),order.end(),[mode](auto &a,auto &b){return mode==LibrarySort::Descending?a.first>b.first:a.first<b.first;});
+    std::sort(order.begin(),order.end(),[mode](auto &a,auto &b){
+        if(a.first!=b.first)return mode==LibrarySort::Descending?a.first>b.first:a.first<b.first;
+        return a.second<b.second;
+    });
     std::vector<CatalogItem> sorted;sorted.reserve(rows.size());
     if(first)sorted.push_back(std::move(rows[0]));
     for(auto &key:order)sorted.push_back(std::move(rows[key.second]));
@@ -56,7 +59,16 @@ const char *trackSortLabel(TrackSort mode){
 }
 void sortTracks(std::vector<CatalogItem> &rows,TrackSort mode){
     if(mode==TrackSort::Spotify){
-        std::stable_sort(rows.begin(),rows.end(),[](auto &a,auto &b){return a.sourceIndex<b.sourceIndex;});return;
+        if(rows.size()<2)return;
+        std::vector<size_t> order(rows.size());
+        for(size_t i=0;i<rows.size();i++)order[i]=i;
+        std::sort(order.begin(),order.end(),[&](size_t a,size_t b){
+            return rows[a].sourceIndex!=rows[b].sourceIndex?rows[a].sourceIndex<rows[b].sourceIndex:a<b;
+        });
+        std::vector<CatalogItem> sorted;sorted.reserve(rows.size());
+        for(size_t i:order)sorted.push_back(std::move(rows[i]));
+        rows=std::move(sorted);
+        return;
     }
     struct Key {std::string artist,title;size_t index;bool missing;};
     std::vector<Key> order;order.reserve(rows.size());
