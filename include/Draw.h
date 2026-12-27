@@ -34,15 +34,20 @@ void icon(Icon,int cx,int cy,uint32_t color);    // centred on a point
 // A part of a texture, stretched. Opaque ones skip blending.
 void image(const Texture&,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color=0xffffffff,bool opaque=false);
 
+int width(Font,const char*);
 int width(Font,const std::string&);
 int lineHeight(Font);
 // Draws from x on a baseline. Text wider than `room` ends with three dots, or
 // fades at both ends once `scroll` moves it to the left. Returns its full width.
+int text(Font,int x,int baseline,const char*,uint32_t color,int room=480,int scroll=0);
 int text(Font,int x,int baseline,const std::string&,uint32_t color,int room=480,int scroll=0);
+int textCenter(Font,int cx,int baseline,const char*,uint32_t color,int room=480);
 int textCenter(Font,int cx,int baseline,const std::string&,uint32_t color,int room=480);
+int textRight(Font,int right,int baseline,const char*,uint32_t color);
 int textRight(Font,int right,int baseline,const std::string&,uint32_t color);
 void time(Font,int x,int baseline,int ms,uint32_t color,bool right);   // digits of equal width
 // Breaks text at spaces. Returns the baseline after the last line.
+int paragraph(Font,int x,int baseline,int w,const char*,uint32_t color,int lines=6);
 int paragraph(Font,int x,int baseline,int w,const std::string&,uint32_t color,int lines=6);
 // The start of each line, at most `lines`; the last one takes the rest.
 int wrap(Font,const std::string&,int w,std::string *out,int lines);

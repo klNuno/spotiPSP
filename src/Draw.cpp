@@ -39,6 +39,7 @@ struct Face {
     uint8_t *data=nullptr;const Glyph *glyphs=nullptr;const Kern *kerns=nullptr;
     int glyphCount=0,kernCount=0,px=0;
     uint16_t latin[0x180]={};                // index + 1
+    uint16_t kernFirst[0x180]={},kernNum[0x180]={};
 } faces[int(Font::Count)];
 Texture icons;
 
@@ -59,6 +60,10 @@ void loadFace(Face &f,const char *path){
     f.glyphs=reinterpret_cast<const Glyph*>(h+1);f.glyphCount=h->glyphs;
     f.kerns=reinterpret_cast<const Kern*>(f.glyphs+h->glyphs);f.kernCount=h->kerns;f.px=h->px;
     for(int i=0;i<f.glyphCount;i++)if(f.glyphs[i].code<0x180)f.latin[f.glyphs[i].code]=i+1;
+    for(int i=0;i<f.kernCount;i++){
+        unsigned l=f.kerns[i].left;
+        if(l<0x180){if(!f.kernNum[l])f.kernFirst[l]=uint16_t(i);f.kernNum[l]++;}
+    }
     // Rows below the last glyph are not in the file.
     unsigned head=(sizeof(Header)+h->glyphs*sizeof(Glyph)+h->kerns*sizeof(Kern)+15)&~15u,texels=unsigned(size)-head;
     f.texture={place(f.data+size-texels,texels),int16_t(h->width),int16_t(h->height),int16_t(h->width),GU_PSM_T4,false,false,nullptr};
@@ -69,6 +74,24 @@ const Glyph *find(const Face &f,unsigned code){
     return g<f.glyphs+f.glyphCount&&g->code==code?g:nullptr;
 }
 int kern(const Face &f,unsigned a,unsigned b){
+    if(a<0x180){
+        int n=f.kernNum[a];if(!n)return 0;
+        const Kern *k=f.kerns+f.kernFirst[a];
+        if(n<=8){
+            for(int i=0;i<n;i++){
+                if(k[i].right==b)return k[i].k;
+                if(k[i].right>b)return 0;
+            }
+            return 0;
+        }
+        int lo=0,hi=n-1;
+        while(lo<=hi){
+            int mid=(lo+hi)>>1;
+            if(k[mid].right==b)return k[mid].k;
+            if(k[mid].right<b)lo=mid+1;else hi=mid-1;
+        }
+        return 0;
+    }
     int lo=0,hi=f.kernCount-1;uint32_t want=a<<16|b;
     while(lo<=hi){
         int mid=(lo+hi)>>1;uint32_t at=uint32_t(f.kerns[mid].left)<<16|f.kerns[mid].right;
@@ -77,11 +100,11 @@ int kern(const Face &f,unsigned a,unsigned b){
     }
     return 0;
 }
-unsigned next(const unsigned char *&p){
+unsigned next(const unsigned char *&p,const unsigned char *end){
     unsigned c=*p++;
     if(c<0x80)return c;
     int more=c>=0xf0?3:c>=0xe0?2:c>=0xc0?1:0;c&=0x3f>>more;
-    while(more--&&(*p&0xc0)==0x80)c=c<<6|(*p++&0x3f);
+    while(more--&&p<end&&(*p&0xc0)==0x80)c=c<<6|(*p++&0x3f);
     return c;
 }
 // One glyph, from the interface's font or the console's own.
@@ -98,11 +121,11 @@ bool shape(const Face &f,unsigned code,Shape &s){
     s={&SystemFont::texture(),g.u,g.v,g.w,g.h,(g.dx*k)>>8,(g.dy*k-128)>>8,(g.w*k+128)>>8,(g.h*k+128)>>8,g.advance*k>>8};
     return true;
 }
-template<class Emit> int walk(const Face &f,const std::string &value,Emit emit){
-    auto p=reinterpret_cast<const unsigned char*>(value.c_str());
+template<class Emit> int walk(const Face &f,const char *data,size_t len,Emit emit){
+    auto p=reinterpret_cast<const unsigned char*>(data),end=p+len;
     int pen=0;unsigned before=0;Shape s;
-    while(*p){
-        unsigned c=next(p);
+    while(p<end){
+        unsigned c=next(p,end);
         if(c<32||(c>=0x200b&&c<=0x200f)||c==0xfe0f||c==0xfeff)continue;     // marks without a shape
         if(!shape(f,c,s))continue;
         if(before>32&&c>32&&before<0x2100&&c<0x2100)pen+=kern(f,before,c);
@@ -111,6 +134,7 @@ template<class Emit> int walk(const Face &f,const std::string &value,Emit emit){
     }
     return (pen+63)>>6;
 }
+int widthSpan(const Face &f,const char *data,size_t len){return walk(f,data,len,[](const Shape&,int){});}
 
 uint32_t faded(uint32_t color,int of256){return (color&0xffffff)|((color>>24)*unsigned(std::clamp(of256,0,256))>>8)<<24;}
 Batch *batch(const Texture *t,bool shaded,bool opaque){
@@ -258,39 +282,103 @@ void gradient(int x,int y,int w,int h,uint32_t top,uint32_t bottom){
 void icon(Icon i,int cx,int cy,uint32_t color){auto &c=iconCells[i];put(&icons,cx-c.w/2,cy-c.h/2,c.w,c.h,c.u,c.v,c.w,c.h,color);}
 void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque){put(&t,x,y,w,h,u,v,uw,vh,color,opaque);}
 
-int width(Font font,const std::string &value){return walk(faces[int(font)],value,[](const Shape&,int){});}
-int lineHeight(Font font){static const int h[]={31,22,18,18,16};return h[int(font)];}
-int text(Font font,int x,int baseline,const std::string &value,uint32_t color,int room,int scroll){
-    auto &f=faces[int(font)];int full=width(font,value);
+namespace {
+struct Placed { const Texture *texture; int16_t u,v,uw,vh,dx,dy,w,h; int pen; };
+int textCore(Font font,int x,int baseline,const char *data,size_t len,uint32_t color,int room,int scroll,int align){
+    auto &f=faces[int(font)];
+    constexpr int StackCap=128;
+    Placed placed[StackCap];
+    int count=0,total=0;
+    int full=walk(f,data,len,[&](const Shape &s,int pen){
+        if(total<StackCap)placed[count++]={s.texture,int16_t(s.u),int16_t(s.v),int16_t(s.uw),int16_t(s.vh),int16_t(s.dx),int16_t(s.dy),int16_t(s.w),int16_t(s.h),pen};
+        total++;
+    });
+    int ret=full;
+    if(align==1){ret=std::min(room,full);x-=ret/2;}
+    else if(align==2){x-=full;}
     constexpr int Fade=16;
     bool cut=full-scroll>room;
     auto dot=find(f,'.');
     int dots=cut&&!scroll&&dot?(3*dot->advance+63)>>6:0,end=0;
-    walk(f,value,[&](const Shape &s,int pen){
-        int gx=pen+s.dx-scroll,alpha=256;
-        if(gx+s.w<=0||gx>=room)return;
+    auto emit=[&](const Texture *tex,int u,int v,int uw,int vh,int dx,int dy,int w,int h,int pen){
+        int gx=pen+dx-scroll,alpha=256;
+        if(gx+w<=0||gx>=room)return;
         if(dots){
             // Nothing after the first glyph that leaves no room for the dots.
-            if(end<0||gx+s.w>room-dots){if(end>=0)end=-end-1;return;}
-            if(s.w)end=gx+s.w+1;
+            if(end<0||gx+w>room-dots){if(end>=0)end=-end-1;return;}
+            if(w)end=gx+w+1;
         }else{
-            if(cut&&gx+s.w>room-Fade)alpha=(room-gx-s.w/2)*256/Fade;
-            if(scroll&&gx<Fade)alpha=std::min(alpha,(gx+s.w/2)*256/Fade);
+            if(cut&&gx+w>room-Fade)alpha=(room-gx-w/2)*256/Fade;
+            if(scroll&&gx<Fade)alpha=std::min(alpha,(gx+w/2)*256/Fade);
         }
-        if(alpha>0)put(s.texture,x+gx,baseline+s.dy,s.w,s.h,s.u,s.v,s.uw,s.vh,faded(color,alpha));
-    });
+        if(alpha>0)put(tex,x+gx,baseline+dy,w,h,u,v,uw,vh,alpha==256?color:faded(color,alpha));
+    };
+    if(total<=StackCap){
+        for(int i=0;i<count;i++){
+            auto &p=placed[i];
+            emit(p.texture,p.u,p.v,p.uw,p.vh,p.dx,p.dy,p.w,p.h,p.pen);
+        }
+    }else{
+        walk(f,data,len,[&](const Shape &s,int pen){
+            emit(s.texture,s.u,s.v,s.uw,s.vh,s.dx,s.dy,s.w,s.h,pen);
+        });
+    }
     if(dots)for(int i=0,at=end<0?-end-1:end;i<3;i++)put(&f.texture,x+at+((i*dot->advance+32)>>6)+dot->dx,baseline+dot->dy,dot->w,dot->h,dot->u,dot->v,dot->w,dot->h,color);
-    return full;
+    return ret;
+}
+struct LineSpan { size_t start,len; };
+int wrapSpans(Font font,const char *data,size_t len,int w,LineSpan *out,int lines){
+    auto &f=faces[int(font)];
+    int n=0;size_t start=0;
+    auto findSpace=[&](size_t from)->size_t{
+        const void *p=memchr(data+from,' ',len-from);
+        return p?size_t(static_cast<const char*>(p)-data):len+1;
+    };
+    while(n<lines&&start<len){
+        size_t end=len;
+        if(n+1<lines&&widthSpan(f,data+start,len-start)>w){
+            // The last space that fits. A word longer than the line is left whole.
+            size_t at=findSpace(start),fits=len+1;
+            while(at<=len&&widthSpan(f,data+start,at-start)<=w){fits=at;at=findSpace(at+1);}
+            end=fits<=len?fits:at<=len?at:len;
+        }
+        out[n++]={start,end-start};start=end+1;
+    }
+    return n;
+}
+}
+
+int width(Font font,const char *value){return widthSpan(faces[int(font)],value,strlen(value));}
+int width(Font font,const std::string &value){return widthSpan(faces[int(font)],value.data(),value.size());}
+int lineHeight(Font font){static const int h[]={31,22,18,18,16};return h[int(font)];}
+int text(Font font,int x,int baseline,const char *value,uint32_t color,int room,int scroll){
+    return textCore(font,x,baseline,value,strlen(value),color,room,scroll,0);
+}
+int text(Font font,int x,int baseline,const std::string &value,uint32_t color,int room,int scroll){
+    return textCore(font,x,baseline,value.data(),value.size(),color,room,scroll,0);
+}
+int textCenter(Font font,int cx,int baseline,const char *value,uint32_t color,int room){
+    return textCore(font,cx,baseline,value,strlen(value),color,room,0,1);
 }
 int textCenter(Font font,int cx,int baseline,const std::string &value,uint32_t color,int room){
-    int w=std::min(room,width(font,value));text(font,cx-w/2,baseline,value,color,room);return w;
+    return textCore(font,cx,baseline,value.data(),value.size(),color,room,0,1);
+}
+int textRight(Font font,int right,int baseline,const char *value,uint32_t color){
+    return textCore(font,right,baseline,value,strlen(value),color,480,0,2);
 }
 int textRight(Font font,int right,int baseline,const std::string &value,uint32_t color){
-    int w=width(font,value);text(font,right-w,baseline,value,color);return w;
+    return textCore(font,right,baseline,value.data(),value.size(),color,480,0,2);
 }
 void time(Font font,int x,int baseline,int ms,uint32_t color,bool right){
     auto &f=faces[int(font)];auto digit=find(f,'6'),colon=find(f,':');if(!digit||!colon)return;
-    char s[16];snprintf(s,sizeof(s),"%d:%02d",ms/60000,ms/1000%60);
+    int m=ms/60000,sec=ms/1000%60;
+    char s[16],*q=s;
+    if(m<0){*q++='-';m=-m;}
+    char rev[12];int rn=0;do{rev[rn++]=char('0'+m%10);m/=10;}while(m);
+    while(rn)*q++=rev[--rn];
+    *q++=':';
+    if(sec<0)sec=-sec;
+    *q++=char('0'+sec/10);*q++=char('0'+sec%10);*q=0;
     auto step=[&](char c){return c==':'?colon->advance:digit->advance;};
     int pen=0;if(right){for(char *p=s;*p;p++)pen-=step(*p);}
     for(char *p=s;*p;p++){
@@ -300,22 +388,19 @@ void time(Font font,int x,int baseline,int ms,uint32_t color,bool right){
     }
 }
 int wrap(Font font,const std::string &value,int w,std::string *out,int lines){
-    int n=0;size_t start=0;
-    while(n<lines&&start<value.size()){
-        size_t end=value.size();
-        if(n+1<lines&&width(font,value.substr(start))>w){
-            // The last space that fits. A word longer than the line is left whole.
-            size_t at=value.find(' ',start),fits=std::string::npos;
-            while(at!=std::string::npos&&width(font,value.substr(start,at-start))<=w){fits=at;at=value.find(' ',at+1);}
-            end=fits!=std::string::npos?fits:at!=std::string::npos?at:value.size();
-        }
-        out[n++]=value.substr(start,end-start);start=end+1;
-    }
+    LineSpan spans[16];int cap=std::min(lines,16);
+    int n=wrapSpans(font,value.data(),value.size(),w,spans,cap);
+    for(int i=0;i<n;i++)out[i].assign(value,spans[i].start,spans[i].len);
     return n;
 }
+int paragraph(Font font,int x,int baseline,int w,const char *value,uint32_t color,int lines){
+    LineSpan spans[8];int n=wrapSpans(font,value,strlen(value),w,spans,std::min(lines,8));
+    for(int i=0;i<n;i++,baseline+=lineHeight(font))textCore(font,x,baseline,value+spans[i].start,spans[i].len,color,w,0,0);
+    return baseline;
+}
 int paragraph(Font font,int x,int baseline,int w,const std::string &value,uint32_t color,int lines){
-    std::string line[8];int n=wrap(font,value,w,line,std::min(lines,8));
-    for(int i=0;i<n;i++,baseline+=lineHeight(font))text(font,x,baseline,line[i],color,w);
+    LineSpan spans[8];int n=wrapSpans(font,value.data(),value.size(),w,spans,std::min(lines,8));
+    for(int i=0;i<n;i++,baseline+=lineHeight(font))textCore(font,x,baseline,value.data()+spans[i].start,spans[i].len,color,w,0,0);
     return baseline;
 }
 }

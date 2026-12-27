@@ -14,7 +14,22 @@ constexpr int Width=512,Height=256,Cell=24,Columns=Width/Cell,Cells=Columns*(Hei
 alignas(16) uint8_t texels[Width*Height/2];
 Draw::Texture atlas{texels,Width,Height,Width,GU_PSM_T4,true,false,nullptr};
 struct Entry { unsigned code=0,used=0; bool missing=false; Glyph glyph{}; } entries[Cells];
+constexpr unsigned TableSize=512;
+int16_t table[TableSize];
+bool tableInit=false;
 unsigned now=1;int loaded=0;bool left=false;
+
+unsigned hashCode(unsigned code){return (code*2654435761u)>>23;}
+void rebuildTable(){
+    for(auto &s:table)s=-1;
+    for(int i=0;i<Cells;i++){
+        if(!entries[i].used)continue;
+        unsigned h=hashCode(entries[i].code);
+        while(table[h]>=0)h=(h+1)&(TableSize-1);
+        table[h]=int16_t(i);
+    }
+    tableInit=true;
+}
 
 // Fields of any width, least significant bit first.
 unsigned bits(const uint8_t *p,unsigned at,int n){
@@ -114,16 +129,24 @@ void frame(){now++;loaded=0;left=false;}
 bool waiting(){return left;}
 void commit(){if(loaded)sceKernelDcacheWritebackRange(texels,sizeof(texels));}
 bool glyph(unsigned code,Glyph &out){
-    Entry *old=entries;
-    for(auto &e:entries){
+    if(!tableInit)rebuildTable();
+    unsigned h=hashCode(code);
+    while(table[h]>=0){
+        auto &e=entries[table[h]];
         if(e.code==code){e.used=now;out=e.glyph;return !e.missing;}
-        if(e.used<old->used)old=&e;
+        h=(h+1)&(TableSize-1);
     }
+    Entry *old=entries;
+    for(auto &e:entries)if(e.used<old->used)old=&e;
     out={0,0,0,0,0,0,int16_t(code<0x1100?Size*32:Size*64)};
     if(old->used==now)return true;                       // no room left in this frame
     if(loaded>=PerFrame){left=true;return true;}
     loaded++;
-    int cell=int(old-entries);*old=Entry();old->code=code;old->used=now;
+    int cell=int(old-entries);
+    bool evicted=old->used!=0;
+    *old=Entry();old->code=code;old->used=now;
+    if(evicted)rebuildTable();
+    else table[h]=int16_t(cell);
     bool hangul=(code>=0xac00&&code<0xd7a4)||(code>=0x1100&&code<0x1200)||(code>=0x3130&&code<0x3190);
     File *order[3]={&japanese,&korean,&latin};
     if(hangul)std::swap(order[0],order[1]);
