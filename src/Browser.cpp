@@ -270,7 +270,7 @@ void Browser::metadata(int row){
     for(int k=offset;k<end;k++){
         auto &r=rows[k];if(r.metadataReady)continue;
         if(auto meta=cache.metadata(r.uri,now)){applyMetadata(r,*meta);continue;}
-        if(k<=row)visibleMissing=true;
+        if(k<=row+1)visibleMissing=true;                // one row shows under the chosen one
         ids.push_back(r.uri);
     }
     if(ids.empty()||!visibleMissing||metadataBusy)return;
@@ -387,7 +387,7 @@ void Browser::play(int row){
     if(list.empty())for(auto &r:rows){if(r.kind!=CatalogItem::TRACK)break;list.push_back(r.uri);}
     if(row<0||row>=int(list.size()))return;
     error.clear();
-    if(!isQueue){playingContext=context;playingTitle=title;playingOrder=list;remember();}
+    if(!isQueue){playingContext=context;playingTitle=title;playingOrder=list;}
     playingQueue=std::move(list);queueOffset=lastIndex=row;
     if(shuffled&&!isQueue){
         std::swap(playingQueue[0],playingQueue[row]);queueOffset=lastIndex=0;
@@ -395,6 +395,7 @@ void Browser::play(int row){
     }
     if(repeat==RepeatTrack)runtime.command([](SpircController &p){p.setRepeat(2);});
     sendQueue(Send::Now);
+    if(!isQueue)remember();                             // writes to the card: after the song is asked for
 }
 // Home shows these first.
 void Browser::remember(){

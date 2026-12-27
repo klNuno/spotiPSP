@@ -34,12 +34,17 @@ int main(){
     check(!cache.metadata("0",1)&&cache.metadata("999",1)&&cache.bytes()<=BrowseCache::ListLimit+BrowseCache::MetadataLimit,"Metadata memory must be bounded");
     cache.clear();check(cache.bytes()==0&&!cache.list("4",1)&&!cache.metadata("999",1),"Refresh must clear session caches");
     std::vector<CatalogItem> titleRows;
-    for(size_t i=0;i<3730;i++){auto r=row(("track"+std::to_string(i)).c_str(),"Song title","Artist");r.sourceIndex=i;r.metadataReady=true;titleRows.push_back(std::move(r));}
+    for(size_t i=0;i<3730;i++){auto r=row(("track"+std::to_string(i)).c_str(),"Song title","Artist");r.sourceIndex=i;r.metadataReady=true;if(i!=7)r.imageUrl="https://i.scdn.co/image/ab67616d00004851c0ffee"+std::string(14,'d')+std::to_string(1000+i/12);r.durationMs=1000+i;titleRows.push_back(std::move(r));}
     cache.rememberTitles("large",titleRows,0);
-    auto placeholders=titleRows;for(auto &r:placeholders){r.name="Track";r.subtitle.clear();r.metadataReady=false;}
+    auto placeholders=titleRows;for(auto &r:placeholders){r.name="Track";r.subtitle.clear();r.imageUrl.clear();r.durationMs=0;r.metadataReady=false;}
     check(cache.restoreTitles("large",placeholders,1)&&placeholders[2000].name=="Song title"&&cache.bytes()<=BrowseCache::TitleLimit,"Complete title cache must restore a large list within its budget");
+    check(placeholders[2000].imageUrl==titleRows[2000].imageUrl&&placeholders[2000].durationMs==3000&&placeholders[7].imageUrl.empty(),"A sorted list opened again must keep its covers and durations");
     check(!cache.restoreTitles("large",placeholders,300000000),"Full title cache must expire");
     placeholders[1].uri="changed";check(!cache.restoreTitles("large",placeholders,1),"Changed playlist occurrence must invalidate its title snapshot");
+    for(auto &r:titleRows)r.name="New name";titleRows[5].imageUrl="https://elsewhere/5.jpg";
+    cache.clear();cache.rememberTitles("large",titleRows,0);
+    for(size_t i=0;i<placeholders.size();i++)placeholders[i].uri=titleRows[i].uri;
+    check(!cache.restoreTitles("large",placeholders,1),"A cover that cannot be kept must be fetched again, not lost");
     cache.clear();check(cache.bytes()==0,"Refresh must clear complete titles too");
     std::puts("PASS browsing: stable playlist sorts, cache hits, expiry, memory bounds, refresh");
 }

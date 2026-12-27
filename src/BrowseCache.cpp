@@ -110,10 +110,25 @@ void BrowseCache::rememberMetadata(const std::string &uri,TrackMeta value,uint64
         auto oldest=metadata_.find(metadataOrder_.front());metadataBytes_-=oldest->second.bytes;metadata_.erase(oldest);metadataOrder_.pop_front();
     }
 }
+static const std::string CoverBase="https://i.scdn.co/image/";
+bool BrowseCache::pack(const std::string &url,Cover &out){
+    out={};if(url.empty())return true;
+    if(url.size()!=CoverBase.size()+2*out.size()||url.compare(0,CoverBase.size(),CoverBase)!=0)return false;
+    for(size_t i=0;i<2*out.size();i++){
+        char c=url[CoverBase.size()+i];int v=c>='0'&&c<='9'?c-'0':c>='a'&&c<='f'?c-'a'+10:-1;if(v<0)return false;
+        out[i/2]=uint8_t(out[i/2]<<4|v);
+    }
+    return true;
+}
+std::string BrowseCache::unpack(const Cover &cover){
+    if(cover==Cover{})return "";
+    std::string url=CoverBase;for(uint8_t b:cover){url+="0123456789abcdef"[b>>4];url+="0123456789abcdef"[b&15];}
+    return url;
+}
 bool BrowseCache::restoreTitles(const std::string &uri,std::vector<CatalogItem> &rows,uint64_t now){
     if(uri!=titlesUri_||now>=titlesUntil_||rows.size()!=titles_.size())return false;
     for(auto &t:titles_)if(t.index>=rows.size()||rows[t.index].uri!=t.uri)return false;
-    for(auto &t:titles_){auto &r=rows[t.index];r.name=t.name;r.subtitle=t.artist;r.metadataReady=true;r.metadataUnavailable=t.unavailable;}
+    for(auto &t:titles_){auto &r=rows[t.index];r.name=t.name;r.subtitle=t.artist;r.imageUrl=unpack(t.cover);r.durationMs=t.durationMs;r.metadataReady=true;r.metadataUnavailable=t.unavailable;}
     return true;
 }
 void BrowseCache::rememberTitles(const std::string &uri,const std::vector<CatalogItem> &rows,uint64_t now){
@@ -122,7 +137,10 @@ void BrowseCache::rememberTitles(const std::string &uri,const std::vector<Catalo
     for(auto &r:rows){if(!r.metadataReady)return;bytes+=sizeof(Title)+textBytes(r.uri)+textBytes(r.name)+textBytes(r.subtitle)-3*sizeof(std::string);}
     if(bytes>TitleLimit)return;
     std::vector<Title> fresh;fresh.reserve(rows.size());
-    for(auto &r:rows)fresh.push_back({r.uri,r.name,r.subtitle,r.sourceIndex,r.metadataUnavailable});
+    for(auto &r:rows){
+        Cover cover;if(!pack(r.imageUrl,cover))return;          // it could not be given back
+        fresh.push_back({r.uri,r.name,r.subtitle,cover,r.sourceIndex,r.durationMs,r.metadataUnavailable});
+    }
     titles_=std::move(fresh);
     titlesUri_=uri;titlesUntil_=now+300000000ULL;titleBytes_=bytes;
 }

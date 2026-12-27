@@ -28,7 +28,7 @@ fetch() {
   file="$1"; url="$2"; sha="$3"
   mkdir -p "$TARBALLS"
   if [ ! -f "$file" ]; then
-    curl --fail --location --retry 3 -o "$file" "$url"
+    curl --fail --location --retry 3 -o "$file.part" "$url" && mv "$file.part" "$file"
   fi
   echo "$sha  $file" | sha256sum --check -
 }

@@ -1,4 +1,5 @@
 #include "Ui.h"
+#include "SystemFont.h"
 #include "Theme.h"
 #include "Utils.h"
 #include "Config.h"
@@ -88,7 +89,7 @@ void Ui::change(){
 // Presses add up; the jump is made once the thumb rests.
 void Ui::seek(int by){
     if(now.nothing()||now.song.durationMs<=0)return;
-    if(seekTo<0)seekTo=now.song.positionMs;
+    if(seekTo<0){seekTo=now.song.positionMs;seekFor=now.song.uri;}
     seekTo=std::clamp(seekTo+by,0,std::max(0,now.song.durationMs-1000));seekAt=nowMicros()+400000;
 }
 void Ui::transportKeys(unsigned pressed){
@@ -102,6 +103,7 @@ void Ui::home(unsigned pressed){
     if(pressed&PSP_CTRL_DOWN&&tile+2<n)tile+=2;
     if(pressed&PSP_CTRL_RIGHT&&!(tile&1)&&tile+1<n)tile++;
     else if(pressed&PSP_CTRL_LEFT){if(tile&1)tile--;else menu=true;}
+    chosenTile();
     if(pressed&PSP_CTRL_CROSS&&tile<n)browser.open(browser.libraryRows[tiles[tile]]);
 }
 void Ui::lists(const Pad &pad,unsigned pressed){
@@ -167,7 +169,11 @@ bool Ui::step(const Pad &pad,float dt){
         }else lists(pad,pressed);
         transportKeys(pressed);
     }
-    if(seekTo>=0&&time>seekAt&&!(pad.held&(PSP_CTRL_LEFT|PSP_CTRL_RIGHT))){runtime.transport("seek_to",seekTo);runtime.model.setPosition(seekTo);seekTo=-1;moving=true;}
+    if(seekTo>=0){
+        now=runtime.playing();
+        if(now.song.uri!=seekFor){seekTo=-1;moving=true;}       // the next song started meanwhile
+        else if(time>seekAt&&!(pad.held&(PSP_CTRL_LEFT|PSP_CTRL_RIGHT))){runtime.transport("seek_to",seekTo);runtime.model.setPosition(seekTo);seekTo=-1;moving=true;}
+    }
 
     // Everything below moves by itself.
     auto glide=[&](float &v,bool on,float time){
@@ -206,6 +212,7 @@ bool Ui::step(const Pad &pad,float dt){
 }
 int Ui::head() const {return nested()?130:at==Search?(browser.isSearch?76:48):42;}
 int Ui::entries() const {return at==Settings?settingCount:int(browser.rows.size());}
+void Ui::chosenTile(){tileUri=tile<int(tiles.size())?browser.libraryRows[tiles[tile]].uri:"";}
 // What was played last on this PSP comes first, then the library's own order.
 void Ui::findTiles(){
     auto &all=browser.libraryRows;
@@ -216,7 +223,9 @@ void Ui::findTiles(){
     for(auto &uri:browser.recent)for(size_t i=0;i<all.size();i++)if(all[i].uri==uri){tiles.push_back(int(i));break;}
     for(size_t i=0;i<all.size()&&tiles.size()<8;i++)if(std::find(tiles.begin(),tiles.end(),int(i))==tiles.end())tiles.push_back(int(i));
     if(tiles.size()>8)tiles.resize(8);
-    tile=std::clamp(tile,0,std::max(0,int(tiles.size())-1));
+    // The tiles moved: the choice follows its playlist, or Cross opens another one.
+    if(at==Home)for(size_t i=0;i<tiles.size();i++)if(all[tiles[i]].uri==tileUri)tile=int(i);
+    tile=std::clamp(tile,0,std::max(0,int(tiles.size())-1));chosenTile();
 }
 uint32_t Ui::pageColor() const {
     if(nested()){
@@ -233,10 +242,10 @@ uint32_t Ui::wash() const {return mix(washFrom,washTo,washed);}
 
 // How far a title of `wide` pixels has slid in its `room`.
 int Ui::slide(int wide,int room){
-    if(wide<=room){return 0;}
+    if(wide<=room)return 0;
     if(rested<=1){slides=true;return 0;}
     float over=wide-room+4,out=over/32,t=rested-1;
-    if(t>out+1.6f)slides=false;
+    slides|=t<=out+1.6f;
     return int(t<out?over*t/out:t<out+1.2f?over:std::max(0.f,over*(1-(t-out-1.2f)/.4f)));
 }
 void Ui::picture(const std::string &url,const CatalogItem &r,int x,int y){
@@ -350,7 +359,7 @@ void Ui::homePage(){
         bool here=r.uri==browser.playingContext&&!now.elsewhere&&!now.nothing();
         int room=TileW-TileH-16-(here?18:0);
         auto &cache=tileLines[i];
-        if(cache.room!=room||cache.name!=r.name){cache.room=room;cache.name=r.name;cache.count=Draw::wrap(Font::Strong,r.name,room,cache.text,2);}
+        if(cache.room!=room||cache.name!=r.name){cache.room=room;cache.name=r.name;cache.count=Draw::wrap(Font::Strong,r.name,room,cache.text,2);if(SystemFont::waiting())cache.room=0;}   // letters still to load have no width yet
         for(int k=0;k<cache.count;k++)Draw::text(Font::Strong,x+TileH+9,y+(cache.count>1?16:23)+k*15,cache.text[k],White,room);
         if(here)bars(x+TileW-20,y+23);
     }
@@ -523,7 +532,9 @@ void Ui::bar(){
     if(menu){hint(Draw::Cross,left,245,"Choose");return;}
     bool song=!onHome()&&at!=Settings&&browser.selected<int(browser.rows.size())&&browser.rows[browser.selected].kind==CatalogItem::TRACK;
     bool empty=onHome()?tiles.empty():at!=Settings&&browser.rows.empty();
-    if(!empty)left=hint(Draw::Cross,left,245,at==Settings?"Change":song||button?"Play":"Open")+8;
+    // In Settings, the word of the chosen line; none where the music is here already.
+    const char *does=at!=Settings?(song||button?"Play":"Open"):setting==0?"Change":setting==2?"Reload":setting==3?"Start":now.elsewhere?"Connect":"";
+    if(!empty&&*does)left=hint(Draw::Cross,left,245,does)+8;
     hint(Draw::Circle,left,245,nested()?"Back":"Menu");
     if(now.elsewhere){Draw::icon(Draw::Device,362,261,Green);Draw::text(Font::Small,376,265,now.device,Green,98);}
     else if(!idle){int x=wordKey("SELECT",354,265);Draw::text(Font::Small,x+6,265,"Player",Grey);}
@@ -576,7 +587,7 @@ void Ui::track(){
 }
 void Ui::draw(){draw(runtime.playing());}
 void Ui::draw(const Playing &state){
-    now=state;
+    now=state;slides=false;
     if(runtime.status<3){signIn();return;}
     // A playlist without a picture of its own takes its first song's.
     auto &r=browser.about;

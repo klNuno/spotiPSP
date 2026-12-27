@@ -44,12 +44,13 @@ private:
     Runtime &runtime;
     Cover covers[2],list;int front=0;float mix=1,listMix=1;
     std::string wanted,current,listWanted,listCurrent;
-    bool busy=false,held=false;
+    bool busy=false,held=false,offline=false;unsigned links=0;   // times the link came back
     std::array<Slot,Slots> slots;unsigned now=1;
     Draw::Texture atlas,smooth;uint32_t *pixels=nullptr;
     std::string next;bool nextRound=false;          // small cover to fetch
     uint32_t failed[16]={};int failures=0;
     bool quiet();
+    void linkBack();
     void put(int slot,uint32_t key,const uint32_t *image,float radius);
     void fetchThumb();
     void fetchCover();

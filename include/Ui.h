@@ -32,10 +32,11 @@ private:
     float open=0,wide=0;                            // 0 to 1: the player, the menu
     float scroll=0;int target=0,setting=0,tile=0;unsigned page=~0u;
     float angle=0,rested=0,stickRows=0;bool slides=false;   // a title is too long and slides
-    uint64_t repeatAt=0,seekAt=0;int repeats=0,seekTo=-1;
+    uint64_t repeatAt=0,seekAt=0;int repeats=0,seekTo=-1;std::string seekFor;     // the song the jump is for
     uint32_t washFrom=0,washTo=0;float washed=1;    // the panel's colour, from one page to the next
     std::string notice,slid;float noticeAge=0;bool alert=false;
-    std::vector<int> tiles;uint64_t tilesOf=~0ull;std::string tilesFirst;
+    std::vector<int> tiles;uint64_t tilesOf=~0ull;std::string tilesFirst,tileUri;    // tileUri: the chosen one
+    void chosenTile();
     struct TileLines { int room=0,count=0; std::string name,text[2]; } tileLines[8];
     bool nested() const;
     bool onHome() const {return at==Home&&!nested();}

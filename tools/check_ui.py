@@ -12,7 +12,7 @@ from pathlib import Path
 
 import psp
 
-STICK = psp.ROOT / 'build/run-ui'
+STICK = Path(os.environ.get('UI_STICK', psp.ROOT / 'build/run-ui'))
 os.environ['PSP_APP'] = str(STICK / 'PSP/GAME/spotiPSP')
 from pspctl import APP, command, state, wait_for  # noqa: E402
 

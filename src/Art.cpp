@@ -179,8 +179,15 @@ void Art::open(const std::string &url){
 }
 // A download costs the Wi-Fi time the next seconds of sound may need.
 bool Art::quiet(){return !runtime.audio||runtime.model.isPaused()||runtime.audio->buffered()>=160*1024;}
+// What failed while the link was down is asked for again.
+void Art::linkBack(){
+    links++;memset(failed,0,sizeof(failed));
+    if(!covers[front].picture)current.clear();
+    if(!list.picture)listCurrent.clear();
+}
 bool Art::step(float dt){
     now++;
+    bool down=runtime.trouble!=Runtime::None;if(offline&&!down)linkBack();offline=down;
     if(!busy&&runtime.status==3){
         if(!wanted.empty()&&wanted!=current)fetchCover();
         else if(!listWanted.empty()&&listWanted!=listCurrent&&quiet())fetchPage();
@@ -192,11 +199,11 @@ bool Art::step(float dt){
 }
 void Art::fetchCover(){
     busy=true;
-    runtime.net.post([this,url=wanted]{
+    runtime.net.post([this,url=wanted,link=links]{
         uint8_t *data=nullptr;int n=image_get(url.c_str(),&data);auto ready=std::make_shared<Ready>();
         bool ok=prepare(data,n,*ready);free(data);
-        runtime.net.deliver([this,url,ready,ok]{
-            busy=false;if(wanted!=url)return;          // skipped meanwhile
+        runtime.net.deliver([this,url,ready,ok,link]{
+            busy=false;if(wanted!=url||(!ok&&link!=links))return;   // skipped meanwhile, or asked for before the link came back
             current=url;front^=1;auto &c=covers[front];c.picture=ok;c.color=ready->color;mix=0;
             if(ok&&c.texture.pixels)memcpy(const_cast<void*>(c.texture.pixels),ready->pixels.data(),ready->pixels.size()*4);
             Draw::changed();
@@ -205,7 +212,7 @@ void Art::fetchCover(){
 }
 void Art::fetchPage(){
     busy=true;
-    runtime.net.post([this,url=listWanted]{
+    runtime.net.post([this,url=listWanted,link=links]{
         // The rows' address, in the size of 300 or 320 pixels.
         auto large=url;
         for(auto &size:{std::make_pair("ab67616d00004851","ab67616d00001e02"),std::make_pair("ab6761610000f178","ab67616100005174")}){
@@ -213,8 +220,8 @@ void Art::fetchPage(){
         }
         uint8_t *data=nullptr;int n=image_get(large.c_str(),&data);auto ready=std::make_shared<Ready>();
         bool ok=preparePage(data,n,*ready);free(data);
-        runtime.net.deliver([this,url,ready,ok]{
-            busy=false;if(listWanted!=url)return;
+        runtime.net.deliver([this,url,ready,ok,link]{
+            busy=false;if(listWanted!=url||(!ok&&link!=links))return;
             listCurrent=url;list.picture=ok;list.color=ready->color;if(!ok)return;
             if(list.texture.pixels)memcpy(const_cast<void*>(list.texture.pixels),ready->pixels.data(),ready->pixels.size()*4);
             listMix=0;Draw::changed();
@@ -243,7 +250,7 @@ uint32_t Art::thumbColor(const std::string &url) const {
 }
 void Art::fetchThumb(){
     busy=true;
-    runtime.net.post([this,url=next,round=nextRound]{
+    runtime.net.post([this,url=next,round=nextRound,link=links]{
         uint32_t key=keyOf(url);auto image=std::make_shared<std::array<uint32_t,ThumbSize*ThumbSize>>();
         bool ok=ThumbCache::read(key,image->data());
         if(!ok){
@@ -253,8 +260,9 @@ void Art::fetchThumb(){
             ok=prepareThumb(data,n,image->data());free(data);
             if(ok)ThumbCache::write(key,image->data());
         }
-        runtime.net.deliver([this,key,image,ok,round]{
+        runtime.net.deliver([this,key,image,ok,round,link]{
             busy=false;
+            if(!ok&&link!=links)return;
             if(!ok){failed[failures++%16]=key;return;}
             int old=1;for(int i=2;i<Slots;i++)if(slots[i].used<slots[old].used)old=i;
             // The link works again: covers it lost get another chance.

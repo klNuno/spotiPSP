@@ -58,6 +58,8 @@ void command(Runtime &runtime,Browser &browser,Ui &ui){
         s.playing=true;s.durationMs=180000;s.receivedAtUs=nowMicros();runtime.connect.inject(s);
     }
     else if(action=="fakeoff")runtime.connect.release();
+    else if(action=="trouble")runtime.trouble=index;
+    else if(action=="song")runtime.model.setTrack("Song of "+value,"","",value,200000,"spotify:track:"+value);   // value: its cover
     else runtime.transport(action,index);
     cJSON_Delete(obj);
 }
@@ -94,7 +96,7 @@ void state(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
         num("pcm_bytes",a->bytes);num("blocks",a->blocks);num("underruns",a->underruns);num("nonzero_blocks",a->nonzeroBlocks);
         num("buffered_bytes",a->buffered());num("rebufferings",a->rebufferings);yes("buffering",a->buffering);
     }
-    yes("cover",art.shown().picture);cJSON_AddItemToObject(root,"connect",cJSON_Parse(runtime.connect.debugJson().c_str()));
+    yes("cover",art.shown().picture);yes("page_cover",art.page().picture);cJSON_AddItemToObject(root,"connect",cJSON_Parse(runtime.connect.debugJson().c_str()));
     char *text=cJSON_PrintUnformatted(root);
     if(FILE *f=fopen("state.tmp","wb")){fwrite(text,1,strlen(text),f);fclose(f);remove("state.json");rename("state.tmp","state.json");}
     free(text);cJSON_Delete(root);

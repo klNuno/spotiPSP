@@ -1,5 +1,6 @@
 #pragma once
 #include "Catalog.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -21,7 +22,12 @@ class BrowseCache {
     std::deque<List> lists_;
     std::map<std::string,Metadata> metadata_;
     std::deque<std::string> metadataOrder_;
-    struct Title {std::string uri,name,artist;size_t index;bool unavailable;};
+    // A cover is kept as the 20 bytes of its name: in full, those of a long list
+    // take a quarter of a megabyte. All zeros: none.
+    using Cover=std::array<uint8_t,20>;
+    static bool pack(const std::string &url,Cover &out);
+    static std::string unpack(const Cover &cover);
+    struct Title {std::string uri,name,artist;Cover cover;size_t index;int durationMs;bool unavailable;};
     std::string titlesUri_;
     std::vector<Title> titles_;
     uint64_t titlesUntil_=0;
