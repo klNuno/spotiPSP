@@ -261,7 +261,7 @@ void MercuryManager::runTask()
         else if (static_cast<MercuryType>(packet->command) == MercuryType::AUDIO_CHUNK_SUCCESS_RESPONSE)
         {
             this->lastRequestAt = 0;
-            this->audioChunkManager->handleChunkData(packet->data, false);
+            this->audioChunkManager->handleChunkData(std::move(packet->data), false);
         }
         else
         {
@@ -353,7 +353,7 @@ void MercuryManager::updateQueue(long waitMs) {
             case MercuryType::AUDIO_CHUNK_FAILURE_RESPONSE:
             {
                 CSPOT_LOG(error, "Audio Chunk failure!");
-                this->audioChunkManager->handleChunkData(packet->data, true);
+                this->audioChunkManager->handleChunkData(std::move(packet->data), true);
                 this->lastRequestAt = 0;
                 break;
             }

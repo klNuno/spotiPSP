@@ -87,28 +87,43 @@ std::vector<uint8_t> CryptoMbedTLS::sha1HMAC(const std::vector<uint8_t> &inputKe
     return digest;
 }
 
+#include <cstring>
 // AES CTR
-void CryptoMbedTLS::aesCTRXcrypt(const std::vector<uint8_t> &key, std::vector<uint8_t> &iv, uint8_t* buffer, size_t nbytes)
+void CryptoMbedTLS::aesCTRXcrypt(const uint8_t *key, size_t keyLen, uint8_t *iv, uint8_t *buffer, size_t nbytes)
 {
-    // needed for internal cache
     size_t off = 0;
     unsigned char streamBlock[16] = {0};
 
-    // set IV
-    mbedtls_aes_setkey_enc(&aesCtx, key.data(), key.size() * 8);
+    if (keyLen <= sizeof(cachedEncKey) &&
+        (keyLen != cachedEncKeyLen || memcmp(cachedEncKey, key, keyLen) != 0))
+    {
+        mbedtls_aes_setkey_enc(&aesCtx, key, keyLen * 8);
+        memcpy(cachedEncKey, key, keyLen);
+        cachedEncKeyLen = keyLen;
+    }
+    else if (keyLen > sizeof(cachedEncKey))
+    {
+        cachedEncKeyLen = 0;
+        mbedtls_aes_setkey_enc(&aesCtx, key, keyLen * 8);
+    }
 
-    // Perform decrypt
     mbedtls_aes_crypt_ctr(&aesCtx,
                           nbytes,
                           &off,
-                          iv.data(),
+                          iv,
                           streamBlock,
                           buffer,
                           buffer);
 }
 
+void CryptoMbedTLS::aesCTRXcrypt(const std::vector<uint8_t> &key, std::vector<uint8_t> &iv, uint8_t* buffer, size_t nbytes)
+{
+    aesCTRXcrypt(key.data(), key.size(), iv.data(), buffer, nbytes);
+}
+
 void CryptoMbedTLS::aesECBdecrypt(const std::vector<uint8_t> &key, std::vector<uint8_t> &data)
 {
+    cachedEncKeyLen = 0;
     // Set 192bit key
     mbedtls_aes_setkey_dec(&aesCtx, key.data(), key.size() * 8);
 

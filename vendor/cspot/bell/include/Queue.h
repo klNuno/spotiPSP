@@ -11,6 +11,7 @@ template<class T> class Queue {
     bool stopped=false;
 public:
     void push(const T &v) {std::lock_guard<std::mutex> g(mutex);stopped=false;q.push(v);cv.notify_one();}
+    void push(T &&v) {std::lock_guard<std::mutex> g(mutex);stopped=false;q.push(std::move(v));cv.notify_one();}
     bool isEmpty() const {std::lock_guard<std::mutex> g(mutex);return q.empty();}
     bool isExit() const {std::lock_guard<std::mutex> g(mutex);return stopped;}
     int size() {std::lock_guard<std::mutex> g(mutex);return q.size();}

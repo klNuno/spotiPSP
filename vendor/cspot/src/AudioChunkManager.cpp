@@ -39,8 +39,13 @@ AudioChunkManager::registerNewChunk(uint16_t seqId,
 void AudioChunkManager::handleChunkData(std::vector<uint8_t> &data,
                                         bool failed) {
     AudioChunk::linkHeardAt = AudioChunk::clockMs();
-    auto audioPair = std::pair(data, failed);
-    audioChunkDataQueue.push(audioPair);
+    audioChunkDataQueue.push(std::make_pair(data, failed));
+}
+
+void AudioChunkManager::handleChunkData(std::vector<uint8_t> &&data,
+                                        bool failed) {
+    AudioChunk::linkHeardAt = AudioChunk::clockMs();
+    audioChunkDataQueue.push(std::make_pair(std::move(data), failed));
 }
 
 void AudioChunkManager::failAllChunks() {
@@ -73,6 +78,7 @@ void AudioChunkManager::runTask() {
         if (this->audioChunkDataQueue.wtpop(audioPair, 100)) {
             std::scoped_lock lock(this->chunkMutex);
             const auto &data = audioPair.first;
+            if (data.size() < 2) continue;
             auto failed = audioPair.second;
             uint16_t seqId = ntohs(extract<uint16_t>(data, 0));
 #ifdef SPOTIPSP_DEVKIT
@@ -121,9 +127,8 @@ void AudioChunkManager::runTask() {
                             break;
 
                         default:
-                            auto actualData = std::vector<uint8_t>(
-                                data.begin() + 2, data.end());
-                            chunk->appendData(actualData);
+                            if (data.size() > 2)
+                                chunk->appendData(data.data() + 2, data.size() - 2);
                             break;
                         }
                     }

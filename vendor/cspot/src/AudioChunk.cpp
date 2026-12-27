@@ -2,7 +2,10 @@
 #include <chrono>
 #include <stdexcept>
 
-std::vector<uint8_t> audioAESIV({0x72, 0xe0, 0x67, 0xfb, 0xdd, 0xcb, 0xcf, 0x77, 0xeb, 0xe8, 0xbc, 0x64, 0x3f, 0x63, 0x0d, 0x93});
+static constexpr uint8_t kAudioAESIV[16] = {
+    0x72, 0xe0, 0x67, 0xfb, 0xdd, 0xcb, 0xcf, 0x77,
+    0xeb, 0xe8, 0xbc, 0x64, 0x3f, 0x63, 0x0d, 0x93
+};
 
 AudioChunk::AudioChunk(uint16_t seqId, std::vector<uint8_t> &audioKey, uint32_t startPosition, uint32_t predictedEndPosition)
 {
@@ -32,10 +35,15 @@ AudioChunk::~AudioChunk()
 {
 }
 
-void AudioChunk::appendData(const std::vector<uint8_t> &data)
+void AudioChunk::appendData(const uint8_t *data, size_t len)
 {
     this->heardAt = clockMs();
-    this->decryptedData.insert(this->decryptedData.end(), data.begin(), data.end());
+    this->decryptedData.insert(this->decryptedData.end(), data, data + len);
+}
+
+void AudioChunk::appendData(const std::vector<uint8_t> &data)
+{
+    appendData(data.data(), data.size());
 }
 
 void AudioChunk::readData(uint8_t *target, size_t offset, size_t nbytes) {
@@ -52,10 +60,18 @@ void AudioChunk::readData(uint8_t *target, size_t offset, size_t nbytes) {
     // that length; rounding beyond the received bytes corrupts the heap.
     ivReadPos = std::min(ivReadPos, decryptedData.size());
     if (ivReadPos > decryptedCount) {
-        // calculate the IV for right position
-        auto calculatedIV = this->getIVSum((oldStartPos + decryptedCount) / 16);
+        uint8_t iv[16];
+        memcpy(iv, kAudioAESIV, 16);
+        uint64_t carry = (oldStartPos + decryptedCount) / 16;
+        for (int x = 15; x >= 0 && carry != 0; --x) {
+            uint64_t res = iv[x] + carry;
+            iv[x] = uint8_t(res & 0xff);
+            carry = res >> 8;
+        }
 
-        crypto->aesCTRXcrypt(this->audioKey, calculatedIV, decryptedData.data() + decryptedCount,  ivReadPos - decryptedCount);
+        crypto->aesCTRXcrypt(this->audioKey.data(), this->audioKey.size(), iv,
+                             decryptedData.data() + decryptedCount,
+                             ivReadPos - decryptedCount);
 
         decryptedCount = ivReadPos;
     }
@@ -68,10 +84,4 @@ void AudioChunk::finalize()
     this->oldStartPos = this->startPosition;
     this->startPosition = this->endPosition - this->decryptedData.size();
     this->isLoaded = true;
-}
-
-// Basically just big num addition
-std::vector<uint8_t> AudioChunk::getIVSum(uint32_t n)
-{
-    return bigNumAdd(audioAESIV, n);
 }

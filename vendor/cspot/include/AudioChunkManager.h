@@ -46,6 +46,7 @@ public:
      * @param failed whenever given chunk request failed
      */
     void handleChunkData(std::vector<uint8_t>& data, bool failed = false);
+    void handleChunkData(std::vector<uint8_t>&& data, bool failed = false);
 
     /**
      * @brief Fails all requested chunks, used for reconnection.

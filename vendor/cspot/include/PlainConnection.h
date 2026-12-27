@@ -17,6 +17,11 @@ typedef std::function<bool()> timeoutCallback;
 
 class PlainConnection
 {
+private:
+    uint8_t rxBuf[4096];
+    size_t rxPos = 0;
+    size_t rxLen = 0;
+
 public:
     PlainConnection();
     ~PlainConnection();
@@ -26,6 +31,7 @@ public:
     timeoutCallback timeoutHandler;
     std::vector<uint8_t> sendPrefixPacket(const std::vector<uint8_t> &prefix, const std::vector<uint8_t> &data);
     std::vector<uint8_t> recvPacket();
+    void readExact(uint8_t *dst, size_t size);
     std::vector<uint8_t> readBlock(size_t size);
     // Never waits: what the network does not take now leaves with flush(), the
     // next write or the next read.

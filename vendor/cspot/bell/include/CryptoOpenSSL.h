@@ -63,6 +63,7 @@ public:
     std::vector<uint8_t> sha1HMAC(const std::vector<uint8_t>& inputKey, const std::vector<uint8_t>& message);
 
     // AES CTR
+    void aesCTRXcrypt(const uint8_t* key, size_t keyLen, uint8_t* iv, uint8_t* buffer, size_t nbytes);
     void aesCTRXcrypt(const std::vector<uint8_t>& key, std::vector<uint8_t>& iv, uint8_t* buffer, size_t nbytes);
     
     // AES ECB

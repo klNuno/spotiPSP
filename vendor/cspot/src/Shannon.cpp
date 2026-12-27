@@ -25,53 +25,48 @@ static inline uint32_t rotr(uint32_t n, unsigned int c)
     return (n >> c) | (n << ((-c) & mask));
 }
 
-uint32_t Shannon::sbox1(uint32_t w)
+inline uint32_t Shannon::sbox1(uint32_t w)
 {
     w ^= rotl(w, 5) | rotl(w, 7);
     w ^= rotl(w, 19) | rotl(w, 22);
     return w;
 }
 
-uint32_t Shannon::sbox2(uint32_t w)
+inline uint32_t Shannon::sbox2(uint32_t w)
 {
     w ^= rotl(w, 7) | rotl(w, 22);
     w ^= rotl(w, 5) | rotl(w, 19);
     return w;
 }
 
-void Shannon::cycle()
+inline void Shannon::cycle()
 {
-    uint32_t t;
-    int i;
-
+    unsigned int p = this->rPos;
     /* nonlinear feedback function */
-    t = this->R[12] ^ this->R[13] ^ this->konst;
-    t = Shannon::sbox1(t) ^ rotl(this->R[0], 1);
-    /* shift register */
-    for (i = 1; i < N; ++i)
-        this->R[i - 1] = this->R[i];
-    this->R[N - 1] = t;
-    t = Shannon::sbox2(this->R[2] ^ this->R[15]);
-    this->R[0] ^= t;
-    this->sbuf = t ^ this->R[8] ^ this->R[12];
+    uint32_t t = this->R[(p + 12) & 15] ^ this->R[(p + 13) & 15] ^ this->konst;
+    t = Shannon::sbox1(t) ^ rotl(this->R[p], 1);
+    /* rotate register via circular index instead of shifting 15 words */
+    this->R[p] = t;
+    p = (p + 1) & 15;
+    this->rPos = p;
+    t = Shannon::sbox2(this->R[(p + 2) & 15] ^ this->R[(p + 15) & 15]);
+    this->R[p] ^= t;
+    this->sbuf = t ^ this->R[(p + 8) & 15] ^ this->R[(p + 12) & 15];
 }
 
-void Shannon::crcfunc(uint32_t i)
+inline void Shannon::crcfunc(uint32_t i)
 {
-    uint32_t t;
-    int j;
-
+    unsigned int p = this->crcPos;
     /* Accumulate CRC of input */
-    t = this->CRC[0] ^ this->CRC[2] ^ this->CRC[15] ^ i;
-    for (j = 1; j < N; ++j)
-        this->CRC[j - 1] = this->CRC[j];
-    this->CRC[N - 1] = t;
+    uint32_t t = this->CRC[p] ^ this->CRC[(p + 2) & 15] ^ this->CRC[(p + 15) & 15] ^ i;
+    this->CRC[p] = t;
+    this->crcPos = (p + 1) & 15;
 }
 
-void Shannon::macfunc(uint32_t i)
+inline void Shannon::macfunc(uint32_t i)
 {
     this->crcfunc(i);
-    this->R[KEYP] ^= i;
+    this->R[(this->rPos + KEYP) & 15] ^= i;
 }
 
 void Shannon::initState()
@@ -79,6 +74,8 @@ void Shannon::initState()
     int i;
 
     /* Register initialised to Fibonacci numbers; Counter zeroed. */
+    this->rPos = 0;
+    this->crcPos = 0;
     this->R[0] = 1;
     this->R[1] = 1;
     for (i = 2; i < N; ++i)
@@ -87,26 +84,22 @@ void Shannon::initState()
 }
 void Shannon::saveState()
 {
-    int i;
-    for (i = 0; i < Shannon::N; ++i)
-        this->initR[i] = this->R[i];
+    for (unsigned int i = 0; i < Shannon::N; ++i)
+        this->initR[i] = this->R[(this->rPos + i) & 15];
 }
 void Shannon::reloadState()
 {
-    int i;
-
-    for (i = 0; i < Shannon::N; ++i)
+    for (unsigned int i = 0; i < Shannon::N; ++i)
         this->R[i] = this->initR[i];
+    this->rPos = 0;
 }
 void Shannon::genkonst()
 {
-    this->konst = this->R[0];
+    this->konst = this->R[this->rPos];
 }
 void Shannon::diffuse()
 {
-    int i;
-
-    for (i = 0; i < Shannon::FOLD; ++i)
+    for (unsigned int i = 0; i < Shannon::FOLD; ++i)
         this->cycle();
 }
 
@@ -131,27 +124,18 @@ void Shannon::diffuse()
         (b)[0] ^= Byte(w, 0); \
     }
 
-#define XORWORD(w, b)         \
-    {                         \
-        (b)[3] ^= Byte(w, 3); \
-        (b)[2] ^= Byte(w, 2); \
-        (b)[1] ^= Byte(w, 1); \
-        (b)[0] ^= Byte(w, 0); \
-    }
-
 /* Load key material into the register
  */
 #define ADDKEY(k) \
-    this->R[KEYP] ^= (k);
+    this->R[(this->rPos + KEYP) & 15] ^= (k);
 
-void Shannon::loadKey(const std::vector<uint8_t> &key)
+void Shannon::loadKey(const uint8_t *key, size_t keylen)
 {
-    int i, j;
+    size_t i, j;
     uint32_t k;
     uint8_t xtra[4];
-    size_t keylen = key.size();
     /* start folding in key */
-    for (i = 0; i < (keylen & ~0x3); i += 4)
+    for (i = 0; i < (keylen & ~size_t(0x3)); i += 4)
     {
         k = BYTE2WORD(&key[i]);
         ADDKEY(k);
@@ -171,25 +155,26 @@ void Shannon::loadKey(const std::vector<uint8_t> &key)
     }
 
     /* also fold in the length of the key */
-    ADDKEY(keylen);
+    ADDKEY(uint32_t(keylen));
     this->cycle();
 
     /* save a copy of the register */
-    for (i = 0; i < N; ++i)
-        this->CRC[i] = this->R[i];
+    for (unsigned int u = 0; u < N; ++u)
+        this->CRC[u] = this->R[(this->rPos + u) & 15];
+    this->crcPos = 0;
 
     /* now diffuse */
     this->diffuse();
 
     /* now xor the copy back -- makes key loading irreversible */
-    for (i = 0; i < N; ++i)
-        this->R[i] ^= this->CRC[i];
+    for (unsigned int u = 0; u < N; ++u)
+        this->R[(this->rPos + u) & 15] ^= this->CRC[u];
 }
 
 void Shannon::key(const std::vector<uint8_t> &key)
 {
     this->initState();
-    this->loadKey(key);
+    this->loadKey(key.data(), key.size());
     this->genkonst(); /* in case we proceed to stream generation */
     this->saveState();
     this->nbuf = 0;
@@ -199,7 +184,22 @@ void Shannon::nonce(const std::vector<uint8_t> &nonce)
 {
     this->reloadState();
     this->konst = Shannon::INITKONST;
-    this->loadKey(nonce);
+    this->loadKey(nonce.data(), nonce.size());
+    this->genkonst();
+    this->nbuf = 0;
+}
+
+void Shannon::nonce(uint32_t value)
+{
+    uint8_t n[4] = {
+        uint8_t(value >> 24),
+        uint8_t(value >> 16),
+        uint8_t(value >> 8),
+        uint8_t(value),
+    };
+    this->reloadState();
+    this->konst = Shannon::INITKONST;
+    this->loadKey(n, 4);
     this->genkonst();
     this->nbuf = 0;
 }
@@ -290,10 +290,8 @@ void Shannon::maconly(std::vector<uint8_t> &bufVec)
     }
 }
 
-void Shannon::encrypt(std::vector<uint8_t> &bufVec)
+void Shannon::encrypt(uint8_t *buf, size_t nbytes)
 {
-    size_t nbytes = bufVec.size();
-    uint8_t *buf = bufVec.data();
     uint8_t *endbuf;
     uint32_t t = 0;
 
@@ -344,11 +342,13 @@ void Shannon::encrypt(std::vector<uint8_t> &bufVec)
     }
 }
 
-
-void Shannon::decrypt(std::vector<uint8_t> &bufVec)
+void Shannon::encrypt(std::vector<uint8_t> &bufVec)
 {
-    size_t nbytes = bufVec.size();
-    uint8_t *buf = bufVec.data();
+    encrypt(bufVec.data(), bufVec.size());
+}
+
+void Shannon::decrypt(uint8_t *buf, size_t nbytes)
+{
     uint8_t *endbuf;
     uint32_t t = 0;
 
@@ -398,12 +398,13 @@ void Shannon::decrypt(std::vector<uint8_t> &bufVec)
     }
 }
 
-void Shannon::finish(std::vector<uint8_t> &bufVec)
+void Shannon::decrypt(std::vector<uint8_t> &bufVec)
 {
-    size_t nbytes = bufVec.size();
-    uint8_t *buf = bufVec.data();
-    int i;
+    decrypt(bufVec.data(), bufVec.size());
+}
 
+void Shannon::finish(uint8_t *buf, size_t nbytes)
+{
     /* handle any previously buffered bytes */
     if (this->nbuf != 0)
     {
@@ -421,8 +422,8 @@ void Shannon::finish(std::vector<uint8_t> &bufVec)
     this->nbuf = 0;
 
     /* now add the CRC to the stream register and diffuse it */
-    for (i = 0; i < N; ++i)
-        this->R[i] ^= this->CRC[i];
+    for (unsigned int u = 0; u < N; ++u)
+        this->R[(this->rPos + u) & 15] ^= this->CRC[(this->crcPos + u) & 15];
     this->diffuse();
 
     /* produce output from the stream buffer */
@@ -437,9 +438,14 @@ void Shannon::finish(std::vector<uint8_t> &bufVec)
         }
         else
         {
-            for (i = 0; i < nbytes; ++i)
+            for (size_t i = 0; i < nbytes; ++i)
                 buf[i] = Byte(this->sbuf, i);
             break;
         }
     }
+}
+
+void Shannon::finish(std::vector<uint8_t> &bufVec)
+{
+    finish(bufVec.data(), bufVec.size());
 }

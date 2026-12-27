@@ -45,6 +45,8 @@ PlainConnection::~PlainConnection()
 
 void PlainConnection::connectToAp(std::string apAddress)
 {
+    rxPos = 0;
+    rxLen = 0;
     std::string host = apAddress.substr(0, apAddress.find(':'));
     int port = std::stoi(apAddress.substr(apAddress.find(':') + 1));
     apSock = spotipsp_connect(host.c_str(), port);
@@ -97,10 +99,19 @@ static bool timedOut(const timeoutCallback &handler, int &bareTimeouts)
     return ++bareTimeouts >= MAX_BARE_TIMEOUTS;
 }
 
-std::vector<uint8_t> PlainConnection::readBlock(size_t size)
+void PlainConnection::readExact(uint8_t *dst, size_t size)
 {
-    std::vector<uint8_t> buf(size);
     size_t idx = 0;
+    if (rxPos < rxLen)
+    {
+        size_t avail = rxLen - rxPos;
+        size_t take = avail < size ? avail : size;
+        memcpy(dst, rxBuf + rxPos, take);
+        rxPos += take;
+        idx += take;
+        if (rxPos == rxLen) rxPos = rxLen = 0;
+    }
+
     int retries = 0;
     int bareTimeouts = 0;
     int waited = 0;
@@ -120,10 +131,29 @@ std::vector<uint8_t> PlainConnection::readBlock(size_t size)
             continue;
         }
         if(selected<0){if(errno==EINTR)continue;throw std::runtime_error("Socket select failed");}
-        ssize_t n = recv(this->apSock, &buf[idx], size - idx, 0);
+        const bool direct = (size - idx) >= sizeof(rxBuf);
+        ssize_t n = direct
+            ? recv(this->apSock, dst + idx, size - idx, 0)
+            : recv(this->apSock, rxBuf, sizeof(rxBuf), 0);
         if (n > 0)
         {
-            idx += static_cast<size_t>(n);
+            size_t got = static_cast<size_t>(n);
+            if (direct)
+            {
+                idx += got;
+            }
+            else
+            {
+                size_t need = size - idx;
+                size_t take = got < need ? got : need;
+                memcpy(dst + idx, rxBuf, take);
+                idx += take;
+                if (take < got)
+                {
+                    rxPos = take;
+                    rxLen = got;
+                }
+            }
             continue;
         }
         if (n == 0)
@@ -145,6 +175,12 @@ std::vector<uint8_t> PlainConnection::readBlock(size_t size)
             usleep(100 * 1000);
         }
     }
+}
+
+std::vector<uint8_t> PlainConnection::readBlock(size_t size)
+{
+    std::vector<uint8_t> buf(size);
+    readExact(buf.data(), size);
     return buf;
 }
 
@@ -211,6 +247,8 @@ size_t PlainConnection::push(const uint8_t *data, size_t size)
 
 void PlainConnection::closeSocket()
 {
+	rxPos = 0;
+	rxLen = 0;
 	if (this->apSock < 0) return;
 
 	CSPOT_LOG(info, "Closing socket...");

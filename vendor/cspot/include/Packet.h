@@ -10,6 +10,7 @@ private:
 
 public:
     Packet(uint8_t command, const std::vector<uint8_t> &data);
+    Packet(uint8_t command, std::vector<uint8_t> &&data);
     uint8_t command;
     std::vector<uint8_t> data;
 };

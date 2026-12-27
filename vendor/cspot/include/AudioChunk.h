@@ -13,14 +13,6 @@
 
 class AudioChunk {
 private:
-    /**
-     * @brief Calculates a correct IV by performing bignum addition.
-     *
-     * @param num Number to add to IV.
-     * @return std::vector<uint8_t>
-     */
-    std::vector<uint8_t> getIVSum(uint32_t num);
-
     size_t decryptedCount = 0;
     size_t oldStartPos;
 
@@ -80,6 +72,7 @@ public:
      *
      * @param data encrypted binary audio data.
      */
+    void appendData(const uint8_t *data, size_t len);
     void appendData(const std::vector<uint8_t> &data);
 
     /**
