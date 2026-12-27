@@ -3,7 +3,7 @@
 
 #include <vector>
 #include <memory>
-#include <iostream>
+#include <string>
 #include "Crypto.h"
 #include "protobuf/authentication.pb.h"
 

@@ -10,9 +10,7 @@
 #include <memory>
 #include <chrono>
 #include <string>
-#include <sstream>
-#include <iostream>
-#include <iomanip>
+#include <stdexcept>
 
 #define HMAC_SHA1_BLOCKSIZE 64
 

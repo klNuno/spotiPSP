@@ -5,7 +5,6 @@
 #include "Utils.h"
 #include "protobuf/spirc.pb.h"
 #include <NanoPBHelper.h>
-#include <iostream>
 #include <string>
 
 class TrackReference

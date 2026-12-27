@@ -2,8 +2,6 @@
 #define BELL_BINARY_READER_H
 
 #include <stdlib.h>
-#include <iostream>
-#include <fstream>
 #include <vector>
 #include <cstring>
 #include <memory>

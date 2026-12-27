@@ -1,9 +1,7 @@
 #ifndef CHUNKEDAUDIOSTREAM_H
 #define CHUNKEDAUDIOSTREAM_H
 
-#include <iostream>
 #include <vector>
-#include <fstream>
 #include <array>
 #include <unistd.h>
 #include <atomic>

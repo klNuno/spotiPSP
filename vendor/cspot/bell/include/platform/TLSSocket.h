@@ -5,13 +5,10 @@
 #include "BellSocket.h"
 #include <cstring>
 #include <ctype.h>
-#include <fstream>
-#include <iostream>
 #include <memory>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <sstream>
 #include <stdlib.h>
 #include <string>
 #include <sys/socket.h>

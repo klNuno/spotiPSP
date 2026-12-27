@@ -1,6 +1,5 @@
 #include "TaskPriority.h"
 #include "MercuryManager.h"
-#include <iostream>
 #include <stdexcept>
 #include "Logger.h"
 #ifdef SPOTIPSP_DEVKIT
