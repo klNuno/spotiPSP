@@ -32,6 +32,7 @@ jobs:
         run: sh tests/pairing.sh
       - name: Check audio chunk boundaries and account API recovery
         run: |
+          sh tests/connection.sh
           sh tests/link.sh
           sh tests/audio_chunk.sh
           sh tests/read_ahead.sh

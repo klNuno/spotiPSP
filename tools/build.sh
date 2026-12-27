@@ -10,3 +10,7 @@ case "$kind" in
 esac
 psp-cmake -S . -B "build/$kind" -DSPOTIPSP_DEVKIT="$dev"
 cmake --build "build/$kind" -j "${BUILD_JOBS:-2}"
+# A new SDK that names it otherwise would bring back the wait that never sleeps.
+if psp-nm "build/$kind/spotipsp" | grep -q ' T pte_osSemaphoreCancellablePend$'; then
+  echo "src/Waits.cpp no longer replaces the wait of the SDK" >&2; exit 1
+fi

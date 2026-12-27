@@ -5,8 +5,8 @@ add_compile_options(-O2 -G0 -ffunction-sections -fdata-sections)
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-rtti>)
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-include> $<$<COMPILE_LANGUAGE:CXX>:cstdint>)
 add_compile_definitions(BELL_USE_MBEDTLS USE_DEFAULT_STDLIB=1 PB_ENABLE_MALLOC PB_FIELD_32BIT)
-# Ours instead of the ones of the SDK: see src/Sockets.cpp.
-add_link_options(-Wl,--wrap=select,--wrap=gethostbyname)
+# Ours instead of the ones of the SDK: see src/Sockets.cpp and src/Waits.cpp.
+add_link_options(-Wl,--wrap=select,--wrap=gethostbyname,--wrap=pte_osSemaphoreCancellablePend)
 include_directories(include vendor vendor/cspot/include vendor/cspot/generated
   vendor/cspot/bell/include vendor/cspot/bell/include/platform
   vendor/cspot/bell/tremor vendor/cspot/bell/cJSON vendor/cspot/bell/nanopb)
@@ -39,7 +39,7 @@ create_pbp_file(TARGET spotipsp TITLE spotiPSP MEMSIZE 1 BUILD_PRX
   ICON_PATH ${CMAKE_SOURCE_DIR}/xmb/ICON0.PNG BACKGROUND_PATH ${CMAKE_SOURCE_DIR}/xmb/PIC1.PNG)
 add_custom_command(TARGET spotipsp POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets)
-add_executable(probe tests/probe.cpp src/Utils.cpp src/Sockets.cpp src/PspClock.cpp)
+add_executable(probe tests/probe.cpp src/Utils.cpp src/Sockets.cpp src/Waits.cpp src/PspClock.cpp)
 target_link_libraries(probe curl mbedtls mbedx509 mbedcrypto z m pspdebug pspge pspdisplay
   pspctrl psppower pspnet_apctl pspnet psprtc)
 create_pbp_file(TARGET probe TITLE "spotiPSP network probe" MEMSIZE 1 OUTPUT_DIR ${CMAKE_BINARY_DIR}/probe-package BUILD_PRX)

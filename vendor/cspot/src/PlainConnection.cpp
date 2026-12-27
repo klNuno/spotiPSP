@@ -158,7 +158,7 @@ size_t PlainConnection::writeBlock(const std::vector<uint8_t> &data)
         {
             throw std::runtime_error("Reconnection required");
         }
-        ssize_t n = send(this->apSock, &data[idx], data.size() - idx < 64 ? data.size() - idx : 64, 0);
+        ssize_t n = send(this->apSock, &data[idx], data.size() - idx, 0);
         if (n > 0)
         {
             idx += static_cast<size_t>(n);

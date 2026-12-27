@@ -50,10 +50,11 @@ void ShannonConnection::sendPacket(uint8_t cmd, std::vector<uint8_t> &data)
     this->sendNonce += 1;
     this->sendCipher->nonce(pack<uint32_t>(htonl(this->sendNonce)));
 
+    // In one write: Nagle is off, so each one is a packet on the Wi-Fi.
+    rawPacket.insert(rawPacket.end(), mac.begin(), mac.end());
     try
     {
         this->conn->writeBlock(rawPacket);
-        this->conn->writeBlock(mac);
     }
     catch (const std::exception &e)
     {
