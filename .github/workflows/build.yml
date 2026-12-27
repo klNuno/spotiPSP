@@ -30,8 +30,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libmbedtls-dev python3-cryptography
-      - name: Check encrypted account pairing
-        run: sh tests/pairing.sh
+      - name: Check encrypted account pairing and the numbers behind the keys
+        run: |
+          sh tests/pairing.sh
+          sh tests/random.sh
       - name: Check audio chunk boundaries and account API recovery
         run: |
           sh tests/connection.sh

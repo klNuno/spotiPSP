@@ -1,21 +1,11 @@
+/* The random numbers are in src/Random.cpp. */
 #include "mbedtls/config.h"
-#include "mbedtls/entropy.h"
-#include "mbedtls/entropy_poll.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/ssl.h"
 
 #include <errno.h>
 #include <fcntl.h>
-#include <sys/unistd.h>
 #include <unistd.h>
-
-int mbedtls_hardware_poll(void *data, unsigned char *output, size_t len, size_t *olen) {
-    (void)data;
-    if (getentropy(output, len) != 0)
-        return MBEDTLS_ERR_ENTROPY_SOURCE_FAILED;
-    *olen = len;
-    return 0;
-}
 
 static int net_would_block(int fd) {
     int err = errno;

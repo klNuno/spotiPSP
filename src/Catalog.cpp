@@ -32,10 +32,10 @@ std::string coverFromGroupBody(const PbField &group) {
         });
         if (!id.first) return true;
         bool isDefault = size == 0;
-        if (!best.first || isDefault) best = id;
+        if (!best.second || isDefault) best = id;
         return !isDefault;
     });
-    return best.first ? IMAGE_BASE + bytes_to_hex(best.first, best.second) : std::string();
+    return best.second ? IMAGE_BASE + bytes_to_hex(best.first, best.second) : std::string();
 }
 
 std::string coverFromGroup(const PbField &msg) {

@@ -11,16 +11,16 @@ include_directories(include vendor vendor/cspot/include vendor/cspot/generated
   vendor/cspot/bell/include vendor/cspot/bell/include/platform
   vendor/cspot/bell/tremor vendor/cspot/bell/cJSON vendor/cspot/bell/nanopb)
 set(SPOTIPSP_DEPS "${CMAKE_SOURCE_DIR}/build/deps/install")
-if(EXISTS "${SPOTIPSP_DEPS}/lib/libcurl.a" AND EXISTS "${SPOTIPSP_DEPS}/lib/libmbedtls.a")
-  include_directories(BEFORE "${SPOTIPSP_DEPS}/include")
-  set(SPOTIPSP_NET_LIBS
-    "${SPOTIPSP_DEPS}/lib/libcurl.a"
-    "${SPOTIPSP_DEPS}/lib/libmbedtls.a"
-    "${SPOTIPSP_DEPS}/lib/libmbedx509.a"
-    "${SPOTIPSP_DEPS}/lib/libmbedcrypto.a")
-else()
-  set(SPOTIPSP_NET_LIBS curl mbedtls mbedx509 mbedcrypto z)
+# Not those of the SDK: twice the size, and keys anyone can guess (src/Random.cpp).
+if(NOT EXISTS "${SPOTIPSP_DEPS}/lib/libcurl.a" OR NOT EXISTS "${SPOTIPSP_DEPS}/lib/libmbedtls.a")
+  message(FATAL_ERROR "Build with tools/build.sh, which makes mbedTLS and curl first")
 endif()
+include_directories(BEFORE "${SPOTIPSP_DEPS}/include")
+set(SPOTIPSP_NET_LIBS
+  "${SPOTIPSP_DEPS}/lib/libcurl.a"
+  "${SPOTIPSP_DEPS}/lib/libmbedtls.a"
+  "${SPOTIPSP_DEPS}/lib/libmbedx509.a"
+  "${SPOTIPSP_DEPS}/lib/libmbedcrypto.a")
 file(GLOB CSPOT vendor/cspot/src/*.cpp vendor/cspot/generated/protobuf/*.c)
 list(FILTER CSPOT EXCLUDE REGEX "ZeroconfAuthenticator.cpp$")
 file(GLOB BELL vendor/cspot/bell/src/*.cpp vendor/cspot/bell/src/*.c
@@ -56,7 +56,7 @@ create_pbp_file(TARGET spotipsp TITLE spotiPSP MEMSIZE 1 BUILD_PRX
   ICON_PATH ${CMAKE_SOURCE_DIR}/xmb/ICON0.PNG BACKGROUND_PATH ${CMAKE_SOURCE_DIR}/xmb/PIC1.PNG)
 add_custom_command(TARGET spotipsp POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets)
-add_executable(probe tests/probe.cpp src/Utils.cpp src/Sockets.cpp src/Waits.cpp src/PspClock.cpp)
+add_executable(probe tests/probe.cpp src/Utils.cpp src/Sockets.cpp src/Waits.cpp src/PspClock.cpp src/Random.cpp)
 target_link_options(probe PRIVATE -Wl,--gc-sections)
 target_link_libraries(probe ${SPOTIPSP_NET_LIBS} m pspdebug pspge pspdisplay
   pspctrl psppower pspnet_apctl pspnet psprtc)

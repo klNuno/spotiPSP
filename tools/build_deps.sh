@@ -47,7 +47,7 @@ COMMON_CFLAGS="-Os -G0 -ffunction-sections -fdata-sections -fmerge-all-constants
 MBED_SRC="$SRC/mbedtls-${MBEDTLS_VER}"
 cp "$ROOT/tools/mbedtls_config.h" "$MBED_SRC/include/mbedtls/config.h"
 cp "$ROOT/tools/mbedtls_psp.c" "$MBED_SRC/library/mbedtls_psp.c"
-# Append mbedtls_psp.c to libmbedcrypto (entropy) / libmbedtls (net) via CMakeLists.txt
+# Append mbedtls_psp.c (sockets) to libmbedcrypto via CMakeLists.txt
 python3 - "$MBED_SRC/library/CMakeLists.txt" << 'PY'
 import sys
 p = sys.argv[1]
