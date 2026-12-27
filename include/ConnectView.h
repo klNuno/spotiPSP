@@ -31,6 +31,8 @@ class ConnectView {
     std::string own;
     uint64_t claimedAt=0,lostAt=0;
     bool holding=false,frozen=false;
+    // Signed: another thread may write a date between the reading of the clock and the lock.
+    static bool within(uint64_t span,uint64_t since,uint64_t now){return int64_t(now-since)<int64_t(span);}
     void show(ConnectState s){s.version=state.version+1;state=std::move(s);}
 public:
     static constexpr uint64_t Claim=6000000,Silence=20000000;
@@ -43,14 +45,14 @@ public:
     }
     void apply(ConnectState s,uint64_t now){
         lostAt=0;if(frozen)return;
-        holding=claimedAt&&now-claimedAt<Claim&&s.activeId!=own;
+        holding=claimedAt&&within(Claim,claimedAt,now)&&s.activeId!=own;
         if(holding){held=std::move(s);return;}
         claimedAt=0;show(std::move(s));
     }
     const ConnectState &look(uint64_t now){
-        if(holding&&now-claimedAt>=Claim){holding=false;claimedAt=0;show(std::move(held));}
+        if(holding&&!within(Claim,claimedAt,now)){holding=false;claimedAt=0;show(std::move(held));}
         // Nobody knows any more what the other device does: the buttons are for here.
-        if(lostAt&&now-lostAt>=Silence&&state.valid&&!frozen){lostAt=0;show({});}
+        if(lostAt&&!within(Silence,lostAt,now)&&state.valid&&!frozen){lostAt=0;show({});}
         return state;
     }
     void lost(uint64_t now){holding=false;if(!lostAt)lostAt=now;}

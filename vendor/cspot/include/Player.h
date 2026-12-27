@@ -45,6 +45,7 @@ public:
     void handleLoad(std::shared_ptr<TrackReference> track, std::function<bool()> trackLoadedCallback, uint32_t position_ms, bool isPaused);
     void pause();
     void cancelCurrentTrack();
+    void onStream(const std::function<void(ChunkedAudioStream &)> &act);
     // Gives up the song that loads, if any. Returns the number of the next load.
     uint32_t dropLoad();
     void seekMs(size_t positionMs);

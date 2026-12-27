@@ -111,7 +111,7 @@ Playing Runtime::playing(){
     p.elsewhere=s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID&&(s.playing||p.song.paused);
     if(!p.elsewhere)return p;
     p.song={};
-    p.device=s.deviceName;p.song.name=s.title;p.song.artist=s.artist;p.song.imageUrl=s.imageUrl;p.song.uri=s.trackUri;
+    p.device=s.deviceName;p.deviceId=s.activeId;p.song.name=s.title;p.song.artist=s.artist;p.song.imageUrl=s.imageUrl;p.song.uri=s.trackUri;
     p.song.durationMs=s.durationMs;p.song.paused=!s.playing;
     int64_t at=s.positionMs+(s.playing?(nowMicros()-s.receivedAtUs)/1000:0);
     p.song.positionMs=int(s.durationMs>0&&at>s.durationMs?s.durationMs:at);
@@ -122,10 +122,13 @@ void Runtime::transport(const std::string &action,int value){
     if(auto there=playing();there.elsewhere){
         std::string what=action=="toggle"?(there.song.paused?"resume":"pause"):action;
         connect.expect(what,value);
-        if(presses.press(what,value,nowMicros()))net.post([this]{
+        if(presses.press(what,value,there.deviceId,nowMicros()))net.post([this]{
             RemotePresses::Press p;
-            while(presses.next(p,nowMicros()))if(!connect.command(connect.snapshot().activeId,p.action,p.value)){
-                logLine("the other device did not get %s",p.action.c_str());
+            while(presses.next(p,nowMicros())){
+                // The sound went elsewhere since, here maybe: the press was for the song before.
+                if(connect.snapshot().activeId!=p.to)continue;
+                if(!p.late&&connect.command(p.to,p.action,p.value))continue;
+                logLine("the other device did not get %s%s",p.action.c_str(),p.late?" in time":"");
                 if(p.action=="pause"||p.action=="resume")connect.expect(p.action=="pause"?"resume":"pause",-1);
             }
         },true);

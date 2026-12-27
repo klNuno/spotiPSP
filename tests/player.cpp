@@ -36,10 +36,11 @@ static Stream *hear(int n) {
 }
 
 // A frame from the phone of the same account.
-static void phone(MessageType type, bool active, bool on = false) {
+static void phone(MessageType type, bool active, bool on = false, int64_t since = 0) {
     Frame frame = {};
     frame.has_typ = true; frame.typ = type; frame.ident = strdup("phone");
     frame.has_device_state = true; frame.device_state.has_is_active = true; frame.device_state.is_active = active;
+    if (since) { frame.device_state.has_became_active_at = true; frame.device_state.became_active_at = since; }
     frame.has_state = frame.state.has_shuffle = frame.state.has_repeat = true;
     frame.state.shuffle = frame.state.repeat = on;
     auto part = pbEncode(Frame_fields, &frame);
@@ -266,6 +267,8 @@ int main() {
     // Another device takes over: play here goes on where it was left.
     player.setPause(false);
     Stream *left = Stream::playing;
+    phone(MessageType_kMessageTypeNotify, true, false, 1000);
+    check(!left->isPaused, "what the phone sent before the song started here does not stop it");
     phone(MessageType_kMessageTypeNotify, true);
     check(left->isPaused, "another device playing stops the sound here");
     player.playToggle();
@@ -288,6 +291,19 @@ int main() {
     player.nextSong();
     controller->update();
     hear(5);
+
+    // A button while a loaded song waits for the player to take it.
+    Stream::holding = true;
+    player.nextSong(); player.prevSong();
+    SpotifyTrack *waiting = SpotifyTrack::newest.exchange(nullptr);
+    waiting->key();
+    Stream *offered = waiting->audioStream.get();
+    player.setPause(true);
+    check(offered->isPaused, "a pause reaches a song that is about to start");
+    player.setPause(false);
+    check(!offered->isPaused, "play too");
+    Stream::holding = false;
+    until([&] { return Stream::playing == offered; }, "and it starts");
 
     // Keys arrive while the player looks for its next song, and are overtaken.
     for (int round = 0; round < 20000; round++) {

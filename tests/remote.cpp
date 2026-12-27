@@ -24,6 +24,16 @@ int main() {
         check(view.look(13 * s).activeId == "phone", "once Spotify agreed, the phone takes over at once");
     }
     {
+        // The clock was read, then a song started here before the lock was taken.
+        ConnectView view("psp");
+        view.apply(on("phone"), 1 * s);
+        view.claim(10 * s);
+        view.apply(on("phone"), 10 * s - 1);
+        check(view.look(10 * s - 1).activeId == "psp", "a word dated just before the song started here does not stop it");
+        view.lost(20 * s);
+        check(view.look(20 * s - 1).valid, "nor is a link lost just now lost for long");
+    }
+    {
         ConnectView view("psp");
         view.claim(10 * s);
         view.apply(on("phone"), 14 * s);
@@ -60,18 +70,21 @@ int main() {
         check(!view.look(31 * s).valid, "until it is released");
     }
     RemotePresses presses; RemotePresses::Press p;
-    check(presses.press("pause", -1, 0) && presses.next(p, 0) && p.action == "pause", "the first press leaves at once");
-    check(!presses.press("resume", -1, 1 * s) && !presses.press("pause", -1, 1 * s), "the next ones wait for it");
+    check(presses.press("pause", -1, "phone", 0) && presses.next(p, 0) && p.action == "pause", "the first press leaves at once");
+    check(!presses.press("resume", -1, "phone", 1 * s) && !presses.press("pause", -1, "phone", 1 * s), "the next ones wait for it");
     check(!presses.next(p, 2 * s), "two of them cancel out");
-    check(presses.press("seek_to", 1, 3 * s) && !presses.press("seek_to", 2, 3 * s) && presses.next(p, 3 * s) && p.value == 2 && !presses.next(p, 3 * s), "the last jump wins");
-    presses.press("skip_next", -1, 4 * s); presses.next(p, 4 * s);
-    presses.press("seek_to", 5, 4 * s);
-    for (int i = 0; i < 9; i++) presses.press("skip_next", -1, 5 * s);
+    check(presses.press("seek_to", 1, "phone", 3 * s) && !presses.press("seek_to", 2, "phone", 3 * s) && presses.next(p, 3 * s) && p.value == 2 && !presses.next(p, 3 * s), "the last jump wins");
+    presses.press("skip_next", -1, "phone", 4 * s); presses.next(p, 4 * s);
+    presses.press("seek_to", 5, "phone", 4 * s);
+    for (int i = 0; i < 9; i++) presses.press("skip_next", -1, "phone", 5 * s);
     int skips = 0;
     while (presses.next(p, 6 * s)) { check(p.action == "skip_next", "a jump is for the song it was made in"); skips++; }
     check(skips == 5, "a few skips add up, not all of a tantrum");
-    presses.press("pause", -1, 10 * s); presses.next(p, 10 * s);
-    presses.press("skip_next", -1, 11 * s);
-    check(!presses.next(p, 20 * s) && presses.press("resume", -1, 21 * s), "what waited too long is dropped, and the next press works");
+    presses.press("pause", -1, "phone", 10 * s); presses.next(p, 10 * s);
+    presses.press("skip_next", -1, "phone", 11 * s);
+    check(presses.next(p, 20 * s) && p.late && p.action == "skip_next", "what waited too long comes back as late, to be undone on the screen");
+    check(!presses.next(p, 20 * s) && presses.press("resume", -1, "phone", 21 * s), "and the next press works");
+    check(presses.next(p, 21 * s - 1) && !p.late, "a press made just after the clock was read is not old");
+    check(p.to == "phone", "a press is for the device that played when it was made");
     std::puts("PASS remote: the sound is where it was started, a late word does not stop it, presses for another device do not pile up");
 }

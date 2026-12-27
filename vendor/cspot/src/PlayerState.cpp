@@ -127,7 +127,14 @@ void PlayerState::setActive(bool isActive)
     {
         innerFrame.device_state.became_active_at = timeProvider->getSyncedTimestamp();
         innerFrame.device_state.has_became_active_at = true;
+        activeSince = std::chrono::steady_clock::now();
     }
+}
+
+bool PlayerState::saidBefore(const DeviceState &other)
+{
+    return other.has_became_active_at && other.became_active_at < innerFrame.device_state.became_active_at &&
+           std::chrono::steady_clock::now() - activeSince < std::chrono::seconds(3);
 }
 
 void PlayerState::updatePositionMs(uint32_t position)

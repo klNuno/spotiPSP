@@ -130,6 +130,10 @@ int main() {
     check(!manager->isConnected() && resubscribed == 2 && logins() == 3, "a refused login is not a link, and is not repeated at once");
     until([&] { return resubscribed == 3; }, "the next login is tried");
     check(manager->isConnected() && logins() == 4, "and makes the link");
+    joins.clear();
+    Server::change([] { Server::refusals = 3; Server::dead = true; });
+    until([&] { return resubscribed == 4; }, "signed in after three refusals");
+    check(joins == std::vector<bool>({false, false, false, false}), "a refused login came through the Wi-Fi: it is not left for that");
     std::puts("PASS link: songs that cannot play are announced, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
     std::fflush(stdout);
     std::_Exit(0);

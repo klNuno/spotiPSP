@@ -17,30 +17,26 @@ Player::Player(std::shared_ptr<MercuryManager> manager, std::shared_ptr<AudioSin
 // currentTrackMutex guards currentTrack: the player task deletes it when a
 // track ends while the spirc thread pauses, seeks or cancels it. Upstream
 // declared the mutex and never took it.
+// The buttons are for the latest song: a loaded one waits a moment for the
+// player task to pick it up.
+void Player::onStream(const std::function<void(ChunkedAudioStream &)> &act)
+{
+    this->nextTrackMutex.lock();
+    currentTrackMutex.lock();
+    SpotifyTrack *track = nextTrack != nullptr && nextTrack->loaded ? nextTrack : currentTrack;
+    if (track != nullptr && track->audioStream != nullptr) act(*track->audioStream);
+    currentTrackMutex.unlock();
+    this->nextTrackMutex.unlock();
+}
+
 void Player::pause()
 {
-    currentTrackMutex.lock();
-    if (currentTrack != nullptr)
-    {
-        if (currentTrack->audioStream != nullptr)
-        {
-            this->currentTrack->audioStream->setPaused(true);
-        }
-    }
-    currentTrackMutex.unlock();
+    onStream([](ChunkedAudioStream &stream) { stream.setPaused(true); });
 }
 
 void Player::play()
 {
-    currentTrackMutex.lock();
-    if (currentTrack != nullptr)
-    {
-        if (currentTrack->audioStream != nullptr)
-        {
-            this->currentTrack->audioStream->setPaused(false);
-        }
-    }
-    currentTrackMutex.unlock();
+    onStream([](ChunkedAudioStream &stream) { stream.setPaused(false); });
 }
 
 void Player::setVolume(uint32_t volume)
@@ -62,13 +58,7 @@ void Player::setVolume(uint32_t volume)
 
 void Player::seekMs(size_t positionMs)
 {
-    this->nextTrackMutex.lock();
-    currentTrackMutex.lock();
-    // A loaded song waits a moment for the player task to pick it up.
-    SpotifyTrack *track = nextTrack != nullptr && nextTrack->loaded ? nextTrack : currentTrack;
-    if (track != nullptr && track->audioStream != nullptr) track->audioStream->seekMs(positionMs);
-    currentTrackMutex.unlock();
-    this->nextTrackMutex.unlock();
+    onStream([=](ChunkedAudioStream &stream) { stream.seekMs(positionMs); });
 }
 
 void Player::feedPCM(uint8_t *data, size_t len)

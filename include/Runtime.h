@@ -22,7 +22,7 @@ struct LoginState {
 struct Playing {
     PlayerModel::Snapshot song;
     bool elsewhere=false;
-    std::string device;
+    std::string device,deviceId;
     unsigned version=0;
     bool nothing() const {return song.uri.empty()&&!song.loading&&(!elsewhere||song.name.empty());}
 };

@@ -52,6 +52,7 @@ typedef std::function<void(TrackInfo &)> trackChangedCallback;
 
 struct ChunkedAudioStream {
     static inline std::atomic<ChunkedAudioStream *> playing{nullptr};
+    static inline std::atomic<bool> holding{false};     // the player task is busy with the song given up
     std::vector<uint8_t> gid;
     uint32_t startMs;
     std::atomic<bool> isPaused, cancelled{false}, ended{false};
@@ -65,7 +66,7 @@ struct ChunkedAudioStream {
     void seekMs(uint32_t ms) { soughtMs = int(ms); }
     void startPlaybackLoop(uint8_t *, size_t) {
         playing = this;
-        while (!cancelled && !ended) std::this_thread::yield();
+        while ((!cancelled && !ended) || holding) std::this_thread::yield();
         playing = nullptr;
         if (!cancelled) streamFinishedCallback();
     }

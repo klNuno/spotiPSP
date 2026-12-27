@@ -170,14 +170,16 @@ void MercuryManager::reconnect()
     this->audioChunkManager->failAllChunks();
     // Handshakes: the decoder and the screen go first until the link is back.
     setTaskPriority(TaskPriority::Network);
-    for (int failures = 0; isRunning; failures++)
+    for (int failures = 0; isRunning;)
     {
+        failures++;
         CSPOT_LOG(info, "Trying to reconnect...");
         try
         {
-            if (connectNetwork) connectNetwork(failures > 0 && failures % 2 == 0);
+            if (connectNetwork) connectNetwork(failures > 1 && failures % 2 == 1);
             auto fresh = std::make_unique<Session>();
             fresh->connectWithRandomAp();
+            failures = 0;   // the Wi-Fi works: whatever fails now, joining it again would not help
             // A refusal is no link: taken for one, it was lost at once and asked
             // for again without a pause.
             if (fresh->authenticate(this->lastAuthBlob).empty()) throw std::runtime_error("login refused");

@@ -267,7 +267,8 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
         CSPOT_LOG(debug, "Notify frame");
         // Pause the playback if another player took control
         if (state->isActive() &&
-            state->remoteFrame.device_state.is_active) {
+            state->remoteFrame.device_state.is_active &&
+            !state->saidBefore(state->remoteFrame.device_state)) {
             yieldPlayback();
         }
         break;
