@@ -48,12 +48,13 @@ void AudioChunkManager::handleChunkData(std::vector<uint8_t> &&data,
     audioChunkDataQueue.push(std::make_pair(std::move(data), failed));
 }
 
-void AudioChunkManager::failAllChunks() {
+void AudioChunkManager::failAllChunks(bool linkLost) {
     std::scoped_lock lock(chunkMutex);
     // Enumerate all the chunks and mark em all failed
     for (auto const &chunk : this->chunks) {
         if (!chunk->isLoaded) {
             // In this order: a reader between the two took it for a good one.
+            chunk->linkLost = linkLost;
             chunk->isFailed = true;
             chunk->isLoaded = true;
             chunk->isHeaderFileSizeLoadedSemaphore->give();

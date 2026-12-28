@@ -180,6 +180,17 @@ int main(int, char **argv) {
         stream.startPlaybackLoop(pcm.data(), pcm.size());
         check(heard.bytes == 2 * 44100 * 4 && heard.finished == 1, "a jump cut by the network is made once it is back");
     }
+    // A link that keeps going is not a refusal: the song waits for it, whole.
+    for (int64_t from : {0, AUDIO_CHUNK_SIZE}) for (uint32_t to : {0, 6000}) {
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        manager->refuseFrom = from;
+        manager->refuseCount = 10;
+        manager->linkLost = true;
+        ChunkedAudioStream stream(id, key, 8000, manager, to, false);
+        Heard heard; listen(stream, heard);
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        check(heard.bytes == (8000 - to) / 1000 * 44100 * 4 && heard.finished == 1, "a song outlives a link that is lost ten times");
+    }
     // To the end or past it, after a jump that failed too: the song is over, not started again.
     for (int refusals : {0, 5}) for (uint32_t to : {8000, 9000}) {
         auto manager = std::make_shared<MercuryManager>(song, key);

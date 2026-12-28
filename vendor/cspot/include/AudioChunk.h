@@ -37,6 +37,7 @@ public:
     // Written by the chunk manager, polled by the reading thread.
     std::atomic<bool> isLoaded = false;
     std::atomic<bool> isFailed = false;
+    std::atomic<bool> linkLost = false;   // why it failed: the link went, the server refused nothing
 
     /**
      * @brief Triggered when audiochunk is fully downloaded and decrypted.

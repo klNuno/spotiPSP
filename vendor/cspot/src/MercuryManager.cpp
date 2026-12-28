@@ -202,7 +202,7 @@ void MercuryManager::reconnect()
         this->session = nullptr;
     }
     this->lastRequestAt = 0;
-    this->audioChunkManager->failAllChunks();
+    this->audioChunkManager->failAllChunks(true);
     // Handshakes: the decoder and the screen go first until the link is back.
     setTaskPriority(TaskPriority::Network);
     for (int failures = 0; isRunning;)

@@ -210,6 +210,10 @@ int main() {
     }
 
     // The network goes away: the thread of the buttons must not wait for it.
+    std::vector<uint8_t> soundKey(16, 9);
+    auto sound = manager->fetchAudioChunk(std::vector<uint8_t>(20, 9), soundKey, 0, 0x4000);
+    take();
+    check(!sound->isFailed, "a part of a song is awaited");
     Server::change([] { Server::away = Server::dead = true; });
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     std::atomic<bool> back{false};
@@ -224,6 +228,7 @@ int main() {
     until([&] { return bool(back); }, "a button works while the link is down");
     buttons.join();
     check(sent() == 0, "nothing goes out on a dead link");
+    check(sound->isFailed && sound->linkLost, "the part that was on its way is known to be cut, not refused");
     Server::change([] { Server::away = false; });
     until([&] { return resubscribed == 1; }, "the link comes back");
     until([] { std::lock_guard<std::mutex> g(Server::mutex); return !Server::dead && Server::logins == 1; }, "signed in again");

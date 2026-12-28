@@ -66,12 +66,14 @@ void ChunkedByteStream::fetchFileInformation(bool withEnd) {
     // rather than reading a zero file size (the stream then never opened).
     bool headerLoaded = false;
     for (int attempt = 0; attempt < CHUNK_RETRIES && !aborted; attempt++) {
-        if (attempt || !beginChunk) requestFileInformation();
+        if (!beginChunk) requestFileInformation();
         // Looked at before its age: a song prepared a minute ago has it.
         while (!aborted && !(headerLoaded = beginChunk->isHeaderFileSizeLoadedSemaphore->twait(CHUNK_WAIT_SLICE_MS) == 0) &&
                !isLost(*beginChunk)) {}
         if (headerLoaded && !beginChunk->isFailed) break;
         headerLoaded = false;
+        if (beginChunk->linkLost) attempt--;   // the next request waits for the link
+        beginChunk = nullptr;
         BELL_LOG(error, "cspot", "Header chunk failed or timed out, retrying");
     }
     if (!headerLoaded) {
@@ -172,6 +174,9 @@ size_t ChunkedByteStream::read(uint8_t *buf, size_t nbytes) {
 
         if (chunk->isFailed) {
             BELL_LOG(error, "cspot", "Chunk %d failed, requesting it again", chunkIndex);
+            // Four links lost in a row on a weak Wi-Fi ended the song. The next
+            // request waits for the link: this does not spin.
+            if (chunk->linkLost) attempt--;
             continue;
         }
 

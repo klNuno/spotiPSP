@@ -49,9 +49,10 @@ public:
     void handleChunkData(std::vector<uint8_t>&& data, bool failed = false);
 
     /**
-     * @brief Fails all requested chunks, used for reconnection.
+     * @brief Fails all requested chunks.
+     * @param linkLost they can be asked for again on the next link
      */
-    void failAllChunks();
+    void failAllChunks(bool linkLost = false);
 
     void close();
 };
