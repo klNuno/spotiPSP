@@ -265,7 +265,7 @@ def whole(console, street=False):
         s = c.wait(lambda s: s['status'] == -1, 15, 'it says nothing about the missing Wi-Fi')
         c.capture('sign-in')
         words = ' '.join(s['words'].split())
-        check('switch' not in words and 'mark' not in words, f'it does not send its owner to a switch this console lacks: "{words}"')
+        check('A PSP Street has no Wi-Fi' in words, f'it says why: "{words}"')
         return c.home('HOME closes it, without Wi-Fi')
     s = c.wait(lambda s: s['status'] == -2, 25, 'no sign-in screen')
     check('Log in with your phone' in s['words'], 'the sign-in screen')
@@ -509,16 +509,37 @@ def lost():
 
 
 def mute():
-    """The access point is out of reach and the console has not noticed: a list asked for meanwhile."""
+    """The access point is out of reach and the console has not noticed: a list never seen is asked for."""
     c = Console().start()
     c.playing()
     go('library')
     c.event('wifi-silent')
     began = time.monotonic()
     command('open', index=1)
-    s = c.wait(lambda s: not s['busy'] and s['page'] != 'Library', 45, 'a list nobody answers never ends')
-    check(s['error'] and s['rows'] == 0, f"a list nobody answers gives up after {time.monotonic() - began:.0f} s: {s['error'] or 'no words'}")
+    s = c.wait(lambda s: not s['busy'] and s['page'] != 'Library', 75, 'a list nobody answers never ends')
+    check(s['rows'] == 0 and 'did not arrive' in s['words'], f"a list nobody answers says so after {time.monotonic() - began:.0f} s")
     c.home('HOME closes it on a silent network')
+
+
+def mute_kept():
+    """The same for a list the memory stick has."""
+    c = Console()
+    for silence in False, True:
+        c.start()
+        c.playing()
+        go('library')
+        if silence:
+            c.event('wifi-silent')
+        press('down')
+        began = time.monotonic()
+        command('button', index=psp.BUTTONS['cross'])
+        s = c.wait(lambda s: s['page'] == 'List one' and s['rows'] == 6, 10, 'no list')
+        if silence:
+            check(time.monotonic() - began < 2, 'a list seen before is there at once on a silent network')
+            check(c.wait(lambda s: 'as you last saw it' in s['words'], 70, 'nothing says that it is old')['rows'] == 6, f'and says that it is old after {time.monotonic() - began:.0f} s')
+        else:
+            c.wait(lambda s: not s['busy'])
+        c.stop()
 
 
 def battery():
@@ -681,7 +702,7 @@ def stick_out():
 
 PARTS = {f.__name__.replace('_', '-'): f for f in (
     psp1000, psp2000, psp3000, refused, go_alone, go_empty_stick, street,
-    headphones, remote, hold, sleep, sleep_small, sleep_silent, rest, no_rest, early, switch, lost, mute, battery,
+    headphones, remote, hold, sleep, sleep_small, sleep_silent, rest, no_rest, early, switch, lost, mute, mute_kept, battery,
     switched_off, no_connection, many_connections, flat_battery, power_save, japanese,
     full_stick, born_full, slow_stick, stick_out)}
 PARTS.update({f'firmware-{v}': firmware(v) for v in (661, 660, 620, 550)})
