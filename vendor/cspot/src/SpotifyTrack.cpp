@@ -85,7 +85,9 @@ void SpotifyTrack::start(uint32_t position_ms, bool isPaused)
     if (described && trackInfoReceived) trackInfoReceived(info);
     if (audioStream == nullptr) return;
     if (startMs) audioStream->seekMs(startMs);
-    loadedTrackCallback();
+    // A copy: the player may take this song and delete it before the call returns.
+    auto loaded = loadedTrackCallback;
+    loaded();
 }
 
 bool SpotifyTrack::countryListContains(char *countryList, char *country)
@@ -195,11 +197,22 @@ void SpotifyTrack::episodeInformationCallback(std::unique_ptr<MercuryResponse> r
 
 void SpotifyTrack::update()
 {
+    // Signed: | 1 below may put it a millisecond ahead.
+    if (askedAt && int32_t(AudioChunk::clockMs() - askedAt) > KEY_PATIENCE_MS)
+    {
+        askedAt = 0;
+        if (!this->manager->isConnected()) return;   // the song is loaded again once the link is back
+        CSPOT_LOG(error, "No answer about the audio key");
+        if (!failedTrackCallback || ++keyRefusals > 3) return fail(Silent);
+        wantsKey = true;
+    }
     if (!wantsKey) return;
     wantsKey = false;   // the answer may come at once
+    askedAt = AudioChunk::clockMs() | 1;
     audioKeyCallback answer = [this](bool given, std::vector<uint8_t> res) { keyAnswered(given, res); };
     if (this->manager->requestAudioKey(keyId, fileId, answer, this)) return;
     wantsKey = true;
+    askedAt = 0;
     // Not for the moment that groups a burst of skips.
     if (!waitTold && failedTrackCallback && this->manager->keyRest() > 1000)
     {
@@ -210,6 +223,7 @@ void SpotifyTrack::update()
 
 void SpotifyTrack::keyAnswered(bool given, const std::vector<uint8_t> &answer)
 {
+    askedAt = 0;
     if (given)
     {
         CSPOT_LOG(info, "Successfully got audio key!");

@@ -38,17 +38,23 @@ void PspAudio::volumeChanged(uint16_t volume){
     float level=log10f(255/(left+1))*105.54571334f;
     gain=level>=254?0x8000:std::max(0,int(level*128));
 }
-void PspAudio::songStarts(int v){std::lock_guard<std::mutex> g(mutex);levels.push_back({fed,v});}
+void PspAudio::songStarts(int v){
+    std::lock_guard<std::mutex> g(mutex);
+    if(waiting==levels.size())std::move(levels.begin()+1,levels.end(),levels.begin()),waiting--;
+    levels[waiting++]={fed,v};
+}
 // The volume for a block that starts at this position. With two songs in it,
 // the quieter one is turned down here and the mixer does the rest. Called with
 // the mutex held.
 int PspAudio::nextLevel(uint32_t at,int16_t (*block)[2]){
     int before=level,from=0;
-    for(;!levels.empty();levels.pop_front()){
-        int32_t in=int32_t(levels.front().mark-at);if(in>=int32_t(Block))break;
-        if(in<=0)before=levels.front().level;else from=in/4;
-        level=levels.front().level;
+    size_t n=0;
+    for(;n<waiting;n++){
+        int32_t in=int32_t(levels[n].mark-at);if(in>=int32_t(Block))break;
+        if(in<=0)before=levels[n].level;else from=in/4;
+        level=levels[n].level;
     }
+    if(n)std::move(levels.begin()+n,levels.begin()+waiting,levels.begin()),waiting-=n;
     int loud=std::max(before,level);
     if(from&&before!=level)for(int i=before<level?0:from,end=before<level?from:int(Frames);i<end;i++)
         for(int c=0;c<2;c++)block[i][c]=int16_t(block[i][c]*std::min(before,level)/loud);

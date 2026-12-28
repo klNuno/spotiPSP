@@ -45,7 +45,8 @@ private:
 
     std::vector<uint8_t> fileId, keyId;   // the key goes with the version played
     int32_t length = 0;
-    unsigned keyRefusals = 0;
+    unsigned keyRefusals = 0;     // lost answers too
+    uint32_t askedAt = 0;         // for the key, 0 when no answer is awaited
     bool wantsKey = false, waitTold = false, described = false;
     uint32_t startMs;
     bool paused;

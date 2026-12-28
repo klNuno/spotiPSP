@@ -104,13 +104,16 @@ bool MercuryManager::requestAudioKey(const std::vector<uint8_t> &trackId, const 
     }
     std::lock_guard<std::mutex> guard(sessionMutex);
     if (!connected) return true;   // the song is loaded again once the link is back
-    bool coming = keyAwaited && place->of == of && place->sequence == this->audioKeySequence - 1;
+    bool asked = keyAwaited && place->of == of && place->sequence == this->audioKeySequence - 1;
+    // The song that asked for it only asks again when it has waited enough.
+    bool coming = asked && owner != this->keyCallbackOwner && AudioChunk::clockMs() - keyAskedAt < KEY_PATIENCE_MS;
     if (!coming && keyRest()) return false;
     this->keyCallback = audioCallback;
     this->keyCallbackOwner = owner;
     if (coming) return true;
-    *place = {this->audioKeySequence, false, of, {}};
+    *place = {this->audioKeySequence, asked ? place->sequence : 0, false, of, {}};
     keyAwaited = true;
+    keyAskedAt = AudioChunk::clockMs();
     auto buffer = fileId;
     // Structure: [FILEID] [TRACKID] [4 BYTES SEQUENCE ID] [0x00, 0x00]
     buffer.insert(buffer.end(), trackId.begin(), trackId.end());
@@ -209,6 +212,8 @@ void MercuryManager::reconnect()
         try
         {
             if (connectNetwork) connectNetwork(failures > 1 && failures % 2 == 1);
+            // Each try gives up the access point it fails on.
+            if (networkUp && !networkUp()) throw std::runtime_error("no network");
             auto fresh = std::make_unique<Session>();
             fresh->connectWithRandomAp();
             failures = 0;   // the Wi-Fi works: whatever fails now, joining it again would not help
@@ -352,6 +357,7 @@ void MercuryManager::updateQueue(long waitMs) {
             case MercuryType::COUNTRY_CODE_RESPONSE:
             {
 
+                if (packet->data.size() < 2) break;
                 memcpy(countryCode, packet->data.data(), 2);
                 CSPOT_LOG(debug, "Received country code: %.2s", countryCode);
                 break;
@@ -377,9 +383,12 @@ void MercuryManager::updateQueue(long waitMs) {
 #endif
                 std::lock_guard<std::recursive_mutex> callbackGuard(callbackMutex);
                 // Kept even if the song was skipped since: it was paid for.
+                const uint32_t last = this->audioKeySequence - 1;
+                bool awaited = seqId == last;
                 for (auto &key : keys)
                 {
-                    if (key.sequence != seqId || key.given) continue;
+                    if (!seqId || key.given || (key.sequence != seqId && key.late != seqId)) continue;
+                    awaited |= key.sequence == last;
                     if ((key.given = success)) std::copy_n(packet->data.begin() + 4, key.key.size(), key.key.begin());
                     else key = {};
                 }
@@ -390,8 +399,8 @@ void MercuryManager::updateQueue(long waitMs) {
                     if (keyRefusals < 3) keyRefusals++;
                     restKeys(KEY_REST_MS * keyRefusals);
                 }
-                if (seqId == (this->audioKeySequence - 1)) keyAwaited = false;
-                if (seqId == (this->audioKeySequence - 1) && this->keyCallback != nullptr)
+                // Once: a request made twice may be answered twice.
+                if (awaited && keyAwaited.exchange(false) && this->keyCallback != nullptr)
                 {
                     // A copy: the callback may request another key, which
                     // replaces keyCallback while it runs.

@@ -25,16 +25,14 @@ static void answer(MercuryManager &manager, const Packet &request, const std::ve
     auto add = [&](size_t n) { data.push_back(n >> 8); data.push_back(n); };
     data.push_back(1); add(parts.size() + 1); add(0);
     for (auto &part : parts) { add(part.size()); data.insert(data.end(), part.begin(), part.end()); }
-    Server::change([&] { Server::answers.push_back(Packet(0xb2, data)); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    Server::answer(Packet(0xb2, data));
     manager.updateQueue();
 }
 // The answer to a request for a key: the key, or why there is none.
 static void answerKey(MercuryManager &manager, const Packet &request, int refusal = 0) {
     std::vector<uint8_t> data(request.data.begin() + 36, request.data.begin() + 40);
     if (refusal) { data.push_back(0); data.push_back(refusal); } else data.resize(20, 9);
-    Server::change([&] { Server::answers.push_back(Packet(refusal ? 0x0e : 0x0d, data)); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    Server::answer(Packet(refusal ? 0x0e : 0x0d, data));
     manager.updateQueue();
 }
 static int songs = 6;   // each its own gid and file
@@ -154,13 +152,37 @@ int main() {
             check(known.loaded == 1, "one with its key does not");
             b.track.reset();
             until([&] { a.track->update(); return sent() > 0; }, "the key is asked for again");
-            check(spent() >= KEY_REST_MS && spent() < KEY_REST_MS + 500, "after the first wait");
+            check(spent() >= KEY_REST_MS - 1 && spent() < KEY_REST_MS + 500, "after the first wait");
             began = std::chrono::steady_clock::now();
             answerKey(*manager, take(), 2);
             until([&] { a.track->update(); return sent() > 0; }, "and again");
-            check(spent() >= 2 * KEY_REST_MS && a.said.size() == 1, "the next wait is twice as long");
+            check(spent() >= 2 * KEY_REST_MS - 1 && a.said.size() == 1, "the next wait is twice as long");
             answerKey(*manager, take());
             check(a.loaded == 1 && a.said.size() == 1, "the song plays in the end");
+        }
+        // No answer at all, while the link lives.
+        Song slow("Slow"); slow.vorbis(); Song deaf("Deaf"); deaf.vorbis();
+        {
+            Asked a(manager, slow); auto key = take();
+            for (int i = 0; i < 100; i++) { a.track->update(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+            check(sent() == 0, "a key is given the time to come");
+            until([&] { a.track->update(); return sent() > 0; }, "a key that does not come is asked for again");
+            auto twice = take();
+            answerKey(*manager, key);
+            check(a.loaded == 1 && a.said.empty(), "the first answer still serves");
+            answerKey(*manager, twice);
+            a.track->update();
+            check(a.loaded == 1 && sent() == 0, "once");
+        }
+        {
+            Asked a(manager, deaf);
+            for (int i = 0; i < 4; i++) { until([&] { a.track->update(); return sent() > 0; }, "asked for four times"); take(); }
+            until([&] { a.track->update(); return !a.said.empty(); }, "then given up");
+            check(a.said == Codes{SpotifyTrack::Silent} && a.track->failed && sent() == 0, "as a song without sound");
+            Asked b(manager, deaf);
+            check(sent() == 1, "chosen again, it is asked for again");
+            answerKey(*manager, take());
+            check(b.loaded == 1, "and plays");
         }
     }
 
@@ -224,7 +246,13 @@ int main() {
     Server::change([] { Server::refusals = 3; Server::dead = true; });
     until([&] { return resubscribed == 4; }, "signed in after three refusals");
     check(joins == std::vector<bool>({false, false, false, false}), "a refused login came through the Wi-Fi: it is not left for that");
-    std::puts("PASS link: songs that cannot play are announced, other versions, keys rationed, kept and shared, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
+    // No network: no access point is tried, and none is given up for it.
+    int looks = 0;
+    manager->networkUp = [&] { return ++looks > 2; };
+    Server::change([] { Server::unreachable = 1; Server::dead = true; });
+    until([&] { return resubscribed == 5; }, "signed in once there is a network");
+    check(looks == 4, "servers are left alone without a network");
+    std::puts("PASS link: songs that cannot play are announced, other versions, keys rationed, kept, shared and lost, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
     std::fflush(stdout);
     std::_Exit(0);
 }

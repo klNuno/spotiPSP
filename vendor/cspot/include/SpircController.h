@@ -76,7 +76,7 @@ private:
     std::vector<std::function<void()>> events;
     void post(uint32_t load, std::function<void()> event);
     void songEnded();
-    void goOn();
+    void goOn(bool paused = false);
     void backToShown();
     void loadFailed(int code);
     void queueReplaced(bool continues);

@@ -75,6 +75,8 @@ bool resolveName(const char *name,in_addr &out){
     if(r<0){
         logLine("name %s: error %08x after %u ms%s",name,unsigned(r),ms,known==names.end()?"":", old address used");
         if(known==names.end())return false;
+        // Good for another minute: a lookup nobody answers takes seconds.
+        known->second.at=nowMicros()-NameAge+60000000ULL;
         out=known->second.address;return true;
     }
     if(ms>500||!ours)logLine("name %s: %u ms%s",name,ms,ours?"":", from the firmware");

@@ -1,9 +1,9 @@
 #pragma once
 #include <AudioSink.h>
+#include <array>
 #include <atomic>
 #include <mutex>
 #include <condition_variable>
-#include <deque>
 #include <vector>
 class PspAudio : public AudioSink {
 public:
@@ -26,7 +26,8 @@ private:
     std::atomic<int> gain{0x8000};
     std::atomic<uint32_t> fed{0},heard{0};      // bytes, wrapping
     struct Level { uint32_t mark; int level; };
-    std::deque<Level> levels;                   // of the songs not heard yet
+    // Of the songs not heard yet. No memory is asked for on the output thread.
+    std::array<Level,16> levels;size_t waiting=0;
     int level=0x8000;                           // of the one heard
     int nextLevel(uint32_t at,int16_t (*block)[2]);
     std::atomic<bool> ending{false};

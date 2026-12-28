@@ -10,9 +10,9 @@ static constexpr std::chrono::milliseconds TELL_EVERY{250};
 static constexpr std::chrono::seconds LOAD_PATIENCE{15};
 // Songs asked for closer than this are a burst of skips: only the one it stops
 // on costs a key.
-static constexpr std::chrono::milliseconds BURST{1000};
-static constexpr uint32_t BURST_REST_MS = 300;
-static constexpr int FAILED_IN_ROW = 3;
+static constexpr uint32_t BURST_MS = 600;
+// Songs without sound cost a key each, those that are withdrawn only a question.
+static constexpr int SILENT_IN_ROW = 3, UNAVAILABLE_IN_ROW = 20;
 
 SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
                                  std::string username,
@@ -64,14 +64,14 @@ void SpircController::songEnded() {
     goOn();
 }
 
-void SpircController::goOn() {
+void SpircController::goOn(bool paused) {
     // nextTrack() wraps to index 0 and pauses at the end of the queue.
     if (state->nextTrack()) {
-        loadTrack(0, false, true);
+        loadTrack(0, paused, true);
     } else if (queueContinues) {
         queueEnded();   // the app sends the next part of a long list
     } else if (repeatQueue) {
-        loadTrack(0, false, true);
+        loadTrack(0, paused, true);
     } else {
         stopped = true;
         sendEvent(CSpotEventType::QUEUE_END);
@@ -81,10 +81,12 @@ void SpircController::goOn() {
 
 void SpircController::loadFailed(int code) {
     if (code == SpotifyTrack::Waiting) return sendEvent(CSpotEventType::LOAD_WAITS);
+    bool paused = loading && pausedWhileLoading;
     loading = false;
     // The music goes on without it, but not through the whole queue. Only a song
     // asked for says why it is silent.
-    if (((code == SpotifyTrack::Unavailable && followsSong) || code == SpotifyTrack::Silent) && ++failedInRow < FAILED_IN_ROW) return goOn();
+    if (((code == SpotifyTrack::Unavailable && followsSong) || code == SpotifyTrack::Silent)
+        && ++failedInRow < (code == SpotifyTrack::Silent ? SILENT_IN_ROW : UNAVAILABLE_IN_ROW)) return goOn(paused);
     previousIndex = state->innerFrame.state.playing_track_index;
     flushAudio();
     setPause(true);
@@ -511,7 +513,7 @@ void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follow
     auto now = std::chrono::steady_clock::now();
     if (!follows) {
         failedInRow = 0;
-        if (now - loadedAt < BURST) manager->restKeys(BURST_REST_MS);
+        if (now - loadedAt < std::chrono::milliseconds(BURST_MS)) manager->restKeys(BURST_MS);
     }
     loadedAt = now;
     std::function<bool()> loadedLambda = [=]() {

@@ -114,6 +114,8 @@ int main() {
     lost = 4; check(spotipsp_connect("a1", ntohs(at.sin_port)) < 0, "no connection"); lost = 0;
     lookups = 0; deafNames = true;
     check(resolveName("a1", a) && lookups == 1 && ntohl(a.s_addr) == 0x7f000001, "after that the name is asked for again, its old address used if nobody answers");
+    check(resolveName("a1", a) && lookups == 1, "without asking for each connection");
+    lost = 4; check(spotipsp_connect("a1", ntohs(at.sin_port)) < 0, "until one fails"); lost = 0;
     check(!resolveName("a2", a) && !gethostbyname("a2"), "a name never known fails"); deafNames = false;
     stuckNames = true; began = nowMicros();
     check(resolveName("a1", a) && ntohl(a.s_addr) == 0x7f000001 && stops == 1 && ms(began) >= 290 && ms(began) < 600, "a lookup of the firmware that never ends is stopped");

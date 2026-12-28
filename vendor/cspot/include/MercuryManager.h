@@ -34,6 +34,11 @@
 #ifndef KEY_REST_MS
 #define KEY_REST_MS (10 * 1000)   // after a refusal, then twice and three times this
 #endif
+#ifndef KEY_PATIENCE_MS
+// Without an answer, then it is asked for again. More than AUDIOCHUNK_TIMEOUT_MS:
+// a silent link is seen first, and a new request would hide it.
+#define KEY_PATIENCE_MS (8 * 1000)
+#endif
 #define PING_TIMEOUT_MS (2 * 60 * 1000 + 5000)
 
 typedef std::function<void(std::unique_ptr<MercuryResponse>)> mercuryCallback;
@@ -97,9 +102,11 @@ private:
   const void *keyCallbackOwner = nullptr;
   // Spotify rations keys: about 15 in a row, then one every 30 s. The last ones
   // are kept, by song and file.
-  struct Key { uint32_t sequence; bool given; std::array<uint8_t, 36> of; std::array<uint8_t, 16> key; };
+  // late: the request before, whose answer did not come and still may.
+  struct Key { uint32_t sequence, late; bool given; std::array<uint8_t, 36> of; std::array<uint8_t, 16> key; };
   std::array<Key, 32> keys{};
   std::atomic<bool> keyAwaited{false};
+  uint32_t keyAskedAt = 0;           // clockMs()
   std::atomic<uint32_t> keysAfter;   // clockMs()
   unsigned keyRefusals = 0;          // in a row
   // Spotivita: callbacks and keyCallback are called on the cspot thread

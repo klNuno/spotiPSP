@@ -388,6 +388,27 @@ int main() {
     player.nextSong();
     mute(3);
     hear(4);
+    // Withdrawn ones cost no key: a whole album is passed over.
+    player.playTracks({song(0), song(1), song(2), song(3), song(4), song(5)}, "", 0);
+    hear(0)->ended = true;
+    refuse(1); refuse(2); refuse(3); refuse(4);
+    hear(5);
+    // Paused, or the headphones pulled out, before the next one says it cannot play.
+    player.playTracks({song(0), song(1), song(2)}, "", 0);
+    hear(0)->ended = true;
+    SpotifyTrack *gone = nullptr;
+    until([&] { gone = SpotifyTrack::newest.exchange(nullptr); return gone; }, "the next one loads");
+    player.setPause(true);
+    gone->failedTrackCallback(SpotifyTrack::Unavailable);
+    check(hear(2)->isPaused, "the one after it stays silent too");
+    // A list with nothing left in it, on repeat.
+    player.setRepeat(1);
+    player.playTracks({song(1), song(2)}, "", 0);
+    hear(1)->ended = true;
+    for (int n = 0; failures == 4; n++) { check(n < 30, "an empty list is given up"); refuse(n % 2 ? 1 : 2); controller->update(); }
+    player.setRepeat(0);
+    player.playTracks({song(0), song(1), song(2), song(3), song(4)}, "", 4);
+    hear(4);
 
     // One skip asks at once, a burst waits for the last.
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
@@ -428,7 +449,7 @@ int main() {
         }
     }
     check(!trespassed, "one thread owns the queue");
-    std::puts("PASS player: a song that loads is not started again, few words to the account, buttons without a song, list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips, the next song prepared, kept, dropped and taken, a wait for a key, three dead songs in a row");
+    std::puts("PASS player: a song that loads is not started again, few words to the account, buttons without a song, list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips, the next song prepared, kept, dropped and taken, a wait for a key, dead songs in a row, a pause that holds");
     std::fflush(stdout);
     std::_Exit(0);
 }
