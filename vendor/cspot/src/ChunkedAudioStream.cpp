@@ -4,6 +4,8 @@
 #include <cerrno>
 #include <cmath>
 #include <cstring>
+#include <stdexcept>
+#include <string>
 #ifdef __PSP__
 #include <pspkernel.h>
 extern void spotipsp_diagnostic(const char *stage);
@@ -29,11 +31,18 @@ static int songLevel(ChunkedByteStream &file)
     return int(level * 0x8000);
 }
 
+// The decoder is C, without unwind tables: an exception that reached it, no
+// memory for a chunk for one, ended the program.
 static size_t vorbisReadCb(void *ptr, size_t size, size_t nmemb, ChunkedAudioStream *self)
 {
     size_t readSize = 0;
     while (readSize < nmemb * size && self->byteStream->position() < self->byteStream->size()) {
-        size_t n = self->byteStream->read((uint8_t *) ptr + readSize, (size * nmemb) - readSize);
+        size_t n = 0;
+        try {
+            n = self->byteStream->read((uint8_t *) ptr + readSize, (size * nmemb) - readSize);
+        } catch (const std::exception &e) {
+            CSPOT_LOG(error, "Reading the song: %s", e.what());
+        }
         if (n == 0) {
             errno = EIO;   // lost for good or skipped: the decoder would take a short read for the end of the file
             break;
@@ -57,7 +66,12 @@ static int vorbisSeekCb(ChunkedAudioStream *self, int64_t offset, int whence)
     static constexpr std::array<Whence, 3> seekDirections{
         Whence::START, Whence::CURRENT, Whence::END};
 
-    self->seek(offset, seekDirections.at(static_cast<size_t>(whence)));
+    try {
+        self->seek(offset, seekDirections.at(static_cast<size_t>(whence)));
+    } catch (const std::exception &e) {
+        CSPOT_LOG(error, "Moving in the song: %s", e.what());
+        return -1;
+    }
     return 0;
 }
 
@@ -156,7 +170,7 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
     #ifdef __PSP__
         spotipsp_diagnostic("decoder open end");
     #endif
-        bool eof = false;
+        bool eof = false, mono = false;
         if (r != 0)
         {
             // Unreadable stream: end it like a finished track so the queue moves
@@ -167,6 +181,12 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
         else
         {
             CSPOT_LOG(info, "--- Loaded file");
+            // The output is 44.1 kHz stereo. Nobody met another rate yet: better
+            // an error than a song at the wrong speed.
+            const vorbis_info *format = ov_info(&vorbisFile, -1);
+            mono = format->channels == 1;
+            if (format->rate != 44100 || format->channels > 2)
+                throw std::runtime_error("a song of " + std::to_string(format->rate) + " Hz, " + std::to_string(format->channels) + " channels");
         }
         int errors = 0;
 
@@ -193,7 +213,13 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
 #ifdef __PSP__
                 uint32_t decodeStart = sceKernelGetSystemTimeLow();
 #endif
-                long ret = ov_read(&vorbisFile, (char *)&pcmOut[0], pcmOut_len, &currentSection);
+                long ret = ov_read(&vorbisFile, (char *)&pcmOut[0], mono ? pcmOut_len / 2 : pcmOut_len, &currentSection);
+                if (mono && ret > 0)
+                {
+                    int16_t *samples = reinterpret_cast<int16_t *>(pcmOut);
+                    for (long i = ret / 2; i-- > 0;) samples[2 * i] = samples[2 * i + 1] = samples[i];
+                    ret *= 2;
+                }
 #ifdef __PSP__
                 if (ret > 0)
                     spotipsp_decode_sample(sceKernelGetSystemTimeLow() - decodeStart, uint32_t(ret));
@@ -226,6 +252,9 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
                 else
                 {
                     errors = 0;
+                    // Skipped meanwhile: the buffer was emptied for the next song.
+                    // This block came before it, and R then dropped it, not the song.
+                    if (!isRunning) break;
                     if (!sounded.exchange(true) && audioSink) audioSink->songStarts(level);
                     // Write the actual data
                     pcmCallback(pcmOut, ret);

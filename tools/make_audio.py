@@ -67,10 +67,14 @@ SONGS, SECONDS = 12, 180
 SHORT, LONG = 12, 13        # 5 seconds, 90 minutes
 NOTE, APART, RISE, SLOPE = 6000, 200, 9000, 20      # Hz, and Hz a second
 
+# Of 4 KB, as other encoders make them. Those of ffmpeg last a second, and the
+# decoder has no use for a page before its last byte.
+PAGES = '-page_duration', '100000'
 
-def encode(pcm, path, quality):
+
+def encode(pcm, path, quality, *more):
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '2', '-i', '-',
-                    '-c:a', 'libvorbis', '-q:a', str(quality), '-fflags', '+bitexact', '-flags:a', '+bitexact', path], input=pcm, check=True)
+                    '-c:a', 'libvorbis', '-q:a', str(quality), '-fflags', '+bitexact', '-flags:a', '+bitexact', *more, path], input=pcm, check=True)
 
 
 def radio(out):
@@ -86,12 +90,12 @@ def radio(out):
         note = .18 * np.sin(2 * np.pi * (NOTE + APART * k) * t[:n])
         pcm = ((music[:n] + (note + rise[:n])[:, None]) * 32767).clip(-32768, 32767).astype('<i2').tobytes()
         for rate in [160] if k == LONG else QUALITY:
-            encode(pcm, out / f'{k}-{rate}.ogg', QUALITY[rate])
+            encode(pcm, out / f'{k}-{rate}.ogg', QUALITY[rate], *PAGES)
 
     with ThreadPoolExecutor(6) as pool:
         list(pool.map(one, range(SONGS + 2)))
     once = out / f'{LONG}-160.ogg'
-    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-stream_loop', '29', '-i', once, '-c', 'copy', out / 'long.ogg'], check=True)
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-stream_loop', '29', '-i', once, '-c', 'copy', *PAGES, out / 'long.ogg'], check=True)
     (out / 'long.ogg').replace(once)
     (out / 'done').touch()
 

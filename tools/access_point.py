@@ -176,6 +176,7 @@ class Song:
     here: bool = True           # False: not in the country of the account
     instead: int | None = None  # the version offered then, another song
     seconds: float = 180        # announced
+    sound: bool = True          # False: every chunk of it is refused
 
 
 class Audio:
@@ -211,7 +212,7 @@ def level(k):
 
 # --- The links.
 
-HELLO, NOTIFY, LOAD, PLAY, PAUSE, SEEK, PREVIOUS, NEXT = 1, 10, 20, 21, 22, 24, 25, 26
+HELLO, NOTIFY, LOAD, PLAY, PAUSE, SEEK, PREVIOUS, NEXT, VOLUME = 1, 10, 20, 21, 22, 24, 25, 26, 27
 
 
 class Link:
@@ -351,7 +352,10 @@ class Link:
         file, (start, end) = body[18:38], struct.unpack('>II', body[38:46])
         _, n, rate = struct.unpack('>12sII', file)
         ap.chunks.append((n, rate, start * 4, end * 4))
-        self.wanted.put((body[:2], file, start * 4, end * 4, ap.spoiled.pop(ap.asked, '')))
+        fault = ap.spoiled.pop(ap.asked, '') or ('' if ap.song(n).sound else 'fail')
+        if fault:
+            ap.harmed.append((fault, *ap.chunks[-1]))
+        self.wanted.put((body[:2], file, start * 4, end * 4, fault))
 
     def pieces(self, sequence, file, start, end, fault):
         """The packets that answer a request for a chunk."""
@@ -379,7 +383,7 @@ class Link:
         while (first := self.wanted.get()) and self.alive:
             jobs = [first]
             if ap.order:
-                time.sleep(.4)      # the player asks for two at once
+                time.sleep(.15)     # the player asks for two at once
                 while not self.wanted.empty() and self.wanted.queue[0]:
                     jobs.append(self.wanted.get())
                 jobs.reverse()
@@ -409,6 +413,7 @@ class AccessPoint:
         self.changed, self.spoiled, self.files = {}, {}, {}
         # What the player did: songs described, (song, rate) of the keys, (song, rate, from, to) of the chunks.
         self.tracks, self.keys, self.chunks = deque(maxlen=5000), deque(maxlen=5000), deque(maxlen=5000)
+        self.harmed = []            # the same for those that spoil() met
         self.asked = self.logins = 0
         self.links, self.told, self.frames, self.said = [], {}, 0, 0
         self.server = socket.create_server(('127.0.0.1', 0))
@@ -477,13 +482,13 @@ class AccessPoint:
                          index=s.get(26, [0])[0], songs=[int.from_bytes(fields(t)[1][0], 'big') - FIRST for t in s.get(27, [])],
                          shuffle=bool(s.get(13, [0])[0]), repeat=bool(s.get(14, [0])[0]))
 
-    def phone(self, kind, songs=(), at=0, position=0, playing=True):
+    def phone(self, kind, songs=(), at=0, position=0, playing=True, volume=65535, active=False):
         """A frame from an invented phone of the same account, for the player."""
         self.said += 1
         state = pb((2, 'spotify:playlist:phone'), (4, position), (5, 1 if playing else 2), (26, at),
                    *[(27, pb((1, (FIRST + n).to_bytes(16, 'big')), (2, song(n)))) for n in songs])
-        frame = pb((1, 1), (2, 'phone'), (3, '2.0.0'), (4, self.said), (5, kind), (7, pb((1, 'invented'), (10, 0), (11, 1), (12, 65535), (13, 'Phone'))),
-                   (12, state), (13, position), (18, self.told['ident']))
+        frame = pb((1, 1), (2, 'phone'), (3, '2.0.0'), (4, self.said), (5, kind), (7, pb((1, 'invented'), (10, int(active)), (11, 1), (12, volume), (13, 'Phone'), (15, int(time.time() * 1000)))),
+                   (12, state), (13, position), (14, volume), (18, self.told['ident']))
         link = self.links[-1]
         for uri in link.uris:
             link.answer(0xb5, struct.pack('>HQ', 8, self.said), uri, [frame])
