@@ -17,11 +17,11 @@ The pictures come from the program running in PPSSPP, with invented songs.
 | Console | |
 | --- | --- |
 | PSP-3000 | The one it is made on: sign-in, browsing and playback seen there |
-| PSP-2000, PSP Go | The same memory and processor. Not tried |
-| PSP-1000 | Fits in its 24 MB in the emulator, with a playlist of 3,764 songs open. Not tried on a real one |
-| PSP Street | No Wi-Fi |
+| PSP-2000, PSP Go | Whole player checked in an emulator that takes their place. Not tried on real ones |
+| PSP-1000 | The same, in its 24 MB, with a playlist of 3,764 songs open. Not tried on a real one |
+| PSP Street | No Wi-Fi, so no music: it says so |
 
-PPSSPP does not show how fast a real PSP is. The [hardware test](#hardware-test) measures yours in one minute.
+The emulator does not show how fast a real PSP is, nor how good its Wi-Fi. The [hardware test](#hardware-test) measures yours in one minute: hold R at the start. If you own one of those, an [issue](https://github.com/klNuno/spotiPSP/issues) with its results helps.
 
 ## Install
 
@@ -127,6 +127,8 @@ sh tools/build.sh dev                   # adds the command files these use
 python3 tools/demo.py build/demo        # an invented library
 python3 tools/check_ui.py               # menu, orders, lyrics, player, queue, a PSP-1000's memory
 python3 tools/check_library.py          # long lists and lost requests, from an invented server
+python3 tools/check_consoles.py         # each PSP, and what can go wrong there: headphones, sleep, Wi-Fi, memory stick
+python3 tools/check_play.py             # songs from an invented access point, lost and damaged parts included
 python3 tools/check_recovery.py         # what changes under the interface
 python3 tools/check_tls.py              # certificates, connections, the Wi-Fi joined again
 python3 tools/check_release.py          # the package, and its hardware test

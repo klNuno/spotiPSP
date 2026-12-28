@@ -72,9 +72,8 @@ private:
     void tonesPage();
     void openTimer();
     void network();
-    int carried=-1;uint64_t dropAt=0;               // the place of the song that moves in the queue; when to tell the player
+    int carried=-1;                                 // the place of the song that moves in the queue
     void carry(unsigned pressed);
-    void putDown();
     void openSort();
     void openSong(const CatalogItem&);
     void closeChoices(){choices.clear();}

@@ -81,12 +81,11 @@ void Ui::carry(unsigned pressed){
     if(by){
         int to=browser.moveQueued(carried,carried+by);
         // It started to play under the thumb: nothing moves any more.
-        if(to<0){putDown();return;}
-        if(to!=carried){carried=to;browser.selected=to;dropAt=nowMicros()+400000;}
+        if(to<0){carried=-1;return;}
+        carried=browser.selected=to;
     }
-    if(pressed&(PSP_CTRL_CROSS|PSP_CTRL_CIRCLE|PSP_CTRL_TRIANGLE|PSP_CTRL_LEFT))putDown();
+    if(pressed&(PSP_CTRL_CROSS|PSP_CTRL_CIRCLE|PSP_CTRL_TRIANGLE|PSP_CTRL_LEFT))carried=-1;
 }
-void Ui::putDown(){carried=-1;if(dropAt)browser.sendMoved();dropAt=0;}
 
 // ---- Choices over the page
 
@@ -132,7 +131,7 @@ void Ui::choose(const Choice &c){
     }
     if(c.id==AddToQueue){browser.enqueue(chosen.uri);say("Added to your queue");}
     else if(c.id==Like)browser.like(chosen.uri);
-    else if(c.id==Move){carried=browser.selected;dropAt=0;}
+    else if(c.id==Move)carried=browser.selected;
     else if(c.id==Remove)browser.removeQueued(browser.selected);
     else if(c.id==ToArtist)browser.openFrom(chosen.uri,CatalogItem::ARTIST);
     else if(c.id==ToAlbum)browser.openFrom(chosen.uri,CatalogItem::ALBUM);
@@ -159,7 +158,7 @@ void Ui::transportKeys(unsigned pressed){
     if(pressed&PSP_CTRL_LTRIGGER){
         // Back to its start first, as everywhere on Spotify. Another device does it by itself.
         bool again=!now.elsewhere&&(seekTo>=0?seekTo:now.song.positionMs)>3000;seekTo=-1;
-        if(again){runtime.transport("seek_to",0);runtime.model.setPosition(0);}else runtime.transport("skip_prev");
+        if(again){runtime.transport("seek_to",0);runtime.model.setPosition(0);}else browser.previous();
     }
 }
 void Ui::playerKeys(const Pad&,unsigned pressed){
@@ -268,7 +267,6 @@ bool Ui::step(const Pad &pad,float dt){
         else lists(pad,pressed);
         transportKeys(pressed);
     }
-    if(dropAt&&time>dropAt){dropAt=0;browser.sendMoved();}
     if(seekTo>=0){
         now=runtime.playing();
         if(now.song.uri!=seekFor){seekTo=-1;moving=true;}       // the next song started meanwhile
@@ -288,7 +286,7 @@ bool Ui::step(const Pad &pad,float dt){
     }
     findTiles();
     int n=entries(),picked=at==Settings?setting:browser.selected,start=head(),fixed=nested()?Fixed:start;
-    if(carried>=0&&(player||picked!=carried))putDown();
+    if(carried>=0&&(player||picked!=carried))carried=-1;
     int last=onHome()?0:std::max(0,start+n*Pitch+8-H);
     bool fresh=page!=browser.page||pageAt!=at;
     if(fresh){page=browser.page;pageAt=at;rested=0;button=false;target=0;enter=0;browser.moved=0;carried=-1;}

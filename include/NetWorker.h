@@ -21,14 +21,14 @@ class NetWorker {
     void start(size_t stack = 512 * 1024);
 
     // Queue work for the worker thread. Urgent jobs (a tap on play/seek) jump
-    // ahead of background fetches, preserving order among urgent jobs.
-    void post(Job job, bool urgent = false);
+    // ahead of background fetches, preserving order among urgent jobs. `lost`
+    // runs on the GUI thread if the job ends without an answer, for lack of memory.
+    void post(Job job, bool urgent = false, Job lost = nullptr);
 
     // Called FROM a job: run `done` on the GUI thread at the next drain.
     void deliver(Job done);
 
-    // What the interface does when a job ended without an answer, for lack of
-    // memory: delivered like one.
+    // What the interface does after each job that was lost.
     Job failed;
 
     // GUI thread, before drawing. Returns true if a result was delivered.
@@ -43,8 +43,9 @@ class NetWorker {
 
     std::mutex mutex_;
     std::condition_variable cv_;
-    std::deque<Job> jobs_;
-    std::deque<Job> urgent_;
+    struct Work { Job job, lost; };
+    std::deque<Work> jobs_;
+    std::deque<Work> urgent_;
     std::mutex resultsMutex_;
     std::deque<Job> results_;
     std::atomic<int> pending_{0};

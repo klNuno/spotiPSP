@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -140,6 +141,12 @@ std::string API::bearer(bool forceRefresh) {
     return fresh;
 }
 
+// The answer changes hands, and is freed even when there is no memory for it.
+static void take(std::string *body, uint8_t *buf, int len) {
+    std::unique_ptr<uint8_t, decltype(&free)> owned(buf, free);
+    body->assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "", (buf != NULL && len > 0) ? len : 0);
+}
+
 ApiResult API::web(const char *method, const std::string &url, const std::string &body) {
     ApiResult r;
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -150,9 +157,7 @@ ApiResult API::web(const char *method, const std::string &url, const std::string
                             "Authorization: Bearer " + tok };
         uint8_t *buf = NULL;
         int len = download(url.c_str(), &buf, method, body, headers, &r.status);
-        r.body.assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "",
-                      (buf != NULL && len > 0) ? static_cast<size_t>(len) : 0);
-        free(buf);
+        take(&r.body, buf, len);
         if (r.status != 401) {
             break;
         }
@@ -172,9 +177,7 @@ ApiResult API::spclient(const std::string &url, const char *accept,
         if (tok.empty()) return r;
         uint8_t *buf = NULL;
         int len = spclient_get(url.c_str(), tok, &buf, &r.status, accept, body, contentType);
-        r.body.assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "",
-                      (buf != NULL && len > 0) ? static_cast<size_t>(len) : 0);
-        free(buf);
+        take(&r.body, buf, len);
         if (r.status != 0 && r.status != 401) {
             break;
         }
@@ -197,9 +200,7 @@ ApiResult API::connect_state(const char *method, const std::string &path, const 
         uint8_t *buf = NULL;
         std::string url = SPCLIENT_BASE "/connect-state/v1/" + path;
         int len = download(url.c_str(), &buf, method, body, headers, &r.status);
-        r.body.assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "",
-                      (buf != NULL && len > 0) ? static_cast<size_t>(len) : 0);
-        free(buf);
+        take(&r.body, buf, len);
         if (r.status != 401) {
             break;
         }

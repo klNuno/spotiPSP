@@ -404,7 +404,8 @@ std::vector<Played> parseRecentlyPlayed(const std::string &json) {
         p.uri = json.substr(from + 1, to - from - 1);
         bool user = p.uri.compare(0, 13, "spotify:user:") == 0;
         if (user && p.uri.size() > 11 && p.uri.compare(p.uri.size() - 11, 11, ":collection") == 0) p.uri = "spotify:collection:tracks";
-        bool plain = std::all_of(p.uri.begin(), p.uri.end(), [](unsigned char c) { return isalnum(c) || c == ':'; });
+        // Eight of them are kept in the settings: nothing long, nothing to escape.
+        bool plain = p.uri.size() <= 64 && std::all_of(p.uri.begin(), p.uri.end(), [](unsigned char c) { return isalnum(c) || c == ':'; });
         size_t time = json.find(kTime, to);
         if (time != std::string::npos && time < next) {
             time = json.find_first_of("0123456789", time + sizeof(kTime) - 1);

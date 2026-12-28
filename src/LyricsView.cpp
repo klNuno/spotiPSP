@@ -22,7 +22,7 @@ void LyricsView::fetch(){
             else if(status==404||(status>=200&&status<300))at=None;
             else{at=Failed;askAt=nowMicros()+std::max<uint64_t>(rest,tries<4?5000000ULL<<tries:600000000ULL);}
         });
-    });
+    },false,[this,uri=uri]{busy=false;if(uri==this->uri){at=Failed;askAt=nowMicros()+60000000;}});
 }
 void LyricsView::lay(int w){
     width=w;rows.clear();middles.clear();int y=0,n=0;

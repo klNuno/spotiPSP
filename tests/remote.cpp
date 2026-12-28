@@ -85,6 +85,8 @@ int main() {
     check(presses.next(p, 20 * s) && p.late && p.action == "skip_next", "what waited too long comes back as late, to be undone on the screen");
     check(!presses.next(p, 20 * s) && presses.press("resume", -1, "phone", 21 * s), "and the next press works");
     check(presses.next(p, 21 * s - 1) && !p.late, "a press made just after the clock was read is not old");
+    presses.lost();
+    check(presses.press("pause", -1, "phone", 22 * s) && presses.next(p, 22 * s) && !presses.next(p, 22 * s), "whoever carried them out ran out of memory: the next press leaves all the same");
     check(p.to == "phone", "a press is for the device that played when it was made");
     std::puts("PASS remote: the sound is where it was started, a late word does not stop it, presses for another device do not pile up");
 }

@@ -78,7 +78,7 @@ class Spotify(http.server.ThreadingHTTPServer):
     def __init__(self, liked=650, short=6):
         super().__init__(('127.0.0.1', 0), Handler)
         self.liked, self.lists = list(range(liked)), {'one': list(range(1000, 1000 + short)), 'two': list(range(2000, 2400))}
-        self.asked, self.lose, self.slow = Counter(), [], 0
+        self.asked, self.lose, self.slow, self.shut = Counter(), [], 0, False      # shut: the library does not come
         self.recent = None                                      # (address, milliseconds)
         self.written, self.refuse, self.stale = [], 0, None     # stale: the liked songs as a list asked for just after still has them
 
@@ -99,7 +99,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         s = self.server
         path = self.path.partition('?')[0]
         s.asked[path] += 1
-        if '/rootlist' in path:
+        if '/rootlist' in path and not s.shut:
             ids = [f'spotify:playlist:{base62(9 * 62 ** 20 + i)}' for i in range(len(s.lists))]
             items = [(3, pb((1, u))) for u in ids]
             meta = [(4, pb((2, pb((1, f'List {n}'))), (3, len(songs)))) for n, songs in s.lists.items()]
@@ -108,6 +108,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(json.dumps({'playContexts': [{'uri': u, 'lastPlayedTime': t, 'lastPlayedTrackUri': song(1)} for u, t in s.recent]}).encode())
         if '/playlist/v2/playlist/08' in path:
             return self.answer(pb((2, 4), (3, pb((1, 'Mix of the week'), (3, bytes.fromhex('ab67706c0000da84') + bytes(11) + bytes([4])))), (5, pb(*[(3, pb((1, song(n)))) for n in range(3000, 3004)]))))
+        if '/playlist/v2/playlist/07' in path:
+            return self.answer(b'', 404)
         if m := re.search(r'/playlist/v2/playlist/(\w+)', path):
             time.sleep(s.slow)
             songs = list(s.lists.values())[ALPHABET.index(m[1][-1])]
@@ -492,7 +494,7 @@ def home():
     spotify = Spotify()
     now = int(time.time()) * 1000
     spotify.recent = [('spotify:album:' + base62(5), now), (f'spotify:playlist:{base62(9 * 62 ** 20 + 1)}', now - 1000), ('spotify:artist:' + base62(6), now - 2000),
-                      (f'spotify:playlist:{base62(8 * 62 ** 20)}', now - 3000), ('spotify:show:' + base62(7), now - 4000), ('spotify:user:demo:collection', now - 5000)]
+                      (f'spotify:playlist:{base62(8 * 62 ** 20)}', now - 3000), (f'spotify:playlist:{base62(7 * 62 ** 20)}', now - 3500), ('spotify:show:' + base62(7), now - 4000), ('spotify:user:demo:collection', now - 5000)]
     threading.Thread(target=spotify.serve_forever, daemon=True).start()
     child = begin(spotify)
     want = ['Album 5', 'List two', 'Artist 6', 'Mix of the week', 'Liked Songs', 'List one']
@@ -516,6 +518,8 @@ def home():
         s = press('circle', lambda s: s['is_library'])
         want.insert(0, want.pop(3))
         check(s['home'] == want, f"played here, it is the first ({s['home']})")
+        gone = spotify.asked[f'/spclient.wg.spotify.com/playlist/v2/playlist/{base62(7 * 62 ** 20)}']
+        check(gone == 1, f'one that is gone is asked for once ({gone})')
     finally:
         end(child)
     # The next start, before anything answers.
@@ -524,6 +528,28 @@ def home():
     try:
         s = wait_for(lambda s: s['tiles'] == 6, 10)
         check(s['home'] == want, 'the next start shows them from the memory stick')
+    finally:
+        end(child)
+
+
+def shut():
+    """Liked Songs to its last page, though the library did not come."""
+    from check_ui import go, wait_for
+    spotify = Spotify()
+    spotify.shut = True
+    threading.Thread(target=spotify.serve_forever, daemon=True).start()
+    child = begin(spotify)
+    try:
+        go('library')
+        s = wait_for(lambda s: s['error'] and s['rows'], 20)
+        check(s['rows'] == 1, f"only Liked Songs without the library ({s['error']})")
+        tap('cross', lambda s: s['page'] == 'Liked Songs')
+        try:
+            s = wait_for(lambda s: s['rows'] == 650, 20)
+        except TimeoutError:
+            from check_ui import state
+            s = state()
+        check(s['rows'] == 650, f"and all of its songs ({s['rows']} of 650)")
     finally:
         end(child)
 
@@ -556,7 +582,7 @@ def network():
         end(child)
 
 
-PARTS = {'kept': kept, 'lost': lost, 'queue': queue, 'likes': likes, 'moves': moves, 'home': home, 'network': network}
+PARTS = {'kept': kept, 'lost': lost, 'queue': queue, 'likes': likes, 'moves': moves, 'home': home, 'shut': shut, 'network': network}
 
 
 def main():

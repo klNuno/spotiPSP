@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <future>
+#include <new>
 #include <thread>
 #include <vector>
 
@@ -35,7 +36,17 @@ int main() {
     if (completed) {
         std::printf("Job order: %d %d %d %d\n", observed[0], observed[1], observed[2], observed[3]);
     }
-    std::puts(correct ? "PASS: urgent jobs preserve FIFO and precede background jobs" : "FAIL: job order or worker deadline");
+    // A job without memory: its own answer first, then what the interface does each time.
+    std::vector<int> told;
+    worker->failed = [&] { told.push_back(0); };
+    worker->post([] { throw std::bad_alloc(); }, false, [&] { told.push_back(1); });
+    worker->post([] { throw std::bad_alloc(); });
+    worker->post([&] { worker->deliver([&] { told.push_back(2); }); }, false, [&] { told.push_back(3); });
+    for (int i = 0; i < 300 && told.size() < 4; i++) { std::this_thread::sleep_for(std::chrono::milliseconds(10)); worker->drainResults(); }
+    bool lost = told == std::vector<int>({1, 0, 0, 2});
+    if (!lost) std::puts("FAIL: a lost job is not told as it should");
+    correct = correct && lost;
+    std::puts(correct ? "PASS: urgent jobs preserve FIFO and precede background jobs, a lost one is told" : "FAIL: job order or worker deadline");
     std::fflush(stdout);
     std::quick_exit(correct ? 0 : 1);
 }

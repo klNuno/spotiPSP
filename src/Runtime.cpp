@@ -148,7 +148,7 @@ void Runtime::transport(const std::string &action,int value){
                 logLine("the other device did not get %s%s",p.action.c_str(),p.late?" in time":"");
                 if(p.action=="pause"||p.action=="resume")connect.expect(p.action=="pause"?"resume":"pause",-1);
             }
-        },true);
+        },true,[this]{presses.lost();});
         return;
     }
     if(action=="skip_next"){next();return;}

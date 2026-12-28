@@ -38,7 +38,7 @@ static Art art(runtime);
 static Ui ui(runtime,browser,art);
 static std::atomic<bool> asleep{false};
 static int exitCallback(int,int,void*){logLine("exit requested");logFlush();sceKernelExitGame();return 0;}
-static int powerCallback(int,int event,void*){if(event&(PSP_POWER_CB_POWER_SWITCH|PSP_POWER_CB_SUSPENDING))asleep=true;return 0;}
+static int powerCallback(int,int event,void*){if(event&(PSP_POWER_CB_POWER_SWITCH|PSP_POWER_CB_SUSPENDING|PSP_POWER_CB_RESUME_COMPLETE))asleep=true;return 0;}
 static void *systemThread(void*){
     sceKernelRegisterExitCallback(sceKernelCreateCallback("Exit",exitCallback,nullptr));
     scePowerRegisterCallback(-1,sceKernelCreateCallback("Power",powerCallback,nullptr));
@@ -59,12 +59,13 @@ static void pauseAlone(){
 }
 
 // The two sleeps, and what keeps the PSP awake: music, buttons, the charger, and
-// a sign-in on its way. The screen may still go dark by itself.
+// a sign-in on its way. The console's own delay is held off: ours decides. The
+// screen may still go dark by itself.
 static void rest(bool touched){
     static uint32_t blocks=0;static unsigned finished=0;
     uint64_t now=nowMicros();uint32_t heard=runtime.audio?runtime.audio->blocks.load():0;
     bool sounds=heard!=blocks,over=finished!=runtime.finished;blocks=heard;finished=runtime.finished;
-    touched|=runtime.status!=3||scePowerIsPowerOnline()>0;
+    int status=runtime.status;touched|=(status>=0&&status<3)||status==Runtime::Pairing||status==Runtime::SavedAccount||scePowerIsPowerOnline()>0;
     auto what=ui.sleep.step(now,sounds,touched,over);
     if(what==Sleep::Stop&&runtime.audio){
         // Now, before the first note of the next song.
@@ -72,7 +73,7 @@ static void rest(bool touched){
         logLine("sleep timer");stop();
     }
     if(what==Sleep::Suspend){logLine("nothing plays: sleep");logFlush();scePowerRequestSuspend();}
-    else if(sounds||touched||!ui.sleep.idleMinutes)scePowerTick(PSP_POWER_TICK_SUSPEND);
+    else scePowerTick(PSP_POWER_TICK_SUSPEND);
 }
 
 // ---- The console's own windows, over ours

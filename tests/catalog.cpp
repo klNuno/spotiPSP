@@ -11,6 +11,8 @@ int main(){
     assert(lists[1].uri=="spotify:collection:tracks"&&lists[1].at==1766000200u);          // Liked Songs have two names
     assert(lists[2].at==1766000100u&&lists[3].uri=="spotify:artist:9xyz"&&lists[3].at==0);
     for(auto text:{"","{}","\"uri\"","\"uri\":","\"uri\":\"","null","[\"uri\",\"uri\",\"uri\"]"})assert(parseRecentlyPlayed(text).empty());
+    // It would fill the settings, which are read up to 2 KB.
+    assert(parseRecentlyPlayed("{\"uri\":\"spotify:playlist:"+std::string(3000,'a')+"\"}").empty());
     // Played here after the first one there; one list in both, at its last time.
     std::vector<Played> here={{"spotify:album:1abc",1766000400u},{"spotify:playlist:old",5}};
     auto all=mergePlayed(here,lists,4);

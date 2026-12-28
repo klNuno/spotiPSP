@@ -72,14 +72,13 @@ struct Browser {
     void showQueue();
     bool back();
     void play(int);
+    void previous();
     // After the playing song, and after what was added before.
     void enqueue(const std::string &uri);
-    // The songs still to come can change places, or leave. The player hears of
-    // it at the next sendMoved().
+    // The songs still to come can change places, or leave.
     bool canMove(int row) const {return isQueue&&!busy&&row>=firstToCome()&&row<int(playingQueue.size());}
     int moveQueued(int from,int to);            // where it went, or -1: it plays already
     void removeQueued(int row);
-    void sendMoved();
     // The heart of a song, from anywhere.
     void like(const std::string &uri);
     // Every frame: Liked Songs is read once per start, a page at a time, when
@@ -117,8 +116,9 @@ private:
     static constexpr size_t RecentCount=8;
     void rememberPlayed();
     int firstToCome() const;                    // in the queue; its size when nothing is
-    bool homeBusy=false;uint64_t homeNext=0;
+    bool homeBusy=false,unnamed=false;uint64_t homeNext=0;std::vector<std::string> nameless;   // unnamed: some may lack a name; nameless: Spotify has none for these
     void nameHome();
+    void sendMoved();
     void saveHome();
     enum class Send { Now, After, Around };     // instead of the playing song, after it, around it
     void sendQueue(Send);

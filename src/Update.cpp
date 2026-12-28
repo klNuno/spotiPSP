@@ -28,5 +28,5 @@ void Update::ask(){
         net.deliver([this,v,ok=!to.empty()]{
             at=!ok?Failed:!v.empty()&&compare(v,SPOTIPSP_VERSION)>0?Newer:Latest;if(at==Newer)found=v;
         });
-    });
+    },false,[this]{at=Failed;});
 }

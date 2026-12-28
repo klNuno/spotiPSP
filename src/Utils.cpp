@@ -257,8 +257,12 @@ static int savedWifi(int (&ids)[10],int &last){
 }
 // Held while the Wi-Fi is being joined, by us or in the console's own window.
 static std::mutex joining;
+static std::atomic<bool> choosing{false};
 bool chooseWifi(const std::function<bool()> &window){
-    std::unique_lock<std::mutex> alone(joining,std::try_to_lock);if(!alone)return false;
+    // Whoever joins gives up: this is asked for when nothing can be joined.
+    choosing=true;std::unique_lock<std::mutex> alone(joining,std::defer_lock);
+    for(int i=0;i<60&&!alone.try_lock();i++)sceKernelDelayThread(50000);
+    choosing=false;if(!alone)return false;
     if(network_up())sceNetApctlDisconnect();
     for(int i=0;i<20&&network_up();i++)sceKernelDelayThread(100000);
     bool shown=window();logWifi();
@@ -294,7 +298,7 @@ bool init_network(bool again) {
         int ids[10],count,last,used;
         uint64_t now(){return nowMicros();}
         bool up(){return network_up();}
-        bool off(){return !sceWlanGetSwitchState();}
+        bool off(){return choosing||!sceWlanGetSwitchState();}
         int state(){int s=0;sceNetApctlGetState(&s);return s;}
         unsigned errors(){return wifiErrors;}
         void leave(){logWifi();logLine("wifi attempt ends in state %d",state());sceNetApctlDisconnect();}
@@ -306,7 +310,7 @@ bool init_network(bool again) {
     bool joined=firmware.count&&joinWifi(firmware,firmware.count>1?45000000:30000000);
     logWifi();
     if(!joined){
-        wifiFault=firmware.off()?WifiProblem::SwitchOff:firmware.count?WifiProblem::NotJoined:WifiProblem::NoProfile;
+        wifiFault=!sceWlanGetSwitchState()?WifiProblem::SwitchOff:firmware.count?WifiProblem::NotJoined:WifiProblem::NoProfile;
         logLine("no network after %u ms, problem %d",unsigned((nowMicros()-begin)/1000),int(wifiFault.load()));return false;
     }
     wifiFault=WifiProblem::None;networkJoined++;
