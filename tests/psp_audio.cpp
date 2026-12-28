@@ -22,7 +22,13 @@ int sceKernelChangeThreadPriority(int thread,int priority){if(thread==7)decoderP
 int sceKernelGetThreadId(){return 7;}
 int sceAudioChReserve(int,int,int){return 0;}
 static std::vector<int16_t> *recorded=nullptr;
-int sceAudioOutputBlocking(int,int,void *data){
+static std::vector<int> *mixed=nullptr;   // what is heard: samples at the output volume
+int sceAudioOutputBlocking(int,int volume,void *data){
+    if(mixed){
+        for(int i=0;i<2048;i++)mixed->push_back(static_cast<int16_t*>(data)[i]*volume>>15);
+        if(mixed->size()==20*2048)throw Finished{};
+        return 0;
+    }
     if(recorded){
         auto pcm=static_cast<int16_t*>(data);recorded->insert(recorded->end(),pcm,pcm+2048);
         if(recorded->size()==5*2048)throw Finished{};
@@ -72,5 +78,18 @@ int main(){
     try{worker(argument);}catch(const Finished&){}
     size_t loud=0;for(auto v:heard){check(v>=0&&v<=500,"nothing of the old song is played");loud+=v==500;}
     check(loud>4*2048-600,"the next song plays from its first block");
-    std::puts("PASS audio: starvation rebuffering, diagnostics and blocked-producer flush");
+    // Each song at its own volume, from its first sample on, quieter or louder.
+    recorded=nullptr;
+    PspAudio songs;std::vector<int> out;mixed=&out;
+    const int lengths[]={5000,3000,700,20000,12260},levels[]={0x8000,0x4000,0x6000,0x2000,0x7000};
+    std::vector<int> expected;
+    for(int i=0;i<5;i++){
+        std::vector<int16_t> pcm(lengths[i]*2,8000);
+        songs.songStarts(levels[i]);songs.feedPCMFrames(reinterpret_cast<uint8_t*>(pcm.data()),pcm.size()*2);
+        expected.insert(expected.end(),pcm.size(),8000*levels[i]>>15);
+    }
+    songs.setPaused(false);
+    try{worker(argument);}catch(const Finished&){}
+    for(size_t i=512;i<out.size();i++)check(std::abs(out[i]-expected[i])<=1,"each song is heard at its own volume, to the sample");
+    std::puts("PASS audio: a volume for each song, starvation rebuffering, diagnostics and blocked-producer flush");
 }

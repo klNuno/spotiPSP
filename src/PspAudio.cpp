@@ -38,6 +38,22 @@ void PspAudio::volumeChanged(uint16_t volume){
     float level=log10f(255/(left+1))*105.54571334f;
     gain=level>=254?0x8000:std::max(0,int(level*128));
 }
+void PspAudio::songStarts(int v){std::lock_guard<std::mutex> g(mutex);levels.push_back({fed,v});}
+// The volume for a block that starts at this position. With two songs in it,
+// the quieter one is turned down here and the mixer does the rest. Called with
+// the mutex held.
+int PspAudio::nextLevel(uint32_t at,int16_t (*block)[2]){
+    int before=level,from=0;
+    for(;!levels.empty();levels.pop_front()){
+        int32_t in=int32_t(levels.front().mark-at);if(in>=int32_t(Block))break;
+        if(in<=0)before=levels.front().level;else from=in/4;
+        level=levels.front().level;
+    }
+    int loud=std::max(before,level);
+    if(from&&before!=level)for(int i=before<level?0:from,end=before<level?from:int(Frames);i<end;i++)
+        for(int c=0;c<2;c++)block[i][c]=int16_t(block[i][c]*std::min(before,level)/loud);
+    return from?loud:level;
+}
 // Called with the mutex held.
 void PspAudio::decoderAhead(bool yes){
     if(ahead==yes||decoder<0)return;
@@ -68,7 +84,7 @@ void *PspAudio::run(void *arg){
     // kernel then mixes it straight out of this memory, so the block being
     // played must stay untouched while the next one is prepared.
     alignas(64) ::Block pcm[2];
-    int next=0;int16_t last[2]={};
+    int next=0,level=0x8000;int16_t last[2]={};
     bool started=false,starved=false,silent=true;unsigned generation=0;
     while(true){
         auto &block=pcm[next];auto raw=reinterpret_cast<uint8_t*>(block);
@@ -89,6 +105,7 @@ void *PspAudio::run(void *arg){
             if(started && s.used>=Block){
                 size_t a=std::min(Block,Capacity-s.readAt);
                 memcpy(raw,s.ring.data()+s.readAt,a);memcpy(raw+a,s.ring.data(),Block-a);
+                level=s.nextLevel(s.heard,block);
                 s.readAt=(s.readAt+Block)%Capacity;s.used-=Block;s.heard+=Block;s.cv.notify_all();
                 if(s.used<Low)s.decoderAhead(false);
                 real=true;
@@ -101,7 +118,7 @@ void *PspAudio::run(void *arg){
         else fadeOut(block,last);
         silent=!real;
         last[0]=block[Frames-1][0];last[1]=block[Frames-1][1];
-        int r=sceAudioOutputBlocking(ch,s.gain,raw);
+        int r=sceAudioOutputBlocking(ch,s.gain*level>>15,raw);
         if(r<0){logLine("audio output error=%08x",r);sceKernelDelayThread(10000);continue;}
         next^=1;
         if(real){s.soundedIn=generation;if(s.blocks++==0)spotipsp_diagnostic("first PCM output");s.bytes+=Block;for(size_t i=0;i<Block;i++)if(raw[i]){s.nonzeroBlocks++;break;}}

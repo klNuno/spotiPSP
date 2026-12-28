@@ -4,7 +4,9 @@
 #include "fake_mercury.h"
 #include "ChunkedAudioStream.h"
 #include "BellLogger.h"
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
@@ -41,6 +43,24 @@ int main(int, char **argv) {
         check(manager->lost == 1 && heard.bytes == 8 * 44100 * 4, "the whole song after a lost header");
         check(heard.finished == 1, "the end is announced once");
         check(heard.sum == 0xcd5919c9, "the samples the hardware test expects");
+    }
+    // The volume Spotify measured for the song: only ever turned down.
+    {
+        struct Case { float gain, peak; int level; } cases[] = {{-6, 0.5, 16423}, {3, 0.5, 0x8000}, {0, 1.25, 26214}, {-6, 1.25, 16423},
+            {0, 0, 0x8000}, {NAN, 1, 0x8000}, {-3, NAN, 0x8000}, {-INFINITY, 1, 0x8000}};
+        for (auto &c : cases) {
+            auto tagged = song;
+            std::memcpy(&tagged[144], &c.gain, 4); std::memcpy(&tagged[148], &c.peak, 4);
+            auto manager = std::make_shared<MercuryManager>(tagged, key);
+            ChunkedAudioStream stream(id, key, 8000, manager, 0, false);
+            struct Sink : AudioSink { int level = 0, times = 0; void feedPCMFrames(const uint8_t *, size_t) override {} void songStarts(int l) override { level = l; times++; } };
+            auto sink = std::make_shared<Sink>();
+            stream.audioSink = sink;
+            Heard heard; listen(stream, heard);
+            stream.startPlaybackLoop(pcm.data(), pcm.size());
+            if (sink->times != 1 || std::abs(sink->level - c.level) > 2) std::fprintf(stderr, "gain %f peak %f: %d, %d times\n", c.gain, c.peak, sink->level, sink->times);
+            check(sink->times == 1 && std::abs(sink->level - c.level) <= 2 && heard.sum == 0xcd5919c9, "the volume of the song is told once, its samples are left alone");
+        }
     }
     // The length Spotify announces is enough to start: on a PSP-3000 the end of
     // the file, read only to learn it, held a song back for 6.8 s. The length

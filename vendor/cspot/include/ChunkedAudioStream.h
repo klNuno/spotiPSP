@@ -55,6 +55,9 @@ public:
     std::atomic<bool> isPaused = false;
     std::atomic<bool> isRunning = false;
     std::atomic<bool> finished = false;
+    std::atomic<bool> sounded = false;   // gave some music
+    /** Enough of the song is ahead, and the network is free. */
+    bool settled() const { return byteStream->settled; }
     pcmDataCallback pcmCallback;
     std::shared_ptr<AudioSink> audioSink;
 

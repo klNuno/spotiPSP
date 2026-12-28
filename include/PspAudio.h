@@ -3,19 +3,21 @@
 #include <atomic>
 #include <mutex>
 #include <condition_variable>
-#include <array>
+#include <deque>
+#include <vector>
 class PspAudio : public AudioSink {
 public:
     // 512 KiB: about three seconds of 44.1 kHz stereo between the decoder and
     // the output, enough to ride out a Wi-Fi stall or a list being parsed.
-    static constexpr size_t Capacity=512*1024;
+    // Read when the object is made: playerMemory() makes it smaller.
+    static inline size_t Capacity=512*1024;
     static constexpr size_t Start=64*1024;
     // After a gap. With as little as at the start of a song a weak Wi-Fi gave
     // half a second of music, a hole, half a second more.
-    static constexpr size_t Restart=256*1024;
+    static inline size_t Restart=256*1024;
     static constexpr size_t Frames=1024, Block=Frames*4;
 private:
-    std::array<uint8_t,Capacity> ring{};
+    std::vector<uint8_t> ring=std::vector<uint8_t>(Capacity);
     size_t readAt=0,writeAt=0,used=0;
     std::mutex mutex;
     std::condition_variable cv;
@@ -23,6 +25,10 @@ private:
     std::atomic<unsigned> generation{0};
     std::atomic<int> gain{0x8000};
     std::atomic<uint32_t> fed{0},heard{0};      // bytes, wrapping
+    struct Level { uint32_t mark; int level; };
+    std::deque<Level> levels;                   // of the songs not heard yet
+    int level=0x8000;                           // of the one heard
+    int nextLevel(uint32_t at,int16_t (*block)[2]);
     std::atomic<bool> ending{false};
     std::atomic<unsigned> soundedIn{~0u};       // the generation of the last block with music
     bool cut=false;                             // sound was taken out: fade before the rest
@@ -43,6 +49,7 @@ public:
     // Spotify's 0..65535 volume, applied by the console's mixer: the decoder's
     // samples stay untouched.
     void volumeChanged(uint16_t) override;
+    void songStarts(int level) override;
     void setPaused(bool);
     void flush();
     // Drops what is buffered before this position and keeps what follows.
