@@ -25,6 +25,7 @@ jobs:
           sh tests/sockets.sh
           sh tests/dns.sh
           sh tests/wifi.sh
+          sh tests/http_headers.sh
       - name: Check what the buttons do to another device
         run: sh tests/remote.sh
       - name: Check semaphore timeouts used by chunk waits

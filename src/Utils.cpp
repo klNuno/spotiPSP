@@ -1,5 +1,6 @@
 #include "Utils.h"
 #include "Dns.h"
+#include "RetryAfter.h"
 #include "Sockets.h"
 #include "WifiJoin.h"
 #include "Config.h"
@@ -45,13 +46,33 @@ void spotipsp_diagnostic(const char *stage) {
 }
 
 static thread_local int lastHttpFailure = 0;
+// Since the handshake began: a resumed one checks no certificate.
+static thread_local uint32_t certificateFaults = 0;
+static thread_local bool certificatesChecked = false;
+static std::atomic<bool> datesRefused{false};
+bool clockWrong() { return datesRefused || time(nullptr) < 1767225600; }  // 2026
+static int certificateChecked(void *, mbedtls_x509_crt *, int depth, uint32_t *faults) {
+    certificatesChecked = true;
+    certificateFaults |= *faults;
+    constexpr uint32_t Dates = MBEDTLS_X509_BADCERT_EXPIRED | MBEDTLS_X509_BADCERT_FUTURE;
+    // The server's own comes last. A date and nothing else: the clock, not a stranger.
+    if (!depth) datesRefused = certificateFaults && !(certificateFaults & ~Dates);
+    return 0;
+}
 void curl_record_result(void *handle, int result, const char *operation) {
     lastHttpFailure = result;
-    if (!result) return;
+#ifdef SPOTIPSP_DEVKIT
+    double connected = 0, secured = 0; long fresh = 0;
+    curl_easy_getinfo(static_cast<CURL *>(handle), CURLINFO_NUM_CONNECTS, &fresh);
+    curl_easy_getinfo(static_cast<CURL *>(handle), CURLINFO_CONNECT_TIME, &connected);
+    curl_easy_getinfo(static_cast<CURL *>(handle), CURLINFO_APPCONNECT_TIME, &secured);
+    if (fresh && secured > 0) logLine("handshake resumed=%d ms=%u", !certificatesChecked, unsigned((secured - connected) * 1000));
+#endif
+    if (!result) { datesRefused = false; return; }
     long verification = 0;
     curl_easy_getinfo(static_cast<CURL *>(handle), CURLINFO_SSL_VERIFYRESULT, &verification);
-    logLine("%s transport failure code=%d tls_verify=%lx clock=%lld", operation, result,
-            verification, static_cast<long long>(time(nullptr)));
+    logLine("%s transport failure code=%d tls_verify=%lx clock=%lld%s", operation, result,
+            verification, static_cast<long long>(time(nullptr)), clockWrong() ? " wrong" : "");
 }
 std::string httpFailureMessage() {
     switch (lastHttpFailure) {
@@ -340,7 +361,24 @@ static CURLcode trustRoots(CURL*,void *config,void*) {
     // The cheapest curve first: mbedTLS offers the largest ones first, which
     // cost several times more for the same connection.
     static const mbedtls_ecp_group_id curves[]={MBEDTLS_ECP_DP_SECP256R1,MBEDTLS_ECP_DP_CURVE25519,MBEDTLS_ECP_DP_SECP384R1,MBEDTLS_ECP_DP_SECP521R1,MBEDTLS_ECP_DP_NONE};
-    mbedtls_ssl_conf_curves(c,curves);return CURLE_OK;
+    mbedtls_ssl_conf_curves(c,curves);
+    // curl turns them off, and many servers resume a connection with them only.
+    mbedtls_ssl_conf_session_tickets(c,MBEDTLS_SSL_SESSION_TICKETS_ENABLED);
+    certificatesChecked=false;certificateFaults=0;mbedtls_ssl_conf_verify(c,certificateChecked,nullptr);
+    return CURLE_OK;
+}
+// The TLS sessions of every thread, eight at most, for as long as the program
+// runs: a host seen before needs no certificates and no new keys, even after the
+// Wi-Fi was joined again. Connections stay with their thread.
+static CURLSH *tlsSessions(){
+    static std::mutex locks[CURL_LOCK_DATA_LAST];
+    static CURLSH *share=[]{
+        CURLSH *s=curl_share_init();if(!s)return s;
+        curl_share_setopt(s,CURLSHOPT_LOCKFUNC,+[](CURL*,curl_lock_data what,curl_lock_access,void*){locks[what].lock();});
+        curl_share_setopt(s,CURLSHOPT_UNLOCKFUNC,+[](CURL*,curl_lock_data what,void*){locks[what].unlock();});
+        curl_share_setopt(s,CURLSHOPT_SHARE,CURL_LOCK_DATA_SSL_SESSION);return s;
+    }();
+    return share;
 }
 static curl_socket_t openForCurl(void*,curlsocktype,curl_sockaddr *to){
     int s=to->family==AF_INET?openSocket(*reinterpret_cast<sockaddr_in*>(&to->addr)):-1;
@@ -362,6 +400,7 @@ void curl_apply_tls(void *handle) {
     curl_easy_setopt(h,CURLOPT_CONNECTTIMEOUT,20L);
     curl_easy_setopt(h,CURLOPT_TIMEOUT,30L);
     curl_easy_setopt(h,CURLOPT_NOSIGNAL,1L);
+    curl_easy_setopt(h,CURLOPT_SHARE,tlsSessions());
 }
 static size_t writeBody(char *data,size_t size,size_t count,void *ctx) {
     auto &body=*static_cast<std::string*>(ctx); size_t n=size*count;
@@ -378,9 +417,16 @@ struct HttpSession {
     }
     ~HttpSession(){if(handle)curl_easy_cleanup(handle);}
 };
+static thread_local HttpSession session;
+static thread_local int retrySeconds=0;
+int retryAfter(){return retrySeconds;}
+static size_t readHeader(char *line,size_t size,size_t count,void*){
+    int seconds=retryAfterOf(line,size*count);if(seconds>=0)retrySeconds=seconds;
+    return size*count;
+}
 int download(const char *url,uint8_t **out,const char *method,std::string body,Headers headers,long *status) {
     *out=nullptr; if(status) *status=0;
-    static thread_local HttpSession session;
+    retrySeconds=0;
     CURL *h=session.get(); if(!h) return 0;
     curl_easy_reset(h);curl_easy_setopt(h,CURLOPT_MAXCONNECTS,2L);
     char error[CURL_ERROR_SIZE]={0};
@@ -390,6 +436,7 @@ int download(const char *url,uint8_t **out,const char *method,std::string body,H
     curl_easy_setopt(h,CURLOPT_CUSTOMREQUEST,method);
     curl_easy_setopt(h,CURLOPT_WRITEFUNCTION,writeBody);
     curl_easy_setopt(h,CURLOPT_WRITEDATA,&reply);
+    curl_easy_setopt(h,CURLOPT_HEADERFUNCTION,readHeader);
     if(body.size() || strcmp(method,"GET")) {
         curl_easy_setopt(h,CURLOPT_POSTFIELDS,body.data());
         curl_easy_setopt(h,CURLOPT_POSTFIELDSIZE,static_cast<long>(body.size()));
@@ -407,15 +454,24 @@ int download(const char *url,uint8_t **out,const char *method,std::string body,H
 #endif
     curl_record_result(h,rc,"HTTP");
     curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&code);
+    if(code!=429&&code!=503)retrySeconds=0;
     // Drop stack pointers before their storage is freed, retaining the connection cache.
     curl_easy_reset(h);curl_slist_free_all(hl);
     if(rc!=CURLE_OK) {logLine("HTTP failed: %s (%s)",curl_easy_strerror(rc),error); return 0;}
     if(status) *status=code;
-    if(code<200||code>=300)logLine("HTTP response status=%ld bytes=%u",code,unsigned(reply.size()));
+    if(code<200||code>=300)logLine("HTTP response status=%ld bytes=%u retry_after=%d",code,unsigned(reply.size()),retrySeconds);
     *out=static_cast<uint8_t*>(malloc(reply.size()+1));
     if(!*out) return 0;
     memcpy(*out,reply.data(),reply.size()); (*out)[reply.size()]=0;
     return reply.size();
+}
+std::string redirect_of(const char *url) {
+    CURL *h=session.get();if(!h)return "";
+    curl_easy_reset(h);curl_easy_setopt(h,CURLOPT_MAXCONNECTS,2L);curl_apply_tls(h);
+    curl_easy_setopt(h,CURLOPT_URL,url);curl_easy_setopt(h,CURLOPT_NOBODY,1L);
+    auto rc=curl_easy_perform(h);curl_record_result(h,rc,"HEAD");
+    char *to=nullptr;if(rc==CURLE_OK)curl_easy_getinfo(h,CURLINFO_REDIRECT_URL,&to);
+    std::string found=to?to:"";curl_easy_reset(h);return found;
 }
 int spclient_get(const char *url,const std::string &bearer,uint8_t **out,long *status,const char *accept,const std::string *body,const char *type) {
     Headers h={"Authorization: Bearer "+bearer};

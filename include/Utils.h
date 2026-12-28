@@ -11,6 +11,13 @@ void curl_record_result(void *handle, int result, const char *operation);
 std::string httpFailureMessage();
 int download(const char *url, uint8_t **out, const char *method = "GET",
              std::string body = "", Headers headers = {}, long *status = nullptr);
+// The seconds that Spotify asked this thread to wait in the last answer that
+// download() got (429 or 503), 0 if none.
+int retryAfter();
+// Where an address leads, asked for without going there. "" on any failure.
+std::string redirect_of(const char *url);
+// The last certificate refused was so for its dates only, or the PSP lives before 2026.
+bool clockWrong();
 int spclient_get(const char *url, const std::string &bearer, uint8_t **out,
     long *status = nullptr, const char *accept = nullptr,
     const std::string *body = nullptr, const char *contentType = nullptr);

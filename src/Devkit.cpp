@@ -16,6 +16,7 @@
 #include <cJSON.h>
 #include <malloc.h>
 #include <pspnet_apctl.h>
+#include <pspnet_inet.h>
 #include <pspkernel.h>
 #include <algorithm>
 #include <atomic>
@@ -157,6 +158,9 @@ void Devkit::fetch(){
             logLine("wifi-off lost=%d joined=%d",lost,init_network());continue;
         }
         if(!strncmp(line,"waits",5)){waits(line);continue;}
+        // Every socket after these has a number the SDK's select() can not hold.
+        if(!strncmp(line,"ids ",4)){int id=0;for(int i=atoi(line+4);i>0;i--)id=sceNetInetSocket(AF_INET,SOCK_DGRAM,0);logLine("ids up to %d",id);continue;}
+        if(!strncmp(line,"redirect ",9)){logLine("redirect to '%s'",redirect_of(line+9).c_str());continue;}
         if(!strcmp(line,"noise")){start_pthread(noise,nullptr,16*1024);continue;}
         if(!strcmp(line,"errno")){
             errno=EDOM;sceKernelDelayThread(50000);logLine("errno mine=%d",errno==EDOM);continue;
@@ -165,7 +169,7 @@ void Devkit::fetch(){
         if(!strncmp(line,"socket ",7)){socketLife(line+7);continue;}
         uint8_t *body=nullptr;long status=0;uint64_t t=nowMicros();
         int n=download(line,&body,"GET","",{},&status);free(body);
-        logLine("fetch %s status=%ld bytes=%d ms=%u",line,status,n,unsigned((nowMicros()-t)/1000));
+        logLine("fetch %s status=%ld bytes=%d ms=%u retry_after=%d clock_wrong=%d",line,status,n,unsigned((nowMicros()-t)/1000),retryAfter(),clockWrong());
     }
     fclose(f);auto m=mallinfo();logLine("fetch done heap_used=%u",unsigned(m.uordblks));logFlush();
 }
