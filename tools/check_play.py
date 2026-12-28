@@ -101,11 +101,6 @@ def check(ok, what):
     return ok
 
 
-def known(ok, what, where):
-    """A defect that is known: said, and not counted as a failure of this run."""
-    print(f'ok   {what}' if ok else f'KNOWN {what} ({where})', flush=True)
-
-
 class Console:
     """A PSP that plays, its invented Spotify, and an ear."""
 
@@ -318,7 +313,7 @@ def queue():
         c.press('l')
         time.sleep(1)
         heard = c.sound.hear()
-        known(heard and heard[0] == 1002 % 12, 'L goes to the third', 'Browser::play: the queue sent begins at the song chosen')
+        check(heard and heard[0] == 1002 % 12, 'L goes to the third')
         check(c.state()['underruns'] == 0, 'no gap was counted')
 
 
@@ -440,7 +435,7 @@ def thousands():
         c.press('l')
         time.sleep(1.5)
         heard = c.sound.hear()
-        known(heard and heard[0] == 1599 % 12, 'L goes back to the hundred before', 'Browser::sendQueue: the player knows nothing before its first song')
+        check(heard and heard[0] == 1599 % 12, 'L goes back to the hundred before')
         c.press('select')
         s = c.press('square')
         s = c.until(lambda s: s['shuffle'], 2)
