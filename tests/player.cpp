@@ -401,6 +401,26 @@ int main() {
     player.setPause(true);
     gone->failedTrackCallback(SpotifyTrack::Unavailable);
     check(hear(2)->isPaused, "the one after it stays silent too");
+    player.playTracks({song(0), song(1), song(2)}, "", 0);
+    hear(0)->ended = true;
+    Stream *dumb = hear(1);
+    player.setPause(true);
+    dumb->sounded = false; dumb->ended = true;
+    check(hear(2)->isPaused, "also when it has its key and no sound");
+    queueEnded = false;
+    player.playTracks({song(0), song(1)}, "", 0, true);
+    hear(0)->ended = true;
+    until([&] { gone = SpotifyTrack::newest.exchange(nullptr); return gone; }, "the last of a part loads");
+    player.setPause(true);
+    gone->failedTrackCallback(SpotifyTrack::Unavailable);
+    until([&] { return queueEnded.load(); }, "the app is asked for the next part");
+    player.playTracks({song(3), song(4)}, "", 0, false, true);
+    check(hear(3)->isPaused, "and the next part of the list");
+    // Withdrawn songs do not count as silent ones.
+    player.playTracks({song(0), song(1), song(2), song(3), song(4)}, "", 0);
+    hear(0)->ended = true;
+    refuse(1); refuse(2); mute(3);
+    hear(4);
     // A list with nothing left in it, on repeat.
     player.setRepeat(1);
     player.playTracks({song(1), song(2)}, "", 0);

@@ -164,7 +164,7 @@ int main() {
         Song slow("Slow"); slow.vorbis(); Song deaf("Deaf"); deaf.vorbis();
         {
             Asked a(manager, slow); auto key = take();
-            for (int i = 0; i < 100; i++) { a.track->update(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); }
+            for (auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(KEY_PATIENCE_MS / 5); std::chrono::steady_clock::now() < end; std::this_thread::yield()) a.track->update();
             check(sent() == 0, "a key is given the time to come");
             until([&] { a.track->update(); return sent() > 0; }, "a key that does not come is asked for again");
             auto twice = take();
@@ -176,13 +176,36 @@ int main() {
         }
         {
             Asked a(manager, deaf);
-            for (int i = 0; i < 4; i++) { until([&] { a.track->update(); return sent() > 0; }, "asked for four times"); take(); }
+            Packet last = take();
+            for (int i = 0; i < 3; i++) { until([&] { a.track->update(); return sent() > 0; }, "asked for four times"); last = take(); }
             until([&] { a.track->update(); return !a.said.empty(); }, "then given up");
             check(a.said == Codes{SpotifyTrack::Silent} && a.track->failed && sent() == 0, "as a song without sound");
+            answerKey(*manager, last);
+            check(a.loaded == 0 && !a.track->audioStream, "a key that comes after that does not start it");
             Asked b(manager, deaf);
-            check(sent() == 1, "chosen again, it is asked for again");
-            answerKey(*manager, take());
-            check(b.loaded == 1, "and plays");
+            check(sent() == 0 && b.loaded == 1, "it serves when the song is chosen again");
+        }
+        Song late("Late"); late.vorbis();
+        {
+            Asked a(manager, late); auto key = take();
+            until([&] { a.track->update(); return sent() > 0; }, "asked for twice");
+            auto twice = take();
+            answerKey(*manager, key, 1);
+            check(a.said.empty(), "a refusal of the first request leaves the second");
+            answerKey(*manager, twice);
+            check(a.loaded == 1, "whose key serves");
+        }
+        {
+            TrackRef gid = {}; gid.gid = late.t.gid;
+            SpotifyTrack track(manager, std::make_shared<TrackReference>(&gid), 0, false);
+            int loaded = 0;
+            track.loadedTrackCallback = [&] { loaded++; }; track.failedTrackCallback = [](int) {};
+            auto lost = take();
+            until([&] { track.update(); return sent() > 0; }, "what a song is, is asked for again too");
+            auto again = take();
+            answer(*manager, lost, {late.encoded()});
+            answer(*manager, again, {late.encoded()});
+            check(loaded == 1 && sent() == 0, "it plays once");
         }
     }
 

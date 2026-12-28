@@ -388,8 +388,12 @@ void MercuryManager::updateQueue(long waitMs) {
                 for (auto &key : keys)
                 {
                     if (!seqId || key.given || (key.sequence != seqId && key.late != seqId)) continue;
-                    awaited |= key.sequence == last;
-                    if ((key.given = success)) std::copy_n(packet->data.begin() + 4, key.key.size(), key.key.begin());
+                    if ((key.given = success))
+                    {
+                        std::copy_n(packet->data.begin() + 4, key.key.size(), key.key.begin());
+                        awaited |= key.sequence == last;
+                    }
+                    else if (key.late == seqId) key.late = 0;   // the second request may do better
                     else key = {};
                 }
                 if (success) keyRefusals = 0;

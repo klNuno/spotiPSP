@@ -47,15 +47,16 @@ private:
     bool queueContinues = false;   // the app has more of the list after this queue
     std::atomic<int> previousIndex{-1};   // last song heard to its end, or left at the end of the queue; -1 once the queue is replaced
     // PlayerState reports "paused" for every loading track, so a toggle during a
-    // load reads these instead, and what is asked then holds once it loads.
+    // load reads these instead. What was asked last also holds for the songs that
+    // follow by themselves.
     std::atomic<bool> loading{false};
-    std::atomic<bool> pausedWhileLoading{false};
+    std::atomic<bool> pauseAsked{false};
     std::atomic<bool> stopped{false};   // the queue ended or its song failed: play loads the current one
     uint32_t loadPositionMs = 0;   // arguments of the running load, for reloadAfterReconnect
     bool fromStart = false;   // the song loads, or plays, from its first note
     std::chrono::steady_clock::time_point loadedAt, toldAt;   // when the load began, and the account was told
     bool untold = false;   // something changed since
-    int failedInRow = 0;   // songs nobody asked for, since the last one that played
+    int silentInRow = 0, unavailableInRow = 0;   // songs nobody asked for, since the last one that played
     bool followsSong = false;   // the running load comes after a song that ended, nobody asked for it
     std::unique_ptr<Player> player;
     std::unique_ptr<PlayerState> state;
@@ -76,7 +77,7 @@ private:
     std::vector<std::function<void()>> events;
     void post(uint32_t load, std::function<void()> event);
     void songEnded();
-    void goOn(bool paused = false);
+    void goOn();
     void backToShown();
     void loadFailed(int code);
     void queueReplaced(bool continues);

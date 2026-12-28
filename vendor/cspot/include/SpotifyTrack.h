@@ -34,6 +34,7 @@ private:
     std::shared_ptr<MercuryManager> manager;
     void trackInformationCallback(std::unique_ptr<MercuryResponse> response);
     void episodeInformationCallback(std::unique_ptr<MercuryResponse> response);
+    void askInformation();
     void describe(TrackInfo what);
     void keyAnswered(bool given, const std::vector<uint8_t> &answer);
     void fail(int code);
@@ -46,7 +47,8 @@ private:
     std::vector<uint8_t> fileId, keyId;   // the key goes with the version played
     int32_t length = 0;
     unsigned keyRefusals = 0;     // lost answers too
-    uint32_t askedAt = 0;         // for the key, 0 when no answer is awaited
+    uint32_t askedAt = 0;         // for what the song is or its key, 0 when no answer is awaited
+    const bool episode;
     bool wantsKey = false, waitTold = false, described = false;
     uint32_t startMs;
     bool paused;

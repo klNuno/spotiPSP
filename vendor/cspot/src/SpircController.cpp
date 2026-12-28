@@ -59,19 +59,19 @@ void SpircController::update() {
 }
 
 void SpircController::songEnded() {
-    failedInRow = 0;
+    silentInRow = unavailableInRow = 0;
     previousIndex = state->innerFrame.state.playing_track_index;
     goOn();
 }
 
-void SpircController::goOn(bool paused) {
+void SpircController::goOn() {
     // nextTrack() wraps to index 0 and pauses at the end of the queue.
     if (state->nextTrack()) {
-        loadTrack(0, paused, true);
+        loadTrack(0, pauseAsked, true);
     } else if (queueContinues) {
         queueEnded();   // the app sends the next part of a long list
     } else if (repeatQueue) {
-        loadTrack(0, paused, true);
+        loadTrack(0, pauseAsked, true);
     } else {
         stopped = true;
         sendEvent(CSpotEventType::QUEUE_END);
@@ -81,12 +81,11 @@ void SpircController::goOn(bool paused) {
 
 void SpircController::loadFailed(int code) {
     if (code == SpotifyTrack::Waiting) return sendEvent(CSpotEventType::LOAD_WAITS);
-    bool paused = loading && pausedWhileLoading;
     loading = false;
     // The music goes on without it, but not through the whole queue. Only a song
     // asked for says why it is silent.
-    if (((code == SpotifyTrack::Unavailable && followsSong) || code == SpotifyTrack::Silent)
-        && ++failedInRow < (code == SpotifyTrack::Silent ? SILENT_IN_ROW : UNAVAILABLE_IN_ROW)) return goOn(paused);
+    if (code == SpotifyTrack::Silent && ++silentInRow < SILENT_IN_ROW) return goOn();
+    if (code == SpotifyTrack::Unavailable && followsSong && ++unavailableInRow < UNAVAILABLE_IN_ROW) return goOn();
     previousIndex = state->innerFrame.state.playing_track_index;
     flushAudio();
     setPause(true);
@@ -111,7 +110,7 @@ void SpircController::subscribe() {
 
 void SpircController::setPause(bool isPaused, bool notifyPlayer) {
     if (!isPaused && !state->innerFrame.state.track_count) return;   // nothing was chosen yet
-    if (loading) pausedWhileLoading = isPaused;
+    pauseAsked = isPaused;
     // Playing again after yieldPlayback: claim the active slot back, so Spotify
     // stops the device that took it.
     if (!isPaused && !state->isActive()) state->setActive(true);
@@ -139,7 +138,7 @@ void SpircController::yieldPlayback() {
 }
 
 void SpircController::playToggle() {
-    bool paused = loading ? pausedWhileLoading.load()
+    bool paused = loading ? pauseAsked.load()
                           : state->innerFrame.state.status == PlayStatus_kPlayStatusPause;
     setPause(!paused);
 }
@@ -204,6 +203,7 @@ void SpircController::nextSong() {
     if (more) {
         loadTrack();
     } else if (queueContinues) {
+        pauseAsked = false;
         queueEnded();
     } else if (repeatQueue) {
         loadTrack();
@@ -455,20 +455,20 @@ void SpircController::playTracks(const std::vector<std::string> &uris,
     auto &asked = state->remoteFrame.state;
     if (!follows && aboutToPlay(asked.track[asked.playing_track_index].gid)) {
         state->updateTracks();
-        if (loading ? pausedWhileLoading.load() : state->innerFrame.state.status == PlayStatus_kPlayStatusPause) setPause(false);
+        if (loading ? pauseAsked.load() : state->innerFrame.state.status == PlayStatus_kPlayStatusPause) setPause(false);
         notify();
         return;
     }
     if (!follows) skipTo();
     state->updateTracks();
     state->updatePositionMs(0);
-    loadTrack(0, false, follows);
+    loadTrack(0, follows && pauseAsked, follows);
     notify();
 }
 
 void SpircController::seek(uint32_t positionMs) {
     if (loading) {
-        loadTrack(positionMs, pausedWhileLoading, followsSong);   // there is no stream to move yet
+        loadTrack(positionMs, pauseAsked, followsSong);   // there is no stream to move yet
     } else {
         fromStart = false;
         sendEvent(CSpotEventType::SEEK, (int) positionMs);
@@ -497,14 +497,14 @@ void SpircController::reloadAfterReconnect() {
     player->prepare(nullptr);   // its answers went with the link
     if (!loading) return;
     CSPOT_LOG(info, "Reconnected during a load, loading the track again");
-    loadTrack(loadPositionMs, pausedWhileLoading, followsSong);
+    loadTrack(loadPositionMs, pauseAsked, followsSong);
 }
 
 void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follows) {
     if (!state->innerFrame.state.track_count) return;   // L before any song was chosen
     sendEvent(CSpotEventType::LOAD, (int) position_ms);
     state->setPlaybackState(PlaybackState::Loading);
-    pausedWhileLoading = isPaused;
+    pauseAsked = isPaused;
     stopped = false;
     followsSong = follows;
     loading = true;
@@ -512,14 +512,14 @@ void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follow
     fromStart = position_ms == 0;
     auto now = std::chrono::steady_clock::now();
     if (!follows) {
-        failedInRow = 0;
+        silentInRow = unavailableInRow = 0;
         if (now - loadedAt < std::chrono::milliseconds(BURST_MS)) manager->restKeys(BURST_MS);
     }
     loadedAt = now;
     std::function<bool()> loadedLambda = [=]() {
         // Loading finished, notify that playback started. What was asked while
         // it loaded, pause or play, holds.
-        bool paused = pausedWhileLoading;
+        bool paused = pauseAsked;
         loading = false;
         setPause(paused, false);
         sendEvent(CSpotEventType::PLAYBACK_START);

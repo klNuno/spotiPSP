@@ -4,15 +4,20 @@
 #include "ConfigJSON.h"
 
 SpotifyTrack::SpotifyTrack(std::shared_ptr<MercuryManager> manager, std::shared_ptr<TrackReference> trackReference, uint32_t position_ms, bool isPaused)
-    : gid(trackReference->gid), format(configMan->format)
+    : episode(trackReference->isEpisode), gid(trackReference->gid), format(configMan->format)
 {
     this->manager = manager;
     startMs = position_ms;
     paused = isPaused;
     episodeInfo = {};
     trackInfo = {};
-    bool episode = trackReference->isEpisode;
-    mercuryCallback answer = [this, episode](std::unique_ptr<MercuryResponse> res) {
+    askInformation();
+}
+
+void SpotifyTrack::askInformation()
+{
+    askedAt = AudioChunk::clockMs() | 1;
+    mercuryCallback answer = [this](std::unique_ptr<MercuryResponse> res) {
         episode ? episodeInformationCallback(std::move(res)) : trackInformationCallback(std::move(res));
     };
     this->reqSeqNum = this->manager->execute(MercuryType::GET, (episode ? "hm://metadata/3/episode/" : "hm://metadata/3/track/") + bytesToHexString(gid), answer);
@@ -67,7 +72,12 @@ void SpotifyTrack::unavailable(const char *reason)
 
 void SpotifyTrack::fail(int code)
 {
-    if (code != Waiting) failed = true;
+    if (code != Waiting)
+    {
+        failed = true;
+        // An answer that comes later must not start a song given up.
+        this->manager->freeAudioKeyCallback(this);
+    }
     if (failedTrackCallback) failedTrackCallback(code);
 }
 
@@ -119,6 +129,7 @@ void SpotifyTrack::trackInformationCallback(std::unique_ptr<MercuryResponse> res
 {
     if (this->fileId.size() != 0)
         return;
+    askedAt = 0;
     if (response->parts.empty() || response->parts[0].empty()) return unavailable("Spotify does not know it");
 
     pb_release(Track_fields, &trackInfo);
@@ -162,6 +173,7 @@ void SpotifyTrack::episodeInformationCallback(std::unique_ptr<MercuryResponse> r
 {
     if (this->fileId.size() != 0)
         return;
+    askedAt = 0;
     CSPOT_LOG(debug, "Got to episode");
     if (response->parts.empty() || response->parts[0].empty()) return unavailable("Spotify does not know it");
     pb_release(Episode_fields, &episodeInfo);
@@ -202,8 +214,13 @@ void SpotifyTrack::update()
     {
         askedAt = 0;
         if (!this->manager->isConnected()) return;   // the song is loaded again once the link is back
-        CSPOT_LOG(error, "No answer about the audio key");
+        CSPOT_LOG(error, "No answer about %s", described ? "the audio key" : "the song");
         if (!failedTrackCallback || ++keyRefusals > 3) return fail(Silent);
+        if (!described)
+        {
+            this->manager->unregisterMercuryCallback(this->reqSeqNum);
+            return askInformation();
+        }
         wantsKey = true;
     }
     if (!wantsKey) return;
