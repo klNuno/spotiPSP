@@ -43,12 +43,16 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psp
+from check_ui import SECTIONS, command, go, menu, press       # names the stick of UI_STICK to pspctl
+import pspctl
 
 EVIDENCE = psp.ROOT / 'build/evidence/consoles'
 EBOOT = psp.ROOT / 'build/dev/EBOOT.PBP'
 THOUSANDS = 3764
 SWITCH_OFF, NO_PROFILE = 1, 2                   # WifiProblem in include/Utils.h
 failures = []
+# No network but its own loopback, and what it started ends with it.
+ALONE = ['unshare', '-rnpf', '--kill-child']
 
 
 def check(ok, what):
@@ -92,7 +96,6 @@ def spotify():
 
 def state():
     """The program's, even when it takes its time to write it."""
-    import pspctl
     for _ in range(5):
         try:
             return pspctl.state()
@@ -211,14 +214,12 @@ class Console:
 
     def step(self, name):
         """What memory is left, and a picture."""
-        from check_ui import command
         s = command('memory')
         self.memory[name] = {'outside_heap_kb': s['free'] >> 10, 'largest_block_kb': s['largest'] >> 10, 'heap_used_kb': s['heap_used'] >> 10}
         self.capture(name)
         return s
 
     def capture(self, name):
-        from check_ui import command
         command('shot')
         EVIDENCE.mkdir(parents=True, exist_ok=True)
         path = EVIDENCE / f'{PART}-{name}'
@@ -255,7 +256,6 @@ class Console:
 
 def whole(console, street=False):
     """All of the player on one console."""
-    from check_ui import command, go, press
     c = console
     small = c.model == '1000' or c.setup.get('memory') == 24
     c.start(scene=None)
@@ -266,7 +266,7 @@ def whole(console, street=False):
         check('switch' not in words and 'mark' not in words, f'it does not send its owner to a switch this console lacks: "{words}"')
         return c.home('HOME closes it, without Wi-Fi')
     s = c.wait(lambda s: s['status'] == -2, 25, 'no sign-in screen')
-    check('Log in to Spotify' in s['words'], 'the sign-in screen')
+    check('Log in with your phone' in s['words'], 'the sign-in screen')
     c.step('sign-in')
     c.home('HOME closes the sign-in screen')
 
@@ -321,19 +321,16 @@ def whole(console, street=False):
 
 def look():
     """The colours, day or night, in the settings."""
-    from check_ui import press
     before = setting('Appearance')['light']
     return press('cross', lambda s: s['light'] != before)
 
 
 def setting(name):
     """In the settings, on that line. The page writes three texts for each: its value, its name, a note."""
-    from check_ui import command, go, press
-    words = go('settings')['words'].splitlines()
-    for _ in range(len(words) // 3):
-        s = command('button', index=psp.BUTTONS['up'])
-    for _ in range(words.index(name) // 3):
-        s = press('down')
+    s = go('settings')
+    line = s['words'].splitlines().index(name) // 3
+    while s['setting'] != line:
+        s = press('down' if s['setting'] < line else 'up')
     return s
 
 
@@ -393,7 +390,6 @@ def remote():
     c.playing()
     c.event('remote-play')
     check(c.soon(lambda s: s['paused'], 2), 'the play key of the remote pauses')
-    from check_ui import command
     command('sound', index=1)
     c.wait(lambda s: not s['paused'])
     c.event('remote-hold=1')
@@ -415,7 +411,6 @@ def hold():
 
 
 def asleep(c, what):
-    from check_ui import command, press
     c.playing()
     links, asked = len(c.point.links), c.server.asked['/spclient.wg.spotify.com/playlist/v2/user/demo/rootlist']
     c.event('sleep=28800')
@@ -450,6 +445,40 @@ def sleep_silent():
     c.stop()
 
 
+MINUTE = [('browser-settings.json', '{"sleep_after":1}')]
+
+
+def rest():
+    """It sleeps by itself when nothing plays. One minute, by its settings file."""
+    c = Console(battery=60).start(files=MINUTE)
+    c.playing()
+    command('sound', index=0)
+    check(c.logged('nothing plays: sleep', 66) and c.soon(lambda s: b' sleep' in c.output.read_bytes()), 'a minute of silence sends it to sleep')
+    check(silent(c, 1), 'and it wakes silent')
+    c.stop()
+
+
+def no_rest():
+    c = Console(battery=60).start(files=MINUTE)
+    c.playing()
+    time.sleep(62)
+    s = state()
+    check(not s['paused'] and s['underruns'] == 0 and 'nothing plays' not in c.journal(), 'a minute of music without a button does not')
+    c.stop()
+
+
+def early():
+    """Without its Wi-Fi, then after a sleep, before anybody logged in."""
+    c = Console().start(scene=None)
+    for event, what in ('wifi-lost', 'lost on the sign-in screen, the Wi-Fi'), ('sleep=600', 'after a sleep on the sign-in screen it'):
+        s = c.wait(lambda s: s['status'] == -2 and s['pairing_address'], 25, 'no sign-in screen')
+        joined = c.journal().count('network connected in')
+        c.event(event)
+        check(c.until(lambda: c.journal().count('network connected in') > joined or None, 25, f'{what} is not joined again'), f'{what} is joined again')
+    check(c.soon(lambda s: s['status'] == -2, 10), 'and it waits for a phone again')
+    c.home()
+
+
 def switch():
     """The WLAN switch, while a song plays."""
     c = Console().start()
@@ -479,7 +508,6 @@ def lost():
 
 def mute():
     """The access point is out of reach and the console has not noticed: a list asked for meanwhile."""
-    from check_ui import command, go
     c = Console().start()
     c.playing()
     go('library')
@@ -510,7 +538,6 @@ def refusal(c, problem, words):
 
 
 def switched_off():
-    from check_ui import command
     c = Console().start(scene=None, wifi='off')
     refusal(c, SWITCH_OFF, 'The WLAN switch is off')
     c.event('wifi-on')
@@ -522,6 +549,11 @@ def switched_off():
 def no_connection():
     c = Console().start(scene=None, connections='none')
     refusal(c, NO_PROFILE, 'No Wi-Fi is set up')
+    # The console's own window, then back without a choice.
+    command('button', index=psp.BUTTONS['square'])
+    time.sleep(2)
+    c.event('pad-circle')
+    check(c.soon(lambda s: 'No Wi-Fi is set up' in s['words'], 10), "the console's own Wi-Fi window opens and closes")
     c.home('HOME closes it without a connection')
 
 
@@ -560,7 +592,6 @@ def power_save():
 
 def japanese():
     """Circle confirms, on a console in Japanese."""
-    from check_ui import SECTIONS, command, menu, press
     c = Console(confirm='circle', language=0).start()
     c.playing()
 
@@ -595,7 +626,6 @@ def firmware(version):
 # ---- The memory stick
 
 def full_stick():
-    from check_ui import go
     c = Console().start()
     c.playing()
     look()                                     # day, saved
@@ -622,7 +652,6 @@ def born_full():
 
 
 def slow_stick():
-    from check_ui import press
     c = Console(**{'stick-write-ms': 60, 'stick-open-ms': 120}).start()
     s = c.playing()
     began = time.monotonic()
@@ -650,7 +679,7 @@ def stick_out():
 
 PARTS = {f.__name__.replace('_', '-'): f for f in (
     psp1000, psp2000, psp3000, refused, go_alone, go_empty_stick, street,
-    headphones, remote, hold, sleep, sleep_small, sleep_silent, switch, lost, mute, battery,
+    headphones, remote, hold, sleep, sleep_small, sleep_silent, rest, no_rest, early, switch, lost, mute, battery,
     switched_off, no_connection, many_connections, flat_battery, power_save, japanese,
     full_stick, born_full, slow_stick, stick_out)}
 PARTS.update({f'firmware-{v}': firmware(v) for v in (661, 660, 620, 550)})
@@ -658,12 +687,26 @@ PART = ''
 
 
 def alone():
-    """In a network of its own, or not at all. It has an address and a way out, for a program that looks for them,
-    and both end in the loopback."""
+    """In a network of its own, or not at all. Every address of the world is this side of its loopback, where names
+    have an answer, for an emulator that stops everything until it gets one, and nobody takes a connection."""
     if {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise SystemExit('a part starts through check_consoles.py, without a network')
-    for line in 'link set lo up', 'addr add 192.168.1.30/24 dev lo', 'route add default via 192.168.1.1 dev lo':
+    for line in 'link set lo up', 'addr add 192.168.1.30/24 dev lo', 'route add local default dev lo src 192.168.1.30':
         subprocess.run(['ip', *line.split()], check=True)
+    threading.Thread(target=names, args=(socket.socket(socket.AF_INET, socket.SOCK_DGRAM),), daemon=True).start()
+
+
+def names(s):
+    """Every name is 192.168.1.1, said by whichever server was asked."""
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_PKTINFO, 1)
+    s.bind(('', 53))
+    while True:
+        asked, extra, _, who = s.recvmsg(512, 64)
+        end = asked.index(b'\0', 12) + 5
+        found = b'\xc0\x0c' + asked[end - 4:end] + b'\0\0\0<\0\4' + bytes((192, 168, 1, 1))
+        answer = asked[:2] + b'\x81\x80\0\1\0\1\0\0\0\0' + asked[12:end] + found
+        there = extra[0][2]
+        s.sendmsg([answer], [(socket.IPPROTO_IP, socket.IP_PKTINFO, bytes(4) + there[8:12] + bytes(4))], 0, who)
 
 
 def part(name):
@@ -681,8 +724,8 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == '--part':
         part(sys.argv[2])
     wanted = sys.argv[1:] or list(PARTS)
-    if subprocess.run(['unshare', '-rn', 'true'], capture_output=True).returncode:
-        sys.exit('unshare -rn does not work here: nothing would keep the player from the Internet')
+    if subprocess.run([*ALONE, 'true'], capture_output=True).returncode:
+        sys.exit('unshare does not work here: nothing would keep the player from the Internet')
 
     def run(name):
         stick = psp.ROOT / f'build/run-consoles/{name}'
@@ -692,7 +735,7 @@ def main():
         ef0 = name.startswith('go-')
         env = {**os.environ, 'CONSOLE_STICK': str(stick), 'UI_STICK': f'{stick}-ef0' if ef0 else str(stick)}
         began = time.monotonic()
-        done = subprocess.run(['unshare', '-rn', sys.executable, __file__, '--part', name], env=env, capture_output=True, text=True)
+        done = subprocess.run([*ALONE, sys.executable, __file__, '--part', name], env=env, capture_output=True, text=True)
         return done, time.monotonic() - began
 
     began, bad = time.monotonic(), 0

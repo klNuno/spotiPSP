@@ -24,3 +24,5 @@ cmake -S "ppsspp-$V" -B b -DCMAKE_BUILD_TYPE=Release -DHEADLESS=ON -DHEADLESS_CR
   -DCMAKE_C_FLAGS=-DGLEW_NO_GLU -DCMAKE_CXX_FLAGS=-DGLEW_NO_GLU -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
 cmake --build b --target PPSSPPHeadless -j "${BUILD_JOBS:-4}"
 mkdir -p out && cp b/PPSSPPHeadless out/ && cp -r "ppsspp-$V/assets" out/
+# The link to PPSSPP's own repository, which leads nowhere from here.
+rm -f out/assets/debugger/.git
