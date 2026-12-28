@@ -1,5 +1,6 @@
 #pragma once
 #include "Platform.h"
+#include <functional>
 #include <string>
 #include <vector>
 using Headers = std::vector<std::string>;
@@ -26,6 +27,9 @@ int image_get(const char *url, uint8_t **out);
 // last, then the others, within 45 s (30 with only one).
 // `again`: leaves it first, for a connection through which nothing comes.
 bool init_network(bool again = false);
+// The console's own window to choose a network, or to add one: `window` shows
+// it. False if it could not be: the Wi-Fi is being joined at this moment.
+bool chooseWifi(const std::function<bool()> &window);
 // Why the last init_network() failed.
 enum class WifiProblem { None, SwitchOff, NoProfile, NotJoined };
 WifiProblem wifiProblem();

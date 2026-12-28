@@ -1,4 +1,6 @@
 #pragma once
+#include "Equalizer.h"
+#include "Likes.h"
 #include "Runtime.h"
 #include "Songs.h"
 #include <atomic>
@@ -23,7 +25,10 @@ struct Browser {
     std::vector<SongId> playingQueue,playingOrder;     // the queue as it plays, and as the list had it
     std::string title="Library",context,playingContext,playingTitle,error,query;
     CatalogItem about;             // the playlist, album or artist on screen
-    std::vector<std::string> recent;   // playlists played on this PSP, the last one first
+    std::vector<Played> recent;    // lists played here or elsewhere, the last one first
+    std::vector<CatalogItem> homeRows; // those of them the library does not have
+    Equalizer::Levels tones{};
+    int idleMinutes=10;            // without music nor a button before the console sleeps, 0 for never
     int selected=0,total=0,queueOffset=0,searchKind=0,repeat=RepeatOff;
     std::atomic<unsigned> generation{0};
     unsigned page=0;               // changes when another list is shown
@@ -37,7 +42,7 @@ struct Browser {
     int moved=0;                   // rows the chosen one was moved by, for the screen to follow
     std::vector<CatalogItem> libraryRows;
     uint64_t libraryFetched=0;     // 0: only what the memory stick remembers
-    unsigned libraryVersion=0;
+    unsigned libraryVersion=0;     // changes with what Home shows
     bool libraryBusy=false;
     std::string librarySelection;
     std::vector<View> history;
@@ -69,6 +74,23 @@ struct Browser {
     void play(int);
     // After the playing song, and after what was added before.
     void enqueue(const std::string &uri);
+    // The songs still to come can change places, or leave. The player hears of
+    // it at the next sendMoved().
+    bool canMove(int row) const {return isQueue&&!busy&&row>=firstToCome()&&row<int(playingQueue.size());}
+    int moveQueued(int from,int to);            // where it went, or -1: it plays already
+    void removeQueued(int row);
+    void sendMoved();
+    // The heart of a song, from anywhere.
+    void like(const std::string &uri);
+    // Every frame: Liked Songs is read once per start, a page at a time, when
+    // nothing else needs the network. The hearts depend on it.
+    void loadLikes(bool idle);
+    // Every frame: what the account played last, for Home.
+    void loadHome(bool idle);
+    // A job ended without an answer, for lack of memory.
+    void jobLost();
+    Likes likes;
+    std::function<void(std::string)> tell;      // what a press did, or could not do
     void activate();
     int playingIndex() const;
     bool playsHere() const {return !context.empty()&&context==playingContext&&!playingQueue.empty();}
@@ -77,7 +99,7 @@ struct Browser {
     void continueQueue();
     void restartQueue();
     // A list as if Spotify had just sent it.
-    void remember(const std::string &uri,std::vector<Song>);
+    void remember(const std::string &uri,std::vector<Song>,TrackOrder);
 private:
     enum class Past { Forget, Keep, Add };      // of `history`, when leaving a list
     unsigned leave(Past=Past::Forget);
@@ -86,10 +108,18 @@ private:
     void showSongs(std::vector<Song>);
     void refresh(std::vector<Song>);            // the list as Spotify has it now
     void sortRows();
-    void readLiked(unsigned gen,std::shared_ptr<struct LikedPages>);
+    std::shared_ptr<struct LikedPages> liked_;  // being read
+    bool likedBusy=false,likedOnStick=false,likedRead=false;uint64_t likedNext=0;
+    void readLiked();
+    void sendLike(const SongId&,bool on);
+    bool spare(bool idle);                      // nothing on screen, nor the sound, needs the network
     void failed();
     static constexpr size_t RecentCount=8;
     void rememberPlayed();
+    int firstToCome() const;                    // in the queue; its size when nothing is
+    bool homeBusy=false;uint64_t homeNext=0;
+    void nameHome();
+    void saveHome();
     enum class Send { Now, After, Around };     // instead of the playing song, after it, around it
     void sendQueue(Send);
     mutable int lastIndex=0;

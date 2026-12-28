@@ -70,6 +70,7 @@ struct AlbumMeta {
 };
 
 // extended-metadata extension kinds.
+const int EXT_ARTIST_V4 = 8;
 const int EXT_ALBUM_V4 = 9;
 const int EXT_TRACK_V4 = 10;
 
@@ -77,7 +78,18 @@ const int EXT_TRACK_V4 = 10;
 std::map<std::string, std::string> parseExtendedEntities(const std::string &body);
 TrackMeta parseTrackMeta(const std::string &msg);
 void parseExtendedMetadata(const std::string &body, std::map<std::string, TrackMeta> *out);
+// An artist's name and picture have the same places as an album's.
 bool parseAlbumMeta(const std::string &msg, AlbumMeta *out);
+
+// What was played last: playlists, albums, artists and Liked Songs, with the
+// time in seconds, 0 when it is not known.
+struct Played {
+    std::string uri;
+    uint32_t at = 0;
+};
+std::vector<Played> parseRecentlyPlayed(const std::string &json);
+// Both lists as one, the last played first, each address once.
+std::vector<Played> mergePlayed(std::vector<Played> a, const std::vector<Played> &b, size_t most);
 
 // pathfinder answers. False when the JSON lacks the expected shape: a rotated
 // query hash answers 200 with only errors.

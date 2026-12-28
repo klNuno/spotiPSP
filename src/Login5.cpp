@@ -130,7 +130,8 @@ struct PbReader {
 size_t writeCb(void *ptr, size_t sz, size_t nm, void *up) {
     size_t n = sz * nm;
     auto *out = (std::vector<uint8_t> *)up;
-    out->insert(out->end(), (uint8_t *)ptr, (uint8_t *)ptr + n);
+    // curl is C: what is thrown here would end the program, not the request.
+    try { out->insert(out->end(), (uint8_t *)ptr, (uint8_t *)ptr + n); } catch (const std::exception &) { return 0; }
     return n;
 }
 

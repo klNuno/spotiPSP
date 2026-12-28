@@ -48,6 +48,7 @@ public:
     static bool prepare(const uint8_t *data,int size,Ready &out);
     static bool preparePage(const uint8_t *data,int size,Ready &out);
     static bool prepareThumb(const uint8_t *data,int size,uint32_t *out);
+    void jobLost();                                 // it ended without an answer, for lack of memory
     NetWorker &thread(){return worker;}             // for a request nobody waits for
     unsigned placed=0;                              // small covers since the start, for the checks
 private:

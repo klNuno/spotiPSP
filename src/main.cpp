@@ -5,11 +5,13 @@
 #include "Draw.h"
 #include "Devkit.h"
 #include "HardwareTest.h"
+#include "Keys.h"
 #include "SystemFont.h"
 #include "Theme.h"
 #include "Ui.h"
 #include "Utils.h"
 #include "Config.h"
+#include <Floats.h>
 #include <SpircController.h>
 #include <pspctrl.h>
 #include <pspdisplay.h>
@@ -42,35 +44,67 @@ static void *systemThread(void*){
     scePowerRegisterCallback(-1,sceKernelCreateCallback("Power",powerCallback,nullptr));
     sceKernelSleepThreadCB();return nullptr;
 }
+static void stop(){runtime.command([](SpircController &p){p.setPause(true);});}
 // As the console's own player: put to sleep, or its headphones pulled out, it
 // waits for someone to press Play. It must not wake up singing in a pocket.
 static void pauseAlone(){
     static uint64_t looked=0;static int plugged=0,out=0;
-    bool stop=asleep.exchange(false);uint64_t now=nowMicros();
+    bool stop=asleep.exchange(false);uint64_t now=nowMicros();if(stop)ui.sleep.woke(now);
     if(now-looked>100000){
         looked=now;
         if(sceHprmIsHeadphoneExist()>0){plugged=1;out=0;}
         else if(plugged&&++out==3){plugged=0;stop=true;}        // the plug bounces
     }
-    if(stop&&runtime.audio&&!runtime.model.isPaused())runtime.command([](SpircController &p){p.setPause(true);});
+    if(stop&&runtime.audio&&!runtime.model.isPaused())::stop();
 }
 
+// The two sleeps, and what keeps the PSP awake: music, buttons, the charger, and
+// a sign-in on its way. The screen may still go dark by itself.
+static void rest(bool touched){
+    static uint32_t blocks=0;static unsigned finished=0;
+    uint64_t now=nowMicros();uint32_t heard=runtime.audio?runtime.audio->blocks.load():0;
+    bool sounds=heard!=blocks,over=finished!=runtime.finished;blocks=heard;finished=runtime.finished;
+    touched|=runtime.status!=3||scePowerIsPowerOnline()>0;
+    auto what=ui.sleep.step(now,sounds,touched,over);
+    if(what==Sleep::Stop&&runtime.audio){
+        // Now, before the first note of the next song.
+        if(over)runtime.audio->setPaused(true);
+        logLine("sleep timer");stop();
+    }
+    if(what==Sleep::Suspend){logLine("nothing plays: sleep");logFlush();scePowerRequestSuspend();}
+    else if(sounds||touched||!ui.sleep.idleMinutes)scePowerTick(PSP_POWER_TICK_SUSPEND);
+}
+
+// ---- The console's own windows, over ours
+
+static bool circleConfirms(){static const int swap=[]{int v=1;return sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_BUTTON_SWAP,&v)<0?1:v;}();return swap==0;}
+static void likeTheConsole(pspUtilityDialogCommon &c,int size){
+    int language=PSP_SYSTEMPARAM_LANGUAGE_ENGLISH;sceUtilityGetSystemParamInt(PSP_SYSTEMPARAM_ID_INT_LANGUAGE,&language);
+    c.size=size;c.language=language;c.buttonSwap=circleConfirms()?PSP_UTILITY_ACCEPT_CIRCLE:PSP_UTILITY_ACCEPT_CROSS;
+    // After the sound and the decoder, whatever they load.
+    c.graphicsThread=0x29;c.accessThread=0x2b;c.fontThread=0x2a;c.soundThread=0x28;
+}
+static void showWindow(int (*status)(),int (*update)(int),int (*shut)()){
+    bool seen=false;uint64_t began=nowMicros();
+    for(;;){
+        Draw::begin();ui.draw();Draw::rect(0,0,480,272,0xd8000000);Draw::under();
+        int s=status();
+        if(s==PSP_UTILITY_DIALOG_VISIBLE)update(1);
+        else if(s==PSP_UTILITY_DIALOG_QUIT)shut();
+        // Nothing yet is not over: a slow memory stick takes a moment to load it.
+        else if(s==PSP_UTILITY_DIALOG_NONE&&(seen||nowMicros()-began>2000000))break;
+        seen|=s!=PSP_UTILITY_DIALOG_NONE;
+        scePowerTick(PSP_POWER_TICK_ALL);Draw::swap();
+    }
+}
 static std::string keyboard(){
     unsigned short desc[]={'S','e','a','r','c','h',0},input[128]={0},output[128]={0};
     SceUtilityOskData data{};data.language=PSP_UTILITY_OSK_LANGUAGE_DEFAULT;data.lines=1;data.unk_24=1;
     data.inputtype=PSP_UTILITY_OSK_INPUTTYPE_ALL;data.desc=desc;data.intext=input;data.outtextlength=128;data.outtextlimit=120;data.outtext=output;
-    SceUtilityOskParams params{};params.base.size=sizeof(params);params.base.language=PSP_SYSTEMPARAM_LANGUAGE_ENGLISH;
-    params.base.buttonSwap=1;params.base.graphicsThread=17;params.base.accessThread=19;params.base.fontThread=18;params.base.soundThread=16;
+    SceUtilityOskParams params{};likeTheConsole(params.base,sizeof(params));
     params.datacount=1;params.data=&data;
     if(sceUtilityOskInitStart(&params)<0)return "";
-    for(;;){
-        Draw::begin();ui.draw();Draw::rect(0,0,480,272,0xd8000000);Draw::under();
-        int s=sceUtilityOskGetStatus();
-        if(s==PSP_UTILITY_DIALOG_VISIBLE)sceUtilityOskUpdate(1);
-        else if(s==PSP_UTILITY_DIALOG_QUIT)sceUtilityOskShutdownStart();
-        else if(s==PSP_UTILITY_DIALOG_NONE)break;
-        Draw::swap();
-    }
+    showWindow(sceUtilityOskGetStatus,sceUtilityOskUpdate,sceUtilityOskShutdownStart);
     std::string result;if(data.result==PSP_UTILITY_OSK_RESULT_CANCELLED)return result;
     for(auto c:output){
         if(!c)break;
@@ -81,24 +115,32 @@ static std::string keyboard(){
     return result;
 }
 
+static bool wifiWindow(){
+    static pspUtilityNetconfData data;static struct pspUtilityNetconfAdhoc adhoc;
+    data={};adhoc={};likeTheConsole(data.base,sizeof(data));data.action=PSP_NETCONF_ACTION_CONNECTAP;data.adhocparam=&adhoc;
+    int r=sceUtilityNetconfInitStart(&data);if(r<0){logLine("wifi window=%08x",r);return false;}
+    showWindow(sceUtilityNetconfGetStatus,sceUtilityNetconfUpdate,sceUtilityNetconfShutdownStart);
+    logLine("wifi window result=%08x up=%d",data.base.result,network_up());return true;
+}
+
 // Presses since the last call, even released since: a frame that takes long,
 // while a list is read, used to lose them.
 static unsigned takePresses(){SceCtrlLatch latch{};sceCtrlReadLatch(&latch);return latch.uiMake&0xffff;}
 static Ui::Pad readPad(){
     SceCtrlData raw{};sceCtrlPeekBufferPositive(&raw,1);
     // The top bits report switches (WLAN, disc, memory stick), not buttons.
-    Ui::Pad pad;pad.held=(raw.Buttons&0xffff);pad.pressed=takePresses();pad.stick=int(raw.Ly)-128;
+    static unsigned wire=0;u32 remote=0;sceHprmPeekCurrentKey(&remote);
+    Ui::Pad pad;pad.held=(raw.Buttons&0xffff);pad.pressed=takePresses()|Keys::remote(remote,wire);pad.stick=int(raw.Ly)-128;
 #ifdef SPOTIPSP_DEVKIT
     pad.pressed|=Devkit::takeButtons();
 #endif
+    pad.pressed=Keys::confirm(pad.pressed,circleConfirms());pad.held=Keys::confirm(pad.held,circleConfirms());
     return pad;
 }
 static void hardwareTest(){HardwareTest::run();takePresses();}
 
 int main(){
-    // A console starts its threads with traps on a float divided by zero or out
-    // of bounds, which end the program. No drawing is worth that.
-    unsigned fpu;asm volatile("cfc1 %0,$31":"=r"(fpu));asm volatile("ctc1 %0,$31"::"r"(fpu&~0xf80u));
+    bell::calmFloats();
     start_pthread(systemThread,nullptr,32*1024);
     remove("spotipsp.previous.log");rename("spotipsp.log","spotipsp.previous.log");
     scePowerSetClockFrequency(333,333,166);
@@ -106,9 +148,11 @@ int main(){
     u64 clock=0;sceRtcGetCurrentTick(&clock);srand(unsigned(clock));   // for shuffle
     // A PSP-1000 has 24 MB: less sound ahead, fewer titles.
     void *large=malloc(20<<20);free(large);playerMemory(!large);if(!large)browser.titles.limit=1024*1024;
-    browser.loadSettings();Theme::setDay(browser.light);
-    Draw::init();art.init();
+    browser.loadSettings();Theme::setDay(browser.light);ui.sleep.idleMinutes=browser.idleMinutes;
+    Draw::init();Draw::circleConfirms(circleConfirms());art.init();
     ui.keyboard=[]{auto words=keyboard();takePresses();return words;};ui.hardwareTest=hardwareTest;
+    ui.wifi=[]{bool shown=chooseWifi(wifiWindow);takePresses();return shown;};
+    runtime.net.failed=[]{browser.jobLost();};art.thread().failed=[]{art.jobLost();};
     // Started with R held: no account, no Wi-Fi.
     SceCtrlData first{};sceCtrlPeekBufferPositive(&first,1);
     if(first.Buttons&PSP_CTRL_RTRIGGER)hardwareTest();
@@ -124,13 +168,14 @@ int main(){
         bool changed=runtime.net.drainResults();
         int status=runtime.status;
         if(status!=lastStatus){lastStatus=status;changed=true;}
-        if(status==3&&!opened){opened=true;ui.show(Ui::Home);changed=true;}
+        if(status==3&&!opened){opened=true;if(runtime.audio)runtime.audio->equalize(browser.tones);ui.show(Ui::Home);changed=true;}
         // A newer release is looked for once, long after the start.
         if(status==3&&now-start>60000000&&art.idle()&&!browser.busy)ui.update.askQuietly();
-        browser.loadTitles(art.idle());
+        browser.loadTitles(art.idle());browser.loadLikes(art.idle());browser.loadHome(art.idle());
         changed|=runtime.followSound();
         if(runtime.queueEnded.exchange(false)){browser.continueQueue();changed=true;}
-        changed|=ui.step(readPad(),dt);
+        auto pad=readPad();bool touched=pad.pressed||pad.held||abs(pad.stick)>40;
+        changed|=ui.step(pad,dt);
         changed|=art.step(dt)|SystemFont::waiting();
         // Without an event the screen is looked at again four times a second:
         // enough for the clock, and the frame is sent only if it differs.
@@ -153,7 +198,6 @@ int main(){
 #ifdef SPOTIPSP_DEVKIT
         Devkit::step(runtime,browser,ui,art);
 #endif
-        // Music keeps the PSP awake; the screen may still go dark by itself.
-        scePowerTick(PSP_POWER_TICK_SUSPEND);
+        rest(touched);
     }
 }

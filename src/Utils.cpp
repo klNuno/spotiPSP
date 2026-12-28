@@ -4,6 +4,7 @@
 #include "Sockets.h"
 #include "WifiJoin.h"
 #include "Config.h"
+#include <Floats.h>
 #include <TaskPriority.h>
 #include <curl/curl.h>
 #include <mbedtls/base64.h>
@@ -76,12 +77,12 @@ void curl_record_result(void *handle, int result, const char *operation) {
 }
 std::string httpFailureMessage() {
     switch (lastHttpFailure) {
-    case CURLE_PEER_FAILED_VERIFICATION: return "HTTPS certificate rejected. Press X to retry.";
-    case CURLE_SSL_CACERT_BADFILE: return "CA file unavailable. Reinstall app assets.";
-    case CURLE_COULDNT_CONNECT: return "Spotify does not answer. Check Wi-Fi.";
-    case CURLE_COULDNT_RESOLVE_HOST: return "Spotify lookup failed. Check Wi-Fi.";
-    case CURLE_OPERATION_TIMEDOUT: return "Spotify request timed out. Press X to retry.";
-    default: return "Could not get an account token. Press X to retry.";
+    case CURLE_PEER_FAILED_VERIFICATION: return "The server's certificate was refused.";
+    case CURLE_SSL_CACERT_BADFILE: return "The assets folder is not complete. Install spotiPSP again.";
+    case CURLE_COULDNT_CONNECT: return "The server does not answer. Check the Wi-Fi.";
+    case CURLE_COULDNT_RESOLVE_HOST: return "The server was not found. Check the Wi-Fi.";
+    case CURLE_OPERATION_TIMEDOUT: return "The server took too long to answer.";
+    default: return "Your account could not be opened.";
     }
 }
 
@@ -157,11 +158,16 @@ DecodeStats takeDecodeStats() {
     return {decodeMicros.exchange(0), decodeBytes.exchange(0)};
 }
 bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
+    struct Start { void *(*fn)(void *); void *arg; };
+    auto first=new Start{fn,arg};
     pthread_attr_t attr; pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr,stack);
     pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
-    pthread_t t; int r=pthread_create(&t,&attr,fn,arg);
-    pthread_attr_destroy(&attr); return r==0;
+    pthread_t t; int r=pthread_create(&t,&attr,[](void *p)->void*{
+        Start s=*static_cast<Start*>(p);delete static_cast<Start*>(p);
+        bell::calmFloats();return s.fn(s.arg);
+    },first);
+    pthread_attr_destroy(&attr); if(r)delete first; return r==0;
 }
 // Counts the times the Wi-Fi was joined: a connection kept from before is dead,
 // and nothing says so until it times out.
@@ -249,6 +255,24 @@ static int savedWifi(int (&ids)[10],int &last){
     }
     return count;
 }
+// Held while the Wi-Fi is being joined, by us or in the console's own window.
+static std::mutex joining;
+bool chooseWifi(const std::function<bool()> &window){
+    std::unique_lock<std::mutex> alone(joining,std::try_to_lock);if(!alone)return false;
+    if(network_up())sceNetApctlDisconnect();
+    for(int i=0;i<20&&network_up();i++)sceKernelDelayThread(100000);
+    bool shown=window();logWifi();
+    if(!network_up())return shown;
+    wifiFault=WifiProblem::None;networkJoined++;logJoined(nowMicros());
+    // The next start joins this one first.
+    SceNetApctlInfo mine{};netData saved{};
+    if(sceNetApctlGetInfo(PSP_NET_APCTL_INFO_PROFILE_NAME,&mine)>=0)for(int id=1;id<=10;id++)
+        if(!sceUtilityCheckNetParam(id)&&sceUtilityGetNetParam(id,PSP_NETPARAM_NAME,&saved)>=0&&!strncmp(saved.asString,mine.name,sizeof(mine.name))){
+            if(FILE *f=fopen(LastWifi,"wb")){fputc(id,f);fclose(f);}
+            break;
+        }
+    return true;
+}
 bool init_network(bool again) {
     static bool initialized=false;
     if(!initialized){
@@ -262,6 +286,7 @@ bool init_network(bool again) {
     sceNetInetInit(); sceNetResolverInit(); r=sceNetApctlInit(32*1024,priority);if(r<0)logLine("apctl init=%08x",r);sceNetApctlAddHandler(onWifi,nullptr);
     initialized=true;
     }
+    std::lock_guard<std::mutex> alone(joining);
     if(network_up()&&!again){wifiFault=WifiProblem::None;return true;}
     sceNetApctlDisconnect();
     for(int i=0;i<20&&network_up();i++)sceKernelDelayThread(100000);
@@ -405,7 +430,9 @@ void curl_apply_tls(void *handle) {
 static size_t writeBody(char *data,size_t size,size_t count,void *ctx) {
     auto &body=*static_cast<std::string*>(ctx); size_t n=size*count;
     if(n>2*1024*1024 || body.size()+n>2*1024*1024) return 0;
-    body.append(data,n); return n;
+    // curl is C: what is thrown here would end the program, not the request.
+    try { body.append(data,n); } catch(const std::exception &) { logLine("no memory for an answer of %u bytes",unsigned(body.size()+n)); return 0; }
+    return n;
 }
 // Each worker owns its easy handle; reset preserves TLS sessions and connections.
 struct HttpSession {

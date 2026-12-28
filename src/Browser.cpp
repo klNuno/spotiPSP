@@ -9,12 +9,35 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 
 static PbField field(const std::string &s){return {reinterpret_cast<const uint8_t*>(s.data()),s.size()};}
 static std::string stringField(PbField p,int n){
     std::string out;
     pbForEach(p,[&](int f,int wt,uint64_t,PbField b){if(f==n&&wt==2){out.assign(reinterpret_cast<const char*>(b.first),b.second);return false;}return true;});
     return out;
+}
+// Its name, and the addresses of its own picture, the small and the large one.
+static void describe(PbField attributes,CatalogItem &r){
+    bool hasName=false;std::string plain;
+    pbForEach(attributes,[&](int f,int wt,uint64_t,PbField b){
+        if(wt!=2)return;
+        if(f==1&&!hasName){r.name.assign(reinterpret_cast<const char*>(b.first),b.second);hasName=true;}
+        else if(f==3&&b.second==20){plain="https://i.scdn.co/image/";char hex[3];for(size_t i=0;i<20;i++){snprintf(hex,sizeof(hex),"%02x",b.first[i]);plain+=hex;}}
+        else if(f==13){
+            PbField u{nullptr,0},sz{nullptr,0};
+            pbForEach(b,[&](int pf,int pwt,uint64_t,PbField pb){
+                if(pf==1&&pwt==2&&!sz.first)sz=pb;
+                else if(pf==2&&pwt==2&&!u.first)u=pb;
+                return !sz.first||!u.first;
+            });
+            bool isSmall=sz.second==5&&memcmp(sz.first,"small",5)==0;
+            bool isXlarge=sz.second==6&&memcmp(sz.first,"xlarge",6)==0;
+            if(r.imageUrl.empty()||isSmall){if(u.first)r.imageUrl.assign(reinterpret_cast<const char*>(u.first),u.second);else r.imageUrl.clear();}
+            if(!isSmall&&!isXlarge){if(u.first)r.largeUrl.assign(reinterpret_cast<const char*>(u.first),u.second);else r.largeUrl.clear();}
+        }
+    });
+    if(r.imageUrl.empty())r.imageUrl=plain;
 }
 static CatalogItem item(std::string uri,std::string name,CatalogItem::Kind kind=CatalogItem::TRACK){CatalogItem i;i.uri=std::move(uri);i.name=std::move(name);i.kind=kind;return i;}
 static std::vector<Song> songsOf(const std::vector<std::string> &uris){
@@ -25,12 +48,13 @@ static std::vector<Song> songsOf(const std::vector<std::string> &uris){
 static std::vector<Song> songsOf(const std::vector<SongId> &ids){std::vector<Song> out(ids.size());for(size_t i=0;i<ids.size();i++)out[i].id=ids[i];return out;}
 static std::vector<SongId> idsOf(const std::vector<Song> &songs){std::vector<SongId> out(songs.size());for(size_t i=0;i<songs.size();i++)out[i]=songs[i].id;return out;}
 // The list as Spotify has it now, with the order it had here. Worker thread.
-static void keep(const std::string &file,const std::vector<Song> &songs){
+static TrackOrder keep(const std::string &file,const std::vector<Song> &songs){
     TrackOrder order;std::vector<Song> old;
     if(!ListStore::read(file,old,order)||old!=songs)ListStore::write(file,songs,order);
+    return order;
 }
 // Liked Songs come in pages of 200. Between two of them other requests pass.
-struct LikedPages { std::vector<Song> songs;std::string next;bool shown=false; };
+struct LikedPages { std::vector<Song> songs;std::string next;uint64_t began=0;bool shown=false; };
 
 Browser::Browser(Runtime &r):runtime(r){
     r.queueTaken=[this](std::vector<std::string> uris,int index){
@@ -69,22 +93,31 @@ bool Browser::reopenSearch(){
 }
 void Browser::loadSettings(){
     if(settingsLoaded)return;settingsLoaded=true;
-    FILE *f=fopen("browser-settings.json","rb");if(!f)return;
-    char buf[1024]={0};fread(buf,1,sizeof(buf)-1,f);fclose(f);
+    // The new file waits under its own name when the console goes off between the two.
+    FILE *f=fopen("browser-settings.json","rb");if(!f)f=fopen("browser-settings.tmp","rb");if(!f)return;
+    char buf[2048]={0};fread(buf,1,sizeof(buf)-1,f);fclose(f);
     auto json=cJSON_Parse(buf);auto mode=cJSON_GetObjectItem(json,"library_sort");
     if(cJSON_IsNumber(mode)&&mode->valueint>=0&&mode->valueint<int(LibrarySort::Count))
         librarySort=static_cast<LibrarySort>(mode->valueint);
     shuffled=cJSON_IsTrue(cJSON_GetObjectItem(json,"shuffle"));light=cJSON_IsTrue(cJSON_GetObjectItem(json,"light"));
     mode=cJSON_GetObjectItem(json,"repeat");
     if(cJSON_IsNumber(mode)&&mode->valueint>=RepeatOff&&mode->valueint<=RepeatTrack)repeat=mode->valueint;
-    cJSON *uri;cJSON_ArrayForEach(uri,cJSON_GetObjectItem(json,"recent"))if(cJSON_IsString(uri)&&recent.size()<RecentCount)recent.push_back(uri->valuestring);
+    auto when=cJSON_GetObjectItem(json,"recent_at");
+    cJSON *uri;cJSON_ArrayForEach(uri,cJSON_GetObjectItem(json,"recent"))if(cJSON_IsString(uri)&&recent.size()<RecentCount){
+        auto at=cJSON_GetArrayItem(when,int(recent.size()));recent.push_back({uri->valuestring,at?uint32_t(at->valuedouble):0});
+    }
+    mode=cJSON_GetObjectItem(json,"sleep_after");if(cJSON_IsNumber(mode)&&mode->valueint>=0&&mode->valueint<=60)idleMinutes=mode->valueint;
+    auto levels=cJSON_GetObjectItem(json,"equalizer");
+    for(int i=0;i<Equalizer::Bands;i++)if(auto level=cJSON_GetArrayItem(levels,i))tones[i]=int8_t(std::clamp(level->valueint,-Equalizer::Most,Equalizer::Most));
     cJSON_Delete(json);
 }
 void Browser::saveSettings(){
     FILE *f=fopen("browser-settings.tmp","wb");bool saved=false;
     if(f){
-        std::string played;for(auto &uri:recent)played+=(played.empty()?"\"":",\"")+uri+"\"";
-        bool written=fprintf(f,"{\"library_sort\":%d,\"shuffle\":%s,\"light\":%s,\"repeat\":%d,\"recent\":[%s]}\n",int(librarySort),shuffled?"true":"false",light?"true":"false",repeat,played.c_str())>0;
+        std::string played,at,levels;
+        for(auto &p:recent){played+=(played.empty()?"\"":",\"")+p.uri+"\"";at+=(at.empty()?"":",")+std::to_string(p.at);}
+        for(int level:tones)levels+=(levels.empty()?"":",")+std::to_string(level);
+        bool written=fprintf(f,"{\"library_sort\":%d,\"shuffle\":%s,\"light\":%s,\"repeat\":%d,\"sleep_after\":%d,\"equalizer\":[%s],\"recent\":[%s],\"recent_at\":[%s]}\n",int(librarySort),shuffled?"true":"false",light?"true":"false",repeat,idleMinutes,levels.c_str(),played.c_str(),at.c_str())>0;
         saved=fclose(f)==0&&written;
         if(saved){remove("browser-settings.json");saved=rename("browser-settings.tmp","browser-settings.json")==0;}
     }
@@ -106,7 +139,7 @@ void Browser::library(bool force){
     loadSettings();
     leave();title="Library";isLibrary=true;
     if(force){libraryRows.clear();libraryFetched=0;libraryVersion++;kept_.clear();}
-    else if(libraryRows.empty()&&ListStore::readLibrary(runtime.api.user(),libraryRows))libraryVersion++;
+    else if(libraryRows.empty()&&ListStore::readLibrary(runtime.api.user(),libraryRows)){ListStore::readLibrary(runtime.api.user(),homeRows,"home");libraryVersion++;}
     if(!libraryRows.empty())showLibrary();
     if(libraryFetched&&nowMicros()-libraryFetched<120000000ULL)return;
     // What the memory stick remembers stays on screen meanwhile.
@@ -128,36 +161,16 @@ void Browser::library(bool force){
                 }
                 if(uri.find("spotify:end-group:")==0){if(!folders.empty())folders.pop_back();continue;}
                 if(uri.find(SPOTIFY_PLAYLIST_HEADER)!=0)continue;
-                size_t m=meta.size()==entries.size()?j:pi++;std::string name;
-                std::string picture,large;int songs=0;
+                size_t m=meta.size()==entries.size()?j:pi++;auto row=item(uri,"",CatalogItem::PLAYLIST);
                 if(m<meta.size()){
                     bool hasSongs=false,hasAttrs=false;
                     pbForEach(meta[m],[&](int f,int wt,uint64_t v,PbField b){
-                        if(f==3&&wt==0&&!hasSongs){songs=int(v);hasSongs=true;}
-                        else if(f==2&&wt==2&&!hasAttrs){
-                            hasAttrs=true;bool hasName=false;
-                            pbForEach(b,[&](int af,int awt,uint64_t,PbField ab){
-                                if(af==1&&awt==2&&!hasName){name.assign(reinterpret_cast<const char*>(ab.first),ab.second);hasName=true;}
-                                else if(af==13&&awt==2){
-                                    // Sizes of the playlist's own picture, smallest first when named so.
-                                    PbField u{nullptr,0},sz{nullptr,0};
-                                    pbForEach(ab,[&](int pf,int pwt,uint64_t,PbField pb){
-                                        if(pf==1&&pwt==2&&!sz.first)sz=pb;
-                                        else if(pf==2&&pwt==2&&!u.first)u=pb;
-                                        return !sz.first||!u.first;
-                                    });
-                                    bool isSmall=sz.second==5&&memcmp(sz.first,"small",5)==0;
-                                    bool isXlarge=sz.second==6&&memcmp(sz.first,"xlarge",6)==0;
-                                    if(picture.empty()||isSmall){if(u.first)picture.assign(reinterpret_cast<const char*>(u.first),u.second);else picture.clear();}
-                                    if(!isSmall&&!isXlarge){if(u.first)large.assign(reinterpret_cast<const char*>(u.first),u.second);else large.clear();}
-                                }
-                            });
-                        }
+                        if(f==3&&wt==0&&!hasSongs){row.size=int(v);hasSongs=true;}
+                        else if(f==2&&wt==2&&!hasAttrs){hasAttrs=true;describe(b,row);}
                         return !hasSongs||!hasAttrs;
                     });
                 }
-                if(name.empty())name="Playlist "+std::to_string(list.size());
-                auto row=item(uri,name,CatalogItem::PLAYLIST);row.imageUrl=picture;row.largeUrl=large;row.size=songs;
+                if(row.name.empty())row.name="Playlist "+std::to_string(list.size());
                 for(auto &s:folders){if(!row.subtitle.empty())row.subtitle+=" / ";row.subtitle+=s;}
                 list.push_back(std::move(row));
             }
@@ -173,10 +186,66 @@ void Browser::library(bool force){
                 int before=selected;busy=false;showLibrary();moved+=chosen?selected-before:0;if(!chosen)selected=0;
             }else if(isLibrary){
                 if(busy){busy=false;rows.show(std::move(list));}
-                error="Spotify did not send your library. Reload it in Settings.";
+                error="Your library did not arrive. Reload it in Settings.";
             }
         });
     });
+}
+
+// What was played on the phone comes first here too, when it was the last.
+void Browser::loadHome(bool idle){
+    if(runtime.status<3||!libraryFetched||homeBusy||nowMicros()<homeNext||!spare(idle))return;
+    homeBusy=true;
+    runtime.net.post([this]{
+        auto res=runtime.api.get_recently_played();auto lists=parseRecentlyPlayed(res.body);
+        logLine("recently played HTTP=%ld lists=%u",res.status,unsigned(lists.size()));
+        runtime.net.deliver([this,lists=std::move(lists),ok=res.ok()]{
+            homeNext=nowMicros()+(ok?600:120)*1000000ULL;
+            auto now=mergePlayed(recent,lists,RecentCount);
+            if(!std::equal(now.begin(),now.end(),recent.begin(),recent.end(),[](const Played &a,const Played &b){return a.uri==b.uri;})){recent=std::move(now);libraryVersion++;saveSettings();}
+            nameHome();
+        });
+    });
+}
+static const CatalogItem *among(const std::vector<CatalogItem> &rows,const std::string &uri){
+    auto at=std::find_if(rows.begin(),rows.end(),[&](const CatalogItem &r){return r.uri==uri;});return at==rows.end()?nullptr:&*at;
+}
+// The names and the pictures of those the library does not have.
+void Browser::nameHome(){
+    std::vector<CatalogItem> wanted;
+    for(auto &p:recent)if(!among(libraryRows,p.uri)&&!among(homeRows,p.uri))
+        wanted.push_back(item(p.uri,"",p.uri.find(":album:")!=std::string::npos?CatalogItem::ALBUM:p.uri.find(":artist:")!=std::string::npos?CatalogItem::ARTIST:CatalogItem::PLAYLIST));
+    homeBusy=!wanted.empty();if(!homeBusy)return;
+    runtime.net.post([this,wanted=std::move(wanted)]()mutable{
+        for(auto kind:{CatalogItem::ALBUM,CatalogItem::ARTIST}){
+            std::vector<std::string> uris;for(auto &r:wanted)if(r.kind==kind)uris.push_back(r.uri);
+            if(uris.empty())continue;
+            auto entities=parseExtendedEntities(runtime.api.get_extended(uris,kind==CatalogItem::ALBUM?EXT_ALBUM_V4:EXT_ARTIST_V4).body);
+            for(auto &r:wanted){
+                AlbumMeta m;if(r.kind!=kind||!parseAlbumMeta(entities[r.uri],&m))continue;
+                r.name=m.name;r.imageUrl=m.coverUrl;r.subtitle=kind==CatalogItem::ARTIST?"Artist":m.artists.empty()?"":m.artists[0].name;
+            }
+        }
+        for(auto &r:wanted)if(r.kind==CatalogItem::PLAYLIST&&r.uri!=LIKED_SONGS_URI)
+            pbForEach(field(runtime.api.get_playlist(r.uri.substr(17)).body),[&](int f,int wt,uint64_t v,PbField b){
+                if(f==2&&wt==0)r.size=int(v);
+                if(f==3&&wt==2)::describe(b,r);
+                return f<3;
+            });
+        runtime.net.deliver([this,wanted=std::move(wanted)]()mutable{
+            homeBusy=false;bool any=false;
+            for(auto &r:wanted)if(!r.name.empty()&&!among(homeRows,r.uri)){homeRows.push_back(std::move(r));any=true;}
+            if(any){libraryVersion++;saveHome();}
+        });
+    });
+}
+void Browser::saveHome(){
+    homeRows.erase(std::remove_if(homeRows.begin(),homeRows.end(),[&](const CatalogItem &r){return std::none_of(recent.begin(),recent.end(),[&](const Played &p){return p.uri==r.uri;});}),homeRows.end());
+    runtime.net.post([this,rows=homeRows]{ListStore::writeLibrary(runtime.api.user(),rows,"home");});
+}
+void Browser::jobLost(){
+    titlesBusy=libraryBusy=likedBusy=homeBusy=false;liked_.reset();likedNext=homeNext=nowMicros()+60000000;nextTitles=nowMicros()+10000000;
+    if(busy){busy=false;error="Not enough memory for this list.";}
 }
 
 // ---- A list of songs
@@ -185,9 +254,8 @@ const Browser::Kept *Browser::kept(const std::string &uri){
     for(auto &k:kept_)if(k.uri==uri&&nowMicros()-k.at<120000000ULL)return &k;
     return nullptr;
 }
-void Browser::remember(const std::string &uri,std::vector<Song> songs){
-    TrackOrder with;for(auto k=kept_.begin();k!=kept_.end();++k)if(k->uri==uri){with=k->order;kept_.erase(k);break;}
-    if(uri==context)with=order;
+void Browser::remember(const std::string &uri,std::vector<Song> songs,TrackOrder with){
+    for(auto k=kept_.begin();k!=kept_.end();++k)if(k->uri==uri){kept_.erase(k);break;}
     size_t all=songs.size();for(auto &k:kept_)all+=k.songs.size();
     while(!kept_.empty()&&(kept_.size()>=4||all>12000)){all-=kept_.front().songs.size();kept_.pop_front();}
     kept_.push_back({uri,std::move(songs),with,nowMicros()});
@@ -227,14 +295,19 @@ void Browser::sortBy(TrackSort by){
     for(auto &k:kept_)if(k.uri==context)k.order=order;
 }
 void Browser::failed(){
-    if(rows.empty()){busy=false;error="Spotify did not send this list. Go back and open it again.";}
-    else error="Spotify did not answer. This is the list as you last saw it.";
+    if(rows.empty()){busy=false;error="This list did not arrive. Go back and open it again.";}
+    else error="No answer. This is the list as you last saw it.";
 }
-void Browser::readLiked(unsigned gen,std::shared_ptr<LikedPages> pages){
-    runtime.net.post([this,gen,pages]{
-        if(gen!=generation.load())return;
+// One page of Liked Songs. loadLikes() asks for the next one: whoever left the
+// list meanwhile does not wait behind it.
+void Browser::readLiked(){
+    if(!liked_){liked_=std::make_shared<LikedPages>();liked_->began=nowMicros();}
+    likedBusy=true;
+    runtime.net.post([this,pages=liked_]{
         auto res=runtime.api.get_liked_page(pages->next,200);logLine("liked page HTTP=%ld bytes=%u",res.status,unsigned(res.body.size()));
-        if(!res.ok()){runtime.net.deliver([this,gen]{if(gen==generation.load())failed();});return;}
+        if(!res.ok()){
+            runtime.net.deliver([this]{likedBusy=false;liked_.reset();likedNext=nowMicros()+60000000;if(context==LIKED_SONGS_URI)failed();});return;
+        }
         std::vector<Song> fresh;std::string token;
         pbForEach(field(res.body),[&](int f,int wt,uint64_t,PbField b){
             if(f==2&&wt==2&&token.empty())token=pbString(b);
@@ -247,21 +320,69 @@ void Browser::readLiked(unsigned gen,std::shared_ptr<LikedPages> pages){
             });
             if(song&&!removed)fresh.push_back(s);
         });
-        pages->songs.insert(pages->songs.end(),fresh.begin(),fresh.end());
-        bool more=!token.empty()&&token!=pages->next&&pages->songs.size()<Rows::Most;
-        if(!more&&pages->songs.size()>Rows::Most)pages->songs.resize(Rows::Most);
-        pages->next=std::move(token);
-        auto file=ListStore::fileOf(LIKED_SONGS_URI,runtime.api.user());
-        if(!more)keep(file,pages->songs);
-        runtime.net.deliver([this,gen,pages,more]{
-            if(gen!=generation.load())return;
-            // Nothing was on screen: the first songs are, the others join them.
-            if(!pages->shown||!more)refresh(pages->songs);
-            busy=false;if(more){readLiked(gen,pages);return;}
-            // An order chosen meanwhile had no file to go to.
-            remember(LIKED_SONGS_URI,rows.list());ListStore::setOrder(this->file,order);
+        runtime.net.deliver([this,pages,fresh=std::move(fresh),token=std::move(token)]()mutable{
+            likedBusy=false;auto &songs=pages->songs;songs.insert(songs.end(),fresh.begin(),fresh.end());
+            bool more=!token.empty()&&token!=pages->next&&songs.size()<Rows::Most,here=context==LIKED_SONGS_URI;
+            if(songs.size()>Rows::Most)songs.resize(Rows::Most);
+            pages->next=std::move(token);
+            if(more){
+                // Nothing was on screen: the first songs are, the others join them.
+                if(here&&!pages->shown){refresh(songs);busy=false;}
+                return;
+            }
+            likedRead=true;liked_.reset();likes.correct(songs,pages->began);likes.set(songs);
+            if(here){refresh(songs);busy=false;}
+            runtime.net.post([this,pages]{
+                auto order=keep(ListStore::fileOf(LIKED_SONGS_URI,runtime.api.user()),pages->songs);
+                runtime.net.deliver([this,pages,order]{
+                    // An order chosen meanwhile had no file to go to.
+                    bool here=context==LIKED_SONGS_URI;if(here)ListStore::setOrder(file,this->order);
+                    // A heart pressed since went to the file before this list did.
+                    if(likes.correct(pages->songs,pages->began))runtime.net.post([this,songs=pages->songs]{keep(ListStore::fileOf(LIKED_SONGS_URI,runtime.api.user()),songs);});
+                    remember(LIKED_SONGS_URI,std::move(pages->songs),here?this->order:order);
+                });
+            });
         });
     });
+}
+bool Browser::spare(bool idle){
+    return idle&&!busy&&!titlesBusy&&!libraryBusy&&(!runtime.audio||runtime.model.isPaused()||runtime.audio->buffered()>=128*1024);
+}
+void Browser::loadLikes(bool idle){
+    if(runtime.status<3)return;
+    if(!likedOnStick){
+        likedOnStick=true;
+        runtime.net.post([this]{
+            std::vector<Song> songs;TrackOrder order;bool ok=ListStore::read(ListStore::fileOf(LIKED_SONGS_URI,runtime.api.user()),songs,order);
+            runtime.net.deliver([this,ok,songs=std::move(songs)]{if(ok&&!likes.known())likes.set(songs);});
+        });
+    }
+    if(likedBusy||!libraryFetched)return;
+    if(liked_?context==LIKED_SONGS_URI||spare(idle):!likedRead&&nowMicros()>=likedNext&&spare(idle))readLiked();
+}
+void Browser::like(const std::string &uri){
+    SongId id;if(!songId(uri,id))return;
+    if(!likes.known()){if(tell)tell("Your Liked Songs are still on their way.");return;}
+    bool on=!likes.has(id);
+    if(likes.press(id,on,uint32_t(time(nullptr))))sendLike(id,on);
+    if(tell)tell(on?"Added to Liked Songs":"Removed from Liked Songs");
+}
+void Browser::sendLike(const SongId &id,bool on){
+    runtime.net.post([this,id,on,added=uint32_t(time(nullptr))]{
+        auto res=runtime.api.set_liked(songUri(id),on,added);logLine("like=%d HTTP=%ld",on,res.status);
+        if(res.ok()){
+            std::vector<Song> songs;TrackOrder order;auto file=ListStore::fileOf(LIKED_SONGS_URI,runtime.api.user());
+            if(ListStore::read(file,songs,order)){Likes::change(songs,id,on,added);ListStore::write(file,songs,order);}
+        }
+        runtime.net.deliver([this,id,on,added,ok=res.ok()]{
+            auto outcome=likes.answer(id,ok,nowMicros());
+            if(outcome==Likes::Again)sendLike(id,!on);
+            if(outcome==Likes::Failed&&tell)tell(on?"No answer: this song was not added.":"No answer: this song was not removed.");
+            if(!ok)return;
+            for(auto &k:kept_)if(k.uri==LIKED_SONGS_URI)Likes::change(k.songs,id,on,added);
+            if(context==LIKED_SONGS_URI&&!busy){auto songs=rows.list();Likes::change(songs,id,on,added);refresh(std::move(songs));}
+        });
+    },true);
 }
 void Browser::open(CatalogItem entry){
     if(entry.kind==CatalogItem::TRACK)return;
@@ -274,7 +395,12 @@ void Browser::open(CatalogItem entry){
         if(auto k=kept(context)){order=k->order;showSongs(k->songs);return;}
         if(ListStore::read(file,songs,order))showSongs(std::move(songs));
     }
-    if(context==LIKED_SONGS_URI){auto pages=std::make_shared<LikedPages>();pages->shown=!busy;readLiked(gen,pages);return;}
+    if(context==LIKED_SONGS_URI){
+        // Some of it may have been read already, for the hearts.
+        if(!liked_)readLiked();
+        liked_->shown=!busy;if(busy&&!liked_->songs.empty())showSongs(liked_->songs);
+        return;
+    }
     runtime.net.post([this,gen,entry,file=file]{
         if(gen!=generation.load())return;
         std::vector<Song> songs;std::vector<CatalogItem> list;bool ok=false;uint64_t began=nowMicros();size_t bytes=0;
@@ -309,7 +435,7 @@ void Browser::open(CatalogItem entry){
             if(gen!=generation.load())return;
             if(!ok){failed();return;}
             if(!list.empty()){busy=false;rows.show(std::move(list));return;}
-            remember(uri,songs);
+            remember(uri,songs,order);
             if(busy)showSongs(std::move(songs));else refresh(std::move(songs));
         });
     });
@@ -323,7 +449,7 @@ void Browser::openFrom(const std::string &uri,CatalogItem::Kind kind){
         else if(!m.artists.empty()){to.uri=m.artists[0].uri;to.name=m.artists[0].name;to.subtitle="Artist";}
         runtime.net.deliver([this,gen,to=std::move(to)]{
             if(gen!=generation.load())return;
-            if(to.uri.empty())error="Spotify did not answer. Try it again.";else open(to);
+            if(to.uri.empty())error="No answer. Try it again.";else open(to);
         });
     },true);
 }
@@ -351,7 +477,7 @@ void Browser::askTitles(std::vector<SongId> ids){
             titlesBusy=false;
             if(!ok){
                 cursor=0;nextTitles=nowMicros()+std::max<uint64_t>(rest,1000000ULL<<std::min(titleFailures,5u));
-                if(++titleFailures==2)error="Spotify did not send some of the titles. Trying again.";
+                if(++titleFailures==2)error="Some of the titles did not arrive. Trying again.";
                 return;
             }
             if(titleFailures>1)error.clear();
@@ -406,7 +532,7 @@ void Browser::search(std::string q,int kind){
         logLine("search HTTP=%ld kind=%d rows=%u",res.status,kind,unsigned(list.items.size()));
         runtime.net.deliver([this,gen,list=std::move(list),ok]()mutable{
             if(gen!=generation.load())return;
-            rows.show(std::move(list.items));total=list.total;busy=false;if(!ok)error="Spotify did not answer the search. Try it again.";
+            rows.show(std::move(list.items));total=list.total;busy=false;if(!ok)error="No answer to this search. Try it again.";
         });
     });
 }
@@ -492,14 +618,37 @@ void Browser::play(int row){
     sendQueue(Send::Now);
     if(!isQueue)rememberPlayed();                           // writes to the card: after the song is asked for
 }
+int Browser::firstToCome() const {
+    int at=playingIndex(),size=int(playingQueue.size());if(at<0)return size;
+    // At the end of a song the player already holds the next one, which stays next.
+    uint32_t end;return std::min(size,at+1+(at+1<size&&runtime.tail(end)?1:0));
+}
+int Browser::moveQueued(int from,int to){
+    if(!canMove(from))return -1;
+    to=std::clamp(to,firstToCome(),int(playingQueue.size())-1);if(to==from)return to;
+    auto q=playingQueue.begin();
+    if(from<to)std::rotate(q+from,q+from+1,q+to+1);else std::rotate(q+to,q+from,q+from+1);
+    // Among the songs added by hand, or out of them.
+    bool in=to>=addedFrom&&to<addedEnd;if(from<addedFrom)addedFrom--,addedEnd--;else if(from<addedEnd)addedEnd--;
+    if(to<addedFrom||(to==addedFrom&&!in))addedFrom++,addedEnd++;else if(in)addedEnd++;
+    rows.move(from,to);if(!shuffled)playingOrder=playingQueue;
+    return to;
+}
+void Browser::removeQueued(int row){
+    if(!canMove(row))return;
+    auto id=playingQueue[row];playingQueue.erase(playingQueue.begin()+row);rows.remove(row);
+    if(row<addedFrom)addedFrom--,addedEnd--;else if(row<addedEnd)addedEnd--;
+    auto at=std::find(playingOrder.begin(),playingOrder.end(),id);if(!shuffled)playingOrder=playingQueue;else if(at!=playingOrder.end())playingOrder.erase(at);
+    selected=std::min(row,int(rows.size())-1);countTitles();sendMoved();
+}
+void Browser::sendMoved(){int at=playingIndex();if(at<0)return;queueOffset=at;sendQueue(Send::Around);}
 void Browser::enqueue(const std::string &uri){
     SongId id;if(runtime.browsingOnly||!songId(uri,id))return;
     int at=playingIndex();
     if(at<0){
         playingQueue=playingOrder={id};playingContext.clear();playingTitle.clear();queueOffset=lastIndex=0;sendQueue(Send::Now);
     }else{
-        // At its end the player already holds the next one, which stays next.
-        uint32_t end;int size=int(playingQueue.size()),first=at+1+(at+1<size&&runtime.tail(end)?1:0);
+        int first=firstToCome();
         // Songs added one after another play in that order.
         if(first<addedFrom||first>addedEnd)addedFrom=addedEnd=first;
         auto before=std::find(playingOrder.begin(),playingOrder.end(),playingQueue[addedEnd-1]);
@@ -513,12 +662,13 @@ void Browser::enqueue(const std::string &uri){
 }
 // Home shows these first.
 void Browser::rememberPlayed(){
-    if(context!=LIKED_SONGS_URI&&context.find(SPOTIFY_PLAYLIST_HEADER)!=0)return;
-    if(!recent.empty()&&recent[0]==context)return;
-    if(!std::all_of(context.begin(),context.end(),[](unsigned char c){return isalnum(c)||c==':';}))return;
-    recent.erase(std::remove(recent.begin(),recent.end(),context),recent.end());recent.insert(recent.begin(),context);
-    if(recent.size()>RecentCount)recent.resize(RecentCount);
-    saveSettings();
+    if(context.empty()||!std::all_of(context.begin(),context.end(),[](unsigned char c){return isalnum(c)||c==':';}))return;
+    // First, even on a console whose clock is years behind.
+    uint32_t at=uint32_t(time(nullptr));if(!recent.empty())at=std::max(at,recent[0].at+1);
+    bool other=recent.empty()||recent[0].uri!=context;
+    recent=mergePlayed({{context,at}},recent,RecentCount);if(!other)return;
+    if(!among(libraryRows,context)&&!among(homeRows,context)&&!about.name.empty()){homeRows.push_back(about);saveHome();}
+    libraryVersion++;saveSettings();
 }
 void Browser::continueQueue(){
     queueOffset+=100;

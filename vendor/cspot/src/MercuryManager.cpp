@@ -1,5 +1,6 @@
 #include "TaskPriority.h"
 #include "MercuryManager.h"
+#include <algorithm>
 #include <stdexcept>
 #include "Logger.h"
 #ifdef SPOTIPSP_DEVKIT
@@ -224,7 +225,8 @@ void MercuryManager::reconnect()
             failures = 0;   // the Wi-Fi works: whatever fails now, joining it again would not help
             // A refusal is no link: taken for one, it was lost at once and asked
             // for again without a pause.
-            if (fresh->authenticate(this->lastAuthBlob).empty()) throw std::runtime_error("login refused");
+            if (fresh->authenticate(this->lastAuthBlob).empty()) { refusals++; throw std::runtime_error("login refused"); }
+            refusals = 0;
             fresh->shanConn->conn->timeoutHandler = [this]() {
                 return this->timeoutHandler();
             };
@@ -241,8 +243,9 @@ void MercuryManager::reconnect()
         }
         catch (...)
         {
-            CSPOT_LOG(info, "Reconnection failed, willl retry in %d secs", RECONNECTION_RETRY_MS / 1000);
-            usleep(RECONNECTION_RETRY_MS * 1000);
+            int wait = refused() ? RECONNECTION_REFUSED_MS : RECONNECTION_RETRY_MS;
+            CSPOT_LOG(info, "Reconnection failed, will retry in %d secs", wait / 1000);
+            for (; wait > 0 && isRunning; wait -= 100) usleep(std::min(wait, 100) * 1000);
         }
     }
     setTaskPriority(TaskPriority::Receive);

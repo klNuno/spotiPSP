@@ -57,7 +57,7 @@ void command(Runtime &runtime,Browser &browser,Ui &ui){
     else if(action=="localpause")runtime.command([](SpircController &p){p.setPause(true);});
     else if(action=="quality")runtime.quality(index);
     else if(action=="shot")logLine("capture=%d",Draw::capture("screen.ppm"));
-    else if(action=="here"&&!runtime.browsingOnly)runtime.net.post([&runtime]{runtime.connect.transfer(DEVICE_ID);},true);
+    else if(action=="here"&&!runtime.browsingOnly)runtime.net.post([&runtime]{runtime.connect.transfer(deviceId);},true);
     else if(action=="transfer"&&!runtime.browsingOnly)runtime.net.post([&runtime,value]{runtime.connect.transfer(value);},true);
     else if(action=="fake"){
         ConnectState s;s.valid=true;s.activeId="test-device";s.deviceName="Test phone";s.title="Remote playback";s.artist="Connect test";
@@ -90,7 +90,13 @@ void state(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
     yes("list_busy",browser.busy);yes("titles_busy",browser.titlesBusy);
     yes("is_library",browser.isLibrary);num("library_sort",int(browser.librarySort));
     num("track_sort",int(browser.orderShown()));yes("reversed",browser.order.reversed);yes("sorting",browser.sorting());num("titled",browser.titled);
+    auto heart=[&](const std::string &uri){SongId id;return songId(uri,id)&&browser.likes.has(id);};
+    num("liked",browser.likes.known()?int(browser.likes.size()):-1);yes("playing_liked",heart(runtime.playing().song.uri));str("said",ui.saying());
+    yes("selected_liked",browser.selected<int(browser.rows.size())&&heart(browser.rows[browser.selected].uri));
     num("section",ui.section());num("tile",ui.tileIndex());num("tiles",ui.tileCount());yes("menu_open",ui.menuOpen());num("menu",ui.menuIndex());yes("light",browser.light);
+    num("setting",ui.settingIndex());yes("tuning",ui.tuningOpen());num("band",ui.bandIndex());yes("carrying",ui.carrying());num("sleep_timer",ui.sleep.timer());num("sleep_after",browser.idleMinutes);
+    auto tones=cJSON_AddArrayToObject(root,"tones");for(int level:browser.tones)cJSON_AddItemToArray(tones,cJSON_CreateNumber(level));
+    auto home=cJSON_AddArrayToObject(root,"home");for(auto &name:ui.tileNames())cJSON_AddItemToArray(home,cJSON_CreateString(name.c_str()));
     num("choice",ui.choiceIndex());auto offered=cJSON_AddArrayToObject(root,"choices");for(auto &name:ui.choiceNames())cJSON_AddItemToArray(offered,cJSON_CreateString(name.c_str()));
     yes("lyrics_open",ui.lyricsOpen());num("lyrics_state",ui.lyrics.state());num("lyrics_line",ui.lyrics.line());num("lyrics_count",ui.lyrics.count());num("lyrics_chosen",ui.lyrics.chosen());
     yes("button",ui.onButton());yes("player_open",ui.playerOpen());yes("shuffle",browser.shuffled);num("repeat",browser.repeat);num("queue_size",browser.playingQueue.size());num("queue_at",browser.playingIndex());
@@ -206,7 +212,7 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
         // Its order is on the memory stick, as for a list Spotify sent.
         std::vector<Song> old;TrackOrder order;auto file=ListStore::fileOf(uri,runtime.api.user());
         if(!ListStore::read(file,old,order)&&!file.empty())ListStore::write(file,ids,{});
-        browser.context=uri;browser.order=order;browser.remember(uri,std::move(ids));browser.context.clear();browser.order={};
+        browser.remember(uri,std::move(ids),order);
     };
     cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"playlists")){
         int n=int(browser.libraryRows.size());char id[40];snprintf(id,sizeof(id),"spotify:playlist:000000000000000000p%03d",n);auto uri=n?std::string(id):std::string("spotify:collection:tracks");
@@ -214,6 +220,7 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
         std::vector<Song> ids;int from=number(j,"from"),size=number(j,"size");
         for(int i=0;i<size;i++)ids.push_back(all[(from+i)%all.size()]);
         r.size=size;
+        if(!n)browser.likes.set(ids);
         if(n<3)remember(uri,ids);browser.libraryRows.push_back(std::move(r));
     }
     if(what.find("day")!=std::string::npos){browser.loadSettings();browser.light=true;Theme::setDay(true);}

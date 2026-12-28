@@ -311,11 +311,20 @@ int main() {
     Server::change([] { Server::refusals = 3; Server::dead = true; });
     until([&] { return resubscribed == 6; }, "signed in after three refusals");
     check(joins == std::vector<bool>({false, false, false, false}), "a refused login came through the Wi-Fi: it is not left for that");
+    // Refused each time, as when the account was signed out everywhere: it is
+    // said, and asked for once in a while, not every five seconds for good.
+    Server::change([] { Server::refusals = 4; Server::dead = true; });
+    int before = logins();
+    until([&] { return logins() == before + 3; }, "three tries");
+    std::this_thread::sleep_for(std::chrono::milliseconds(RECONNECTION_RETRY_MS * 3 / 2));
+    check(logins() == before + 3 && manager->refused(), "after three refusals the next try waits longer");
+    until([&] { return resubscribed == 7; }, "signed in when the account is taken again");
+    check(!manager->refused() && logins() == before + 5, "and it is no longer refused");
     // No network: no access point is tried, and none is given up for it.
     int looks = 0;
     manager->networkUp = [&] { return ++looks > 2; };
     Server::change([] { Server::unreachable = 1; Server::dead = true; });
-    until([&] { return resubscribed == 7; }, "signed in once there is a network");
+    until([&] { return resubscribed == 8; }, "signed in once there is a network");
     check(looks == 4, "servers are left alone without a network");
     std::puts("PASS link: songs that cannot play are announced, other versions, keys rationed, kept, shared and lost, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
     std::fflush(stdout);

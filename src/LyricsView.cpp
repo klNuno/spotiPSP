@@ -74,7 +74,7 @@ void LyricsView::draw(int x,int y,int w,int h,float a){
     if(at!=Ready){
         if(at==Waiting){for(int i=0;i<3;i++)Draw::circle(x+4+i*9,y+h/2-4,3,Theme::alpha(White,a*(.35f+.65f*std::max(0.f,sinf(angle-i*.9f)))));return;}
         Draw::text(Font::Title,x-1,y+h/2-14,at==None?"No lyrics for this song":"The lyrics did not come",Theme::alpha(White,a),w);
-        Draw::text(Font::Body,x,y+h/2+10,at==None?"Spotify has none for it.":"Spotify did not answer. Trying again.",Theme::alpha(Soft,a),w);return;
+        Draw::text(Font::Body,x,y+h/2+10,at==None?"Some songs come without them.":"No answer. Trying again.",Theme::alpha(Soft,a),w);return;
     }
     if(width!=w)lay(w);
     Draw::clip(y,y+h);

@@ -9,7 +9,6 @@
 
 using namespace Theme;
 using namespace UiKit;
-namespace { enum Setting { Quality, Look, Here, Reload, Release, Hardware, SettingCount }; }
 
 // Inside a playlist, an album or an artist.
 bool Ui::nested() const {return at!=Settings&&!browser.context.empty();}
@@ -40,11 +39,54 @@ void Ui::ask(){
 void Ui::change(){
     if(setting==Quality)runtime.quality(runtime.bitrate==96?160:runtime.bitrate==160?320:96);
     else if(setting==Look){browser.light=!browser.light;setDay(browser.light);browser.saveSettings();}
-    else if(setting==Here){if(!runtime.browsingOnly&&now.elsewhere)runtime.net.post([this]{runtime.connect.transfer(DEVICE_ID);},true);}
+    else if(setting==Tones)tuning=true;
+    else if(setting==SleepTimer)openTimer();
+    else if(setting==Idle){
+        int next=0;for(int minutes:{5,10,30})if(minutes>browser.idleMinutes){next=minutes;break;}
+        sleep.idleMinutes=browser.idleMinutes=next;browser.saveSettings();
+    }
+    else if(setting==Network)network();
+    else if(setting==Here){if(!runtime.browsingOnly&&now.elsewhere)runtime.net.post([this]{runtime.connect.transfer(deviceId);},true);}
     else if(setting==Reload){at=Library;browser.library(true);}
     else if(setting==Release)update.ask();
     else if(hardwareTest){runtime.command([](SpircController &p){p.setPause(true);});hardwareTest();}
 }
+
+// The console's own list of networks. Where the program waits for one, it goes on.
+void Ui::network(){
+    if(wifi&&!wifi())say("The Wi-Fi is busy. Try again in a moment.");
+    else if(runtime.status==-1)runtime.login(LoginAction::Retry);
+}
+
+// ---- The equalizer: five bands under the thumb, heard at once
+
+void Ui::tones(unsigned pressed){
+    auto &t=browser.tones;auto before=t;
+    band=std::clamp(band+(pressed&PSP_CTRL_RIGHT?1:0)-(pressed&PSP_CTRL_LEFT?1:0),0,Equalizer::Bands-1);
+    t[band]=int8_t(std::clamp(t[band]+(pressed&PSP_CTRL_UP?1:0)-(pressed&PSP_CTRL_DOWN?1:0),-Equalizer::Most,Equalizer::Most));
+    if(pressed&PSP_CTRL_SQUARE){
+        // The one after this one; the first one after a curve of his own.
+        size_t at=0;constexpr size_t n=std::size(Equalizer::Presets);while(at<n&&Equalizer::Presets[at].levels!=t)at++;
+        t=Equalizer::Presets[at<n?(at+1)%n:0].levels;
+    }
+    if(t!=before&&runtime.audio)runtime.audio->equalize(t);
+    if(pressed&(PSP_CTRL_CROSS|PSP_CTRL_CIRCLE|PSP_CTRL_TRIANGLE)){tuning=false;browser.saveSettings();}
+}
+
+// ---- A song that moves in the queue
+
+void Ui::carry(unsigned pressed){
+    int by=(pressed&PSP_CTRL_DOWN?1:0)-(pressed&PSP_CTRL_UP?1:0);by*=repeats>70?8:repeats>30?3:1;
+    if(int whole=int(stickRows)){stickRows-=whole;by+=whole;}
+    if(by){
+        int to=browser.moveQueued(carried,carried+by);
+        // It started to play under the thumb: nothing moves any more.
+        if(to<0){putDown();return;}
+        if(to!=carried){carried=to;browser.selected=to;dropAt=nowMicros()+400000;}
+    }
+    if(pressed&(PSP_CTRL_CROSS|PSP_CTRL_CIRCLE|PSP_CTRL_TRIANGLE|PSP_CTRL_LEFT))putDown();
+}
+void Ui::putDown(){carried=-1;if(dropAt)browser.sendMoved();dropAt=0;}
 
 // ---- Choices over the page
 
@@ -53,7 +95,7 @@ std::vector<std::string> Ui::choiceNames() const {
 }
 // Nothing is sorted, nor asked for, before Cross.
 void Ui::openSort(){
-    sorting=true;choices.clear();
+    offer=Orders;choices.clear();
     if(!nested()){
         auto s=browser.librarySort;bool down=s==LibrarySort::Ascending,up=s==LibrarySort::Descending;
         choices={{"Custom order",int(LibrarySort::Spotify),0,s==LibrarySort::Spotify},
@@ -64,18 +106,34 @@ void Ui::openSort(){
     }
     choice=0;for(size_t i=0;i<choices.size();i++)if(choices[i].on)choice=int(i);
 }
+void Ui::openTimer(){
+    offer=Timer;choices.clear();int now=sleep.timer();
+    for(auto &c:{std::pair<const char*,int>{"Off",0},{"15 minutes",15},{"30 minutes",30},{"45 minutes",45},{"1 hour",60},{"End of song",Sleep::EndOfSong}})
+        choices.push_back({c.first,c.second,0,c.second==now});
+    choice=0;for(size_t i=0;i<choices.size();i++)if(choices[i].on)choice=int(i);
+}
 void Ui::openSong(const CatalogItem &r){
-    sorting=false;chosen=r;choice=0;choices.clear();
+    offer=Song;chosen=r;choice=0;choices.clear();
     auto add=[&](const char *name,int id,Draw::Icon icon){Choice c;c.name=name;c.id=id;c.icon=icon;choices.push_back(std::move(c));};
     // The queue of another device is its own.
-    if(!now.elsewhere)add("Add to queue",AddToQueue,Draw::Add);
+    bool queue=at==Queue&&!nested();
+    if(queue&&!now.elsewhere&&browser.canMove(browser.selected)){add("Move",Move,Draw::Order);add("Remove from queue",Remove,Draw::Minus);}
+    else if(!queue&&!now.elsewhere)add("Add to queue",AddToQueue,Draw::Add);
+    if(browser.likes.known()){SongId id;bool on=songId(r.uri,id)&&browser.likes.has(id);add(on?"Remove from Liked Songs":"Add to Liked Songs",Like,on?Draw::Heart:Draw::HeartLine);}
     if(!browser.isArtist)add("Go to artist",ToArtist,Draw::Person);
     if(browser.about.kind!=CatalogItem::ALBUM||!nested())add("Go to album",ToAlbum,Draw::Disc);
     add("Search",NewSearch,Draw::Search);
 }
 void Ui::choose(const Choice &c){
-    if(sorting){if(nested())browser.sortBy(TrackSort(c.id));else browser.sortLibraryBy(LibrarySort(c.id));return;}
+    if(offer==Orders){if(nested())browser.sortBy(TrackSort(c.id));else browser.sortLibraryBy(LibrarySort(c.id));return;}
+    if(offer==Timer){
+        sleep.set(c.id,nowMicros());
+        say(!c.id?"The sleep timer is off":c.id<0?"The music stops after this song":"The music stops in "+std::to_string(c.id)+" minutes");return;
+    }
     if(c.id==AddToQueue){browser.enqueue(chosen.uri);say("Added to your queue");}
+    else if(c.id==Like)browser.like(chosen.uri);
+    else if(c.id==Move){carried=browser.selected;dropAt=0;}
+    else if(c.id==Remove)browser.removeQueued(browser.selected);
     else if(c.id==ToArtist)browser.openFrom(chosen.uri,CatalogItem::ARTIST);
     else if(c.id==ToAlbum)browser.openFrom(chosen.uri,CatalogItem::ALBUM);
     else ask();
@@ -83,7 +141,7 @@ void Ui::choose(const Choice &c){
 void Ui::overlay(unsigned pressed){
     choice=std::clamp(choice+(pressed&PSP_CTRL_DOWN?1:0)-(pressed&PSP_CTRL_UP?1:0),0,int(choices.size())-1);
     if(pressed&PSP_CTRL_CROSS){auto c=choices[choice];closeChoices();choose(c);}
-    else if(pressed&(PSP_CTRL_CIRCLE|PSP_CTRL_LEFT|(sorting?PSP_CTRL_SQUARE:PSP_CTRL_TRIANGLE)))closeChoices();
+    else if(pressed&(PSP_CTRL_CIRCLE|PSP_CTRL_LEFT|(offer==Orders?PSP_CTRL_SQUARE:PSP_CTRL_TRIANGLE)))closeChoices();
 }
 
 // ---- Buttons
@@ -107,7 +165,12 @@ void Ui::transportKeys(unsigned pressed){
 void Ui::playerKeys(const Pad&,unsigned pressed){
     if(pressed&PSP_CTRL_CIRCLE){if(words)words=false;else player=false;return;}
     int by=(pressed&PSP_CTRL_DOWN?1:0)-(pressed&PSP_CTRL_UP?1:0);
-    if(!words){if(by&&!now.nothing()){words=true;lyrics.follow();}by=0;}
+    if(!words){
+        // One press, one heart: held, it would beat on and off.
+        if(by<0&&!repeats&&!now.nothing()){browser.like(now.song.uri);beat=1;}
+        if(by>0&&!now.nothing()){words=true;lyrics.follow();}
+        by=0;
+    }
     if(int whole=int(stickRows)){stickRows-=whole;by+=whole;}
     if(words&&by)lyrics.move(by);
     if(pressed&PSP_CTRL_CROSS){
@@ -131,10 +194,12 @@ void Ui::home(unsigned pressed){
     if(pressed&PSP_CTRL_RIGHT&&!(tile&1)&&tile+1<n)tile++;
     else if(pressed&PSP_CTRL_LEFT){if(tile&1)tile--;else menu=true;}
     chosenTile();
-    if(pressed&PSP_CTRL_CROSS&&tile<n){auto r=browser.libraryRows[tiles[tile]];browser.open(r);}
+    if(pressed&PSP_CTRL_CROSS&&tile<n){auto r=tiles[tile];browser.open(r);}
 }
 void Ui::lists(const Pad&,unsigned pressed){
     if(!choices.empty()){overlay(pressed);return;}
+    if(tuning){tones(pressed);return;}
+    if(carried>=0){carry(pressed);return;}
     if(menu){
         menuAt=std::clamp(menuAt+(pressed&PSP_CTRL_DOWN?1:0)-(pressed&PSP_CTRL_UP?1:0),0,Sections-1);
         if(pressed&(PSP_CTRL_CROSS|PSP_CTRL_CIRCLE|PSP_CTRL_RIGHT))menu=false;
@@ -193,16 +258,17 @@ bool Ui::step(const Pad &pad,float dt){
     bool flying=!player&&((pad.held&arrows&&repeats>8)||abs(pad.stick)>90);art.hold(flying);
     int status=runtime.status;bool moving=pressed!=0||push;
     if(status<0){
-        if(pressed&PSP_CTRL_SQUARE)runtime.login(LoginAction::Pair);
+        if(pressed&PSP_CTRL_SQUARE){if(status==-1)network();else runtime.login(LoginAction::Pair);}
         else if(pressed&PSP_CTRL_CROSS)runtime.login(LoginAction::Retry);
         else if(pressed&PSP_CTRL_CIRCLE)runtime.login(LoginAction::Saved);
     }else if(status==3&&moving){
         now=runtime.playing();
-        if(pressed&PSP_CTRL_SELECT){player=!player;menu=false;closeChoices();}
+        if(pressed&PSP_CTRL_SELECT){player=!player;menu=tuning=false;closeChoices();}
         else if(player)playerKeys(pad,pressed);
         else lists(pad,pressed);
         transportKeys(pressed);
     }
+    if(dropAt&&time>dropAt){dropAt=0;browser.sendMoved();}
     if(seekTo>=0){
         now=runtime.playing();
         if(now.song.uri!=seekFor){seekTo=-1;moving=true;}       // the next song started meanwhile
@@ -214,17 +280,18 @@ bool Ui::step(const Pad &pad,float dt){
         float to=on?1:0;if(v==to)return;
         v=to>v?std::min(1.f,v+dt/time):std::max(0.f,v-dt/time);moving=true;
     };
-    if(!choices.empty()){folding=choices;foldingAt=choice;foldingSort=sorting;}
-    glide(open,player,.34f);glide(wide,menu&&!player,.18f);glide(verse,words,.3f);glide(unfold,!choices.empty(),.16f);glide(pushed,false,.25f);
+    if(!choices.empty()){folding=choices;foldingAt=choice;folded=offer;}
+    glide(open,player,.34f);glide(wide,menu&&!player,.18f);glide(verse,words,.3f);glide(unfold,!choices.empty(),.16f);glide(tune,tuning,.18f);glide(pushed,false,.25f);glide(beat,false,.3f);
     if(player){
         now=runtime.playing();
         moving|=lyrics.step(dt,now.song,!now.nothing(),words);
     }
     findTiles();
     int n=entries(),picked=at==Settings?setting:browser.selected,start=head(),fixed=nested()?Fixed:start;
+    if(carried>=0&&(player||picked!=carried))putDown();
     int last=onHome()?0:std::max(0,start+n*Pitch+8-H);
     bool fresh=page!=browser.page||pageAt!=at;
-    if(fresh){page=browser.page;pageAt=at;rested=0;button=false;target=0;enter=0;browser.moved=0;}
+    if(fresh){page=browser.page;pageAt=at;rested=0;button=false;target=0;enter=0;browser.moved=0;carried=-1;}
     if(waited&&!browser.busy)enter=0;
     waited=browser.busy;
     glide(enter,true,.24f);glide(flight,flying&&n>40&&!onHome(),.2f);
@@ -245,7 +312,7 @@ bool Ui::step(const Pad &pad,float dt){
     // One message at a time, over the list.
     alert=true;char counted[64];
     const char *text=status==3&&!browser.rows.empty()?browser.error.c_str():"";
-    if(int trouble=status==3?runtime.trouble.load():0){alert=false;text=trouble==Runtime::NoWifi?"Wi-Fi lost. Joining it again.":"Spotify does not answer. Trying again.";}
+    if(int trouble=status==3?runtime.trouble.load():0){alert=false;text=trouble==Runtime::NoWifi?"Wi-Fi lost. Joining it again.":trouble==Runtime::Refused?"Signed out. Hold Square as spotiPSP starts.":"The server does not answer. Trying again.";}
     if(!*text&&browser.sorting()){
         alert=false;snprintf(counted,sizeof(counted),"Reading titles: %u of %u",unsigned(browser.titled),unsigned(browser.rows.size()));text=counted;
     }
@@ -265,18 +332,17 @@ bool Ui::step(const Pad &pad,float dt){
 }
 int Ui::head() const {return nested()?130:at==Search?(browser.isSearch?76:48):42;}
 int Ui::entries() const {return at==Settings?SettingCount:int(browser.rows.size());}
-void Ui::chosenTile(){tileUri=tile<int(tiles.size())?browser.libraryRows[tiles[tile]].uri:"";}
-// What was played last on this PSP comes first, then the library's own order.
+void Ui::chosenTile(){tileUri=tile<int(tiles.size())?tiles[tile].uri:"";}
+// What was played last comes first, then the library's own order.
 void Ui::findTiles(){
-    auto &all=browser.libraryRows;
-    const char *first=browser.recent.empty()?"":browser.recent[0].c_str();
-    if(browser.libraryVersion==tilesOf&&tilesFirst==first)return;
-    tilesOf=browser.libraryVersion;tilesFirst=first;tiles.clear();
-    for(auto &uri:browser.recent)for(size_t i=0;i<all.size();i++)if(all[i].uri==uri){tiles.push_back(int(i));break;}
-    for(size_t i=0;i<all.size()&&tiles.size()<8;i++)if(std::find(tiles.begin(),tiles.end(),int(i))==tiles.end())tiles.push_back(int(i));
-    if(tiles.size()>8)tiles.resize(8);
+    if(browser.libraryVersion==tilesOf)return;
+    tilesOf=browser.libraryVersion;tiles.clear();
+    auto here=[&](const std::string &uri){return std::any_of(tiles.begin(),tiles.end(),[&](const CatalogItem &t){return t.uri==uri;});};
+    for(auto &p:browser.recent)for(auto rows:{&browser.libraryRows,&browser.homeRows})for(auto &r:*rows)
+        if(r.uri==p.uri&&tiles.size()<8&&!here(r.uri))tiles.push_back(r);
+    for(auto &r:browser.libraryRows){if(tiles.size()>=8)break;if(!here(r.uri))tiles.push_back(r);}
     // The tiles moved: the choice follows its playlist, or Cross opens another one.
-    if(at==Home)for(size_t i=0;i<tiles.size();i++)if(all[tiles[i]].uri==tileUri)tile=int(i);
+    if(at==Home)for(size_t i=0;i<tiles.size();i++)if(tiles[i].uri==tileUri)tile=int(i);
     tile=std::clamp(tile,0,std::max(0,int(tiles.size())-1));chosenTile();
 }
 uint32_t Ui::pageColor() const {
@@ -285,7 +351,7 @@ uint32_t Ui::pageColor() const {
         auto c=art.thumbColor(browser.about.imageUrl);return c?c:Tint::Plain;
     }
     if(!onHome())return Tint::Plain;
-    uint32_t c=tile<int(tiles.size())?art.thumbColor(pictureOf(browser.libraryRows[tiles[tile]])):0;
+    uint32_t c=tile<int(tiles.size())?art.thumbColor(pictureOf(tiles[tile])):0;
     return c?c:Tint::Plain;
 }
 // By day a page takes a pale shade of its cover: the text on it is black.

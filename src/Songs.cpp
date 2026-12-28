@@ -192,6 +192,14 @@ size_t Rows::rowOf(size_t source) const {
     if(!titles_)return source;
     auto at=std::find(order_.begin(),order_.end(),uint16_t(source));return at==order_.end()?0:size_t(at-order_.begin());
 }
+void Rows::move(size_t from,size_t to){
+    if(from<to)std::rotate(songs_.begin()+from,songs_.begin()+from+1,songs_.begin()+to+1);
+    else std::rotate(songs_.begin()+to,songs_.begin()+from,songs_.begin()+from+1);
+    for(auto &s:seen_)s.row=~0u;
+}
+void Rows::remove(size_t row){
+    songs_.erase(songs_.begin()+row);order_.pop_back();for(auto &s:seen_)s.row=~0u;
+}
 const CatalogItem &Rows::operator[](size_t row) const {
     if(!titles_)return items_[row];
     auto &s=seen_[row%seen_.size()];
@@ -202,7 +210,7 @@ const CatalogItem &Rows::operator[](size_t row) const {
         r.metadataReady=true;r.metadataUnavailable=t->flags&TitleHead::Gone;
         r.name.assign(t->text(),t->name);r.subtitle.assign(t->text()+t->name,t->artist);r.album.name.assign(t->text()+t->name+t->artist,t->album);
         r.imageUrl=coverOf(*t);r.durationMs=t->ms;
-        if(r.metadataUnavailable)r.name="No longer on Spotify";
+        if(r.metadataUnavailable)r.name="No longer available";
     }
     return r;
 }

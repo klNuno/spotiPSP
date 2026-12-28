@@ -89,6 +89,9 @@ public:
     const Song &song(size_t row) const {return songs_[order_[row]];}
     size_t source(size_t row) const {return titles_?order_[row]:row;}
     size_t rowOf(size_t source) const;
+    // In a list shown in its own order.
+    void move(size_t from,size_t to);
+    void remove(size_t row);
     const std::vector<Song> &list() const {return songs_;}
     const TitleHead *title(size_t row) const {return titles_?titles_->find(song(row).id):nullptr;}
     // The songs from the first row on, for the player: those of the list, or the
