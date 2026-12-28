@@ -1,5 +1,6 @@
 #pragma once
 #include <AudioSink.h>
+#include "Equalizer.h"
 #include <array>
 #include <atomic>
 #include <mutex>
@@ -33,6 +34,7 @@ private:
     std::atomic<bool> ending{false};
     std::atomic<unsigned> soundedIn{~0u};       // the generation of the last block with music
     bool cut=false;                             // sound was taken out: fade before the rest
+    Equalizer tones;bool retuned=false;         // for the next block
     // Filling three seconds takes the CPU about half a second at 320 kbit/s.
     // With Comfort buffered the decoder yields to the interface; under Low it
     // passes in front again. The output thread decides, since a decoder that
@@ -52,6 +54,8 @@ public:
     void volumeChanged(uint16_t) override;
     void songStarts(int level) override;
     void setPaused(bool);
+    // Heard from the next block on, without a click.
+    void equalize(const Equalizer::Levels&);
     void flush();
     // Drops what is buffered before this position and keeps what follows.
     void dropUntil(uint32_t mark);

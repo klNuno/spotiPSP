@@ -79,6 +79,7 @@ class Spotify(http.server.ThreadingHTTPServer):
         super().__init__(('127.0.0.1', 0), Handler)
         self.liked, self.lists = list(range(liked)), {'one': list(range(1000, 1000 + short)), 'two': list(range(2000, 2400))}
         self.asked, self.lose, self.slow = Counter(), [], 0
+        self.recent = None                                      # (address, milliseconds)
         self.written, self.refuse, self.stale = [], 0, None     # stale: the liked songs as a list asked for just after still has them
 
     def handle_error(self, *_):
@@ -103,6 +104,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             items = [(3, pb((1, u))) for u in ids]
             meta = [(4, pb((2, pb((1, f'List {n}'))), (3, len(songs)))) for n, songs in s.lists.items()]
             return self.answer(pb((5, pb(*items, *meta))))
+        if '/recently-played' in path and s.recent:
+            return self.answer(json.dumps({'playContexts': [{'uri': u, 'lastPlayedTime': t, 'lastPlayedTrackUri': song(1)} for u, t in s.recent]}).encode())
+        if '/playlist/v2/playlist/08' in path:
+            return self.answer(pb((2, 4), (3, pb((1, 'Mix of the week'), (3, bytes.fromhex('ab67706c0000da84') + bytes(11) + bytes([4])))), (5, pb(*[(3, pb((1, song(n)))) for n in range(3000, 3004)]))))
         if m := re.search(r'/playlist/v2/playlist/(\w+)', path):
             time.sleep(s.slow)
             songs = list(s.lists.values())[ALPHABET.index(m[1][-1])]
@@ -141,6 +146,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 s.lose.pop()
                 return self.answer(b'', 503)
             entities = []
+            for uri in re.findall(rb'spotify:(?:album|artist):\w{22}', body):
+                n, album = int(uri[-2:]), b':album:' in uri
+                cover = (17, pb((1, pb((1, bytes.fromhex('ab67616d00001e02') + bytes(11) + bytes([n])), (2, 0)))))
+                fields = [(2, f'Album {n}'), (3, pb((1, gid(n)), (2, 'Ivo Lind'))), (4, 1), *[(11, pb((3, pb((1, gid(7 * 62 ** 20 + i)))))) for i in range(3)]] if album else [(2, f'Artist {n}'), (3, 50)]
+                entities.append((3, pb((2, uri), (3, pb((2, pb(*fields, cover)))))))
             for uri in wanted:
                 n = number(uri.decode())
                 picture = bytes.fromhex('ab67616d00001e02') + bytes(11) + bytes([n % 30])
@@ -396,7 +406,157 @@ def likes():
         end(child)
 
 
-PARTS = {'kept': kept, 'lost': lost, 'queue': queue, 'likes': likes}
+def moves():
+    """Songs of the queue that change places, or leave it."""
+    from check_ui import capture, command, go, press, state, wait_for
+    spotify = Spotify(short=30)
+    threading.Thread(target=spotify.serve_forever, daemon=True).start()
+    child = begin(spotify)
+
+    def order():
+        return [number(u) - 1000 for u in state()['queue']][:9]
+
+    def menu(what):
+        s = press('triangle', lambda s: s['choices'])
+        while s['choices'][s['choice']] != what:
+            s = press('down')
+        return press('cross', lambda s: not s['choices'])
+
+    try:
+        wait_for(lambda s: s['tiles'] == 3, 15)
+        press('right')
+        press('cross', lambda s: s['page'] == 'List one')
+        wait_for(lambda s: s['titled'] == 30, 10)
+        press('cross')
+        command('song', value=song(1001).rsplit(':', 1)[1])
+        s = go('queue')
+        check(s['selected'] == 1 and order() == list(range(9)), f'the queue as the list has it ({order()})')
+        s = press('triangle', lambda s: s['choices'])
+        check('Move' not in s['choices'] and 'Add to queue' not in s['choices'], 'the song that plays stays where it is')
+        press('circle', lambda s: not s['choices'])
+        for _ in range(4):
+            press('down')
+        menu('Move')
+        capture('queue-move')
+        s = press('up')
+        check(s['carrying'] and s['selected'] == 4 and order() == [0, 1, 2, 3, 5, 4, 6, 7, 8], f'it goes up one place ({order()})')
+        for _ in range(6):
+            s = press('up')
+        check(s['selected'] == 2 and order() == [0, 1, 5, 2, 3, 4, 6, 7, 8], f'and no higher than the next one ({order()})')
+        s = press('cross', lambda s: not s['carrying'])
+        check(s['queue'] == s['queue'] and s['items'][2]['uri'] == song(1005) and s['selected_uri'] == song(1005), 'the page shows the same order, on the same song')
+        menu('Remove from queue')
+        s = state()
+        check(order() == [0, 1, 2, 3, 4, 6, 7, 8, 9] and s['queue_size'] == s['rows'] == 29, f'a song out of the queue ({order()})')
+        # Added by hand, then moved: the next one added follows the first.
+        go('library')
+        press('down')
+        press('cross', lambda s: s['page'] == 'List one')
+        for _ in range(20):
+            press('down')
+        for _ in range(2):
+            menu('Add to queue')
+            press('down')
+        check(order() == [0, 1, 20, 21, 2, 3, 4, 6, 7], f'two songs added ({order()})')
+        go('queue')
+        press('down')
+        press('down')
+        menu('Move')
+        press('down')
+        press('down')
+        press('cross', lambda s: not s['carrying'])
+        check(order() == [0, 1, 20, 2, 3, 21, 4, 6, 7], f'the second one goes further ({order()})')
+        go('library')
+        press('cross', lambda s: s['page'] == 'List one')
+        for _ in range(25):
+            press('down')
+        menu('Add to queue')
+        check(order() == [0, 1, 20, 25, 2, 3, 21, 4, 6], f'a third one comes after the first ({order()})')
+        # The song plays while it is held: it can not move any more.
+        go('queue')
+        press('down')
+        menu('Move')
+        command('song', value=song(1020).rsplit(':', 1)[1])
+        s = press('down')
+        check(not s['carrying'] and order() == [0, 1, 20, 25, 2, 3, 21, 4, 6], f'a song that starts to play under the thumb stays ({order()})')
+        press('square', lambda s: s['shuffle'])
+        press('square', lambda s: not s['shuffle'])
+        check(order() == [0, 1, 20, 25, 2, 3, 21, 4, 6], f'shuffle and back: the order he made ({order()})')
+    finally:
+        end(child)
+
+
+def home():
+    """What was played on another device, first on Home, with what the library does not have."""
+    from check_ui import capture, press, state, wait_for
+    spotify = Spotify()
+    now = int(time.time()) * 1000
+    spotify.recent = [('spotify:album:' + base62(5), now), (f'spotify:playlist:{base62(9 * 62 ** 20 + 1)}', now - 1000), ('spotify:artist:' + base62(6), now - 2000),
+                      (f'spotify:playlist:{base62(8 * 62 ** 20)}', now - 3000), ('spotify:show:' + base62(7), now - 4000), ('spotify:user:demo:collection', now - 5000)]
+    threading.Thread(target=spotify.serve_forever, daemon=True).start()
+    child = begin(spotify)
+    want = ['Album 5', 'List two', 'Artist 6', 'Mix of the week', 'Liked Songs', 'List one']
+    try:
+        s = wait_for(lambda s: s['tiles'] == 6, 25)
+        check(s['home'] == want, f"played last, here or elsewhere ({s['home']})")
+        time.sleep(1.5)
+        capture('home-recent')
+        # The choice stayed on the list it was on: the tiles moved, not the thumb.
+        check(s['home'][s['tile']] == 'Liked Songs', f"the choice follows its list (tile {s['tile']})")
+        press('up')
+        press('up')
+        s = press('cross', lambda s: s['page'] == 'Album 5')
+        check(s['page'] == 'Album 5' and s['rows'] == 3, 'an album opens from Home')
+        press('circle', lambda s: s['is_library'])
+        press('down')
+        press('right')
+        s = press('cross', lambda s: s['page'] == 'Mix of the week')
+        check(s['rows'] == 4, f"so does a playlist of somebody else ({s['rows']} songs)")
+        press('cross')
+        s = press('circle', lambda s: s['is_library'])
+        want.insert(0, want.pop(3))
+        check(s['home'] == want, f"played here, it is the first ({s['home']})")
+    finally:
+        end(child)
+    # The next start, before anything answers.
+    spotify.slow = 3
+    child = begin(spotify)
+    try:
+        s = wait_for(lambda s: s['tiles'] == 6, 10)
+        check(s['home'] == want, 'the next start shows them from the memory stick')
+    finally:
+        end(child)
+
+
+def network():
+    """Another Wi-Fi chosen from Settings, in the console's own window."""
+    from check_ui import APP, command, go, press, setting, state, wait_for
+    spotify = Spotify()
+    threading.Thread(target=spotify.serve_forever, daemon=True).start()
+    child = begin(spotify)
+    log = APP / 'spotipsp.log'
+    try:
+        wait_for(lambda s: s['tiles'] == 3, 15)
+        go('settings')
+        setting(6)
+        joined = log.read_text().count('network connected')
+        frames = state()['frames_built']
+        command('button', index=psp.BUTTONS['cross'])
+        time.sleep(.3)
+        command('button', index=0)
+        s = wait_for(lambda s: log.read_text().count('network connected') > joined, 25)
+        text = log.read_text()
+        check('wifi window result=00000000 up=1' in text, 'the window ends connected')
+        check((APP / 'wifi.last').exists(), 'the next start joins this network first')
+        press('circle')
+        go('library')
+        press('cross', lambda s: s['rows'] and not s['is_library'])
+        check(not state()['error'], 'lists open through the new network')
+    finally:
+        end(child)
+
+
+PARTS = {'kept': kept, 'lost': lost, 'queue': queue, 'likes': likes, 'moves': moves, 'home': home, 'network': network}
 
 
 def main():
@@ -415,7 +575,7 @@ def main():
         print(r.stdout, r.stderr[-1500:], sep='', end='')
     if any(r.returncode for r in results):
         raise SystemExit('FAIL library')
-    print('PASS library: long lists kept with their order, lost requests, emptied lists, covers once, songs added by hand, hearts')
+    print('PASS library: long lists kept with their order, lost requests, emptied lists, covers once, songs added by hand, moved and removed, hearts, what was played elsewhere')
 
 
 if __name__ == '__main__':

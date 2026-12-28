@@ -18,6 +18,9 @@ jobs:
         run: |
           sh tests/songs.sh
           sh tests/lyrics.sh
+          sh tests/catalog.sh
+      - name: Check the equalizer, the sleep timer and the buttons
+        run: sh tests/comfort.sh
       - name: Check PCM recovery after starvation
         run: |
           sh tests/psp_audio.sh

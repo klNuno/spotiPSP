@@ -1,6 +1,8 @@
 #pragma once
 #include <curl/curl.h>
 #include <string>
+// 64 at most, from the pool the connections draw their keys from.
+bool randomBytes(unsigned char *out,size_t n);
 class WebSocket {
     CURL *curl=nullptr;
     std::string input,fragment;

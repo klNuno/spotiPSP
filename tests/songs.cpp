@@ -16,7 +16,19 @@ static void title(std::string &out,int n,const char *name,const char *artist,con
 }
 static std::string order(const std::vector<Song> &songs,const Titles &t,TrackOrder o){std::string s;for(auto i:sortSongs(songs,t,o))s+=char('a'+i);return s;}
 
+// A song that changes place in a list, or leaves it.
+static void moves(){
+    Titles titles;Rows rows;std::vector<Song> list;for(int i=0;i<40;i++)list.push_back(song(i));
+    rows.show(list,titles,{});auto at=[&](int row){for(int i=0;i<40;i++)if(rows[row].uri==uriOf(i))return i;return -1;};
+    for(int i=0;i<40;i++)assert(at(i)==i);
+    rows.move(3,7);assert(at(3)==4&&at(6)==7&&at(7)==3&&at(8)==8);
+    rows.move(7,3);for(int i=0;i<40;i++)assert(at(i)==i);
+    rows.move(39,0);assert(at(0)==39&&at(39)==38);rows.move(0,39);
+    rows.remove(39);rows.remove(5);assert(rows.size()==38&&at(5)==6&&at(37)==38&&rows.ids().size()==38);
+}
+
 int main(){
+    moves();
     // Addresses, there and back, and what is not a song.
     SongId id;
     for(auto s:{"spotify:track:7N3PAbqfTjSEU1edb2tY8j","spotify:track:0000000000000000000001","spotify:track:4uLU6hMCjMI75M1A2tKUQC"}){assert(songId(s,id));assert(songUri(id)==s);}

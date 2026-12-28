@@ -20,7 +20,7 @@ struct cJSON;
 class ConnectWatch {
  public:
     explicit ConnectWatch(API *api) : api_(api) {}
-    void start();
+    void start(const std::string &me);
     ConnectState snapshot() const;
     // Music starts on this PSP: it has the sound, whatever Spotify still says.
     void claim();
@@ -50,7 +50,7 @@ class ConnectWatch {
     API *api_;
     std::atomic<bool> started_{false};
     mutable std::mutex mutex_;
-    mutable ConnectView view_{DEVICE_ID};
+    mutable ConnectView view_{""};
     std::vector<std::string> hosts_;   // dealers left to try
     std::string status_ = "idle";
     std::string connectionId_;

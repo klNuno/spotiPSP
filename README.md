@@ -1,6 +1,6 @@
 # spotiPSP
 
-A Spotify player for the PSP. Your playlists, your liked songs, search, synced lyrics and 320 kbit/s, on the console itself: no phone and no computer once you are signed in.
+Your Spotify Premium account on a PSP. Your playlists, your liked songs, search, synced lyrics and 320 kbit/s, on the console itself: no phone and no computer once you are signed in.
 
 <img src="docs/demo.webp" width="720" alt="A tour: Home, a playlist, its order, a song's menu, the library, the player, the lyrics, the light colours">
 
@@ -11,8 +11,8 @@ The pictures come from the program running in PPSSPP, with invented songs.
 ## What you need
 
 - A PSP with custom firmware. ARK is the one it is tested with.
-- Spotify Premium.
-- A 2.4 GHz Wi-Fi. WPA2 needs a firmware that supports it: ARK does, 6.61 PRO needs [wpa2psp](https://github.com/Kethen/wpa2psp).
+- A Premium account. Spotify refuses its songs to some of them in this kind of player, for a reason [not found yet](https://github.com/librespot-org/librespot/issues/1649): spotiPSP then says so.
+- A 2.4 GHz Wi-Fi, open, WEP, WPA or WPA2. No PSP can do WPA3 alone: choose WPA2/WPA3 on the router. WPA2 needs a firmware that supports it: ARK does, 6.61 PRO needs [wpa2psp](https://github.com/Kethen/wpa2psp).
 
 | Console | |
 | --- | --- |
@@ -26,9 +26,8 @@ PPSSPP does not show how fast a real PSP is. The [hardware test](#hardware-test)
 ## Install
 
 1. Copy the `spotiPSP` folder to `PSP/GAME/` on the memory stick.
-2. Set up your Wi-Fi in the PSP's own Network Settings, in Infrastructure Mode.
-3. Start spotiPSP from the Game menu.
-4. On a phone on the same Wi-Fi, play a song in Spotify, open its list of devices and choose `spotiPSP`.
+2. Start spotiPSP from the Game menu. If the PSP knows no Wi-Fi yet, Square opens its own window to add one.
+3. On a phone on the same Wi-Fi, play a song, open the list of devices and choose `spotiPSP`.
 
 The account is saved: this is done once. For another account, hold Square while spotiPSP starts.
 
@@ -37,28 +36,31 @@ The account is saved: this is done once. For another account, hold Square while 
 | | |
 | --- | --- |
 | ![Home](docs/home.png) | ![The full player](docs/player.png) |
-| **Home.** Your playlists, those last played on this PSP first. | **Player.** Select raises it from anywhere. |
+| **Home.** What you played last, on the PSP or elsewhere, then your playlists. | **Player.** Select raises it from anywhere. Up likes the song. |
 | ![Lyrics](docs/lyrics.png) | ![A playlist](docs/playlist.png) |
 | **Lyrics.** Down in the player. They follow the song; choose a line and Cross plays from there. | **Playlists.** At once from the memory stick, then brought up to date. |
 | ![The orders of a playlist](docs/sort.png) | ![The menu](docs/menu.png) |
 | **Order.** Recently added, title, artist or album, both ways. Each playlist keeps its own. | **Menu.** Left, from any page, without leaving it. |
 | ![What can be done with a song](docs/song.png) | ![The light colours](docs/light.png) |
-| **A song.** Triangle: add it to the queue, go to its artist or its album. | **Dark or light.** In Settings. |
+| **A song.** Triangle: like it, add it to the queue, go to its artist or its album. | **Dark or light.** In Settings. |
+| ![The equalizer](docs/equalizer.png) | ![A search](docs/search.png) |
+| **Equalizer.** Five bands, or a curve ready made. | **Search.** Songs, artists, albums and playlists, with the PSP's keyboard. |
 
 - 320, 160 or 96 kbit/s.
-- A queue with shuffle, repeat list and repeat song.
-- Search for songs, artists, albums and playlists.
-- Spotify Connect: see and drive what plays on another device, or bring it to the PSP.
+- Liked Songs: add one or take it out, from the player or from any list.
+- A queue with shuffle, repeat list and repeat song. Triangle moves a song in it, or removes it.
+- A sleep timer, by minutes or at the end of the song. The console also goes to sleep when nothing plays: after 10 minutes, or what you choose.
+- See and drive what plays on another device, or bring it to the PSP.
 - Japanese and Korean titles, with the PSP's own fonts.
 - Joins the Wi-Fi again when it drops, and goes on with the song.
-- Pauses when the headphones come out or the console goes to sleep.
+- Pauses when the headphones come out or the console goes to sleep. The remote of the PSP headphones works.
 - Settings says when a newer version is out.
 
 ## Buttons
 
 | Button | In the lists | In the player |
 | --- | --- | --- |
-| Up, Down, stick | Choose. Hold to go faster | Lyrics, then their lines |
+| Up, Down, stick | Choose. Hold to go faster | Up likes the song. Down: lyrics, then their lines |
 | Left | The menu | Back 10 seconds |
 | Right | What can be done with the song | Forward 10 seconds |
 | Cross | Open, play | Play or pause, or play from the chosen line |
@@ -69,10 +71,13 @@ The account is saved: this is done once. For another account, hold Square while 
 | Start | Play or pause | Play or pause |
 | L, R | Start of the song then the one before, next song | The same |
 
+On a console where Circle confirms, as in Japan, Circle and Cross change places here too.
+
 ## When something goes wrong
 
 - Songs stop: turn off WLAN Power Save in the PSP's Power Save Settings, and move closer to the router.
 - The phone does not list `spotiPSP`: a guest network hides devices from each other. Use the main one.
+- "No songs for this account": it is not Premium, or it is one of those Spotify refuses here. Another program built on librespot would get the same answer.
 - "The date is wrong": set the PSP's clock. Secure connections depend on it.
 - Anything else: `spotipsp.log`, beside the program, tells what happened. It never holds your account. The one of the start before is `spotipsp.previous.log`.
 
@@ -121,14 +126,14 @@ pip install -r tools/requirements.txt
 sh tools/build.sh dev                   # adds the command files these use
 python3 tools/demo.py build/demo        # an invented library
 python3 tools/check_ui.py               # menu, orders, lyrics, player, queue, a PSP-1000's memory
-python3 tools/check_library.py          # long lists and lost requests, from an invented Spotify
+python3 tools/check_library.py          # long lists and lost requests, from an invented server
 python3 tools/check_recovery.py         # what changes under the interface
 python3 tools/check_tls.py              # certificates, connections, the Wi-Fi joined again
 python3 tools/check_release.py          # the package, and its hardware test
 python3 tools/tour.py                   # the film and the pictures of this page
 ```
 
-`sh tools/cycles/run.sh build/audio` runs the decoder in a small model of the PSP's processor and prints the share of 333 MHz each bit rate needs.
+`sh tools/cycles/run.sh build/audio` runs the decoder in a small model of the PSP's processor and prints the share of 333 MHz each bit rate needs, and the equalizer.
 
 With a signed-in account, and taking over its playback: `tools/login.py --import`, `tools/emulator.py run build/dev/EBOOT.PBP`, then `check_playback.py`, `check_key_failure.py`, `check_chunk_loss.py` or `soak.py`. `check_sign_in.py` and `check_account_api.py` start the emulator themselves.
 
@@ -140,4 +145,4 @@ An empty `network-only.flag` beside `EBOOT.PBP` keeps the program to browsing.
 
 The player is a port of [cspot](https://github.com/feelfreelinux/cspot), by way of [Spotivita](https://github.com/klNuno/spotivita). GPL-3.0-or-later: see [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md).
 
-Not affiliated with Spotify or Sony. Spotify's internal addresses can change, and stop it from working.
+Not affiliated with Spotify or Sony. The addresses it uses are not public: they can change, and stop it from working.

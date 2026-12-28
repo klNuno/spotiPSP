@@ -37,6 +37,7 @@ class ConnectView {
 public:
     static constexpr uint64_t Claim=6000000,Silence=20000000;
     explicit ConnectView(std::string own):own(std::move(own)){}
+    void mine(const std::string &id){own=id;}
     // Music starts here. What names another device was sent before, unless it lasts.
     void claim(uint64_t now){
         if(frozen||state.activeId==own)return;

@@ -7,13 +7,13 @@
 #include <cstdlib>
 #include <algorithm>
 #include <mutex>
-namespace {
 bool randomBytes(unsigned char *out,size_t n){
     struct Entropy{mbedtls_entropy_context ctx;Entropy(){mbedtls_entropy_init(&ctx);}~Entropy(){mbedtls_entropy_free(&ctx);}};
     static std::mutex m;static Entropy e;
     std::lock_guard<std::mutex> g(m);
     return mbedtls_entropy_func(&e.ctx,out,n)==0;
 }
+namespace {
 std::string base64(const unsigned char *p,size_t n){unsigned char out[128];size_t len=0;mbedtls_base64_encode(out,sizeof(out),&len,p,n);return std::string((char*)out,len);}
 constexpr size_t MAX_MESSAGE=512*1024;
 }
