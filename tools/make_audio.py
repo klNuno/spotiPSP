@@ -1,7 +1,9 @@
 """Generate the synthetic songs the decoder tests use, at Spotify's three
-Vorbis qualities. Nothing here is recorded music."""
+Vorbis qualities, and with --radio those that tools/access_point.py plays.
+Nothing here is recorded music."""
 import argparse
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
@@ -59,17 +61,54 @@ def song(seconds, seed=7):
     return (mix * 32767).astype('<i2')
 
 
+# Each song of the radio has a note of its own, and a second one that rises all
+# along: a tenth of a second of sound tells which song it is and where in it.
+SONGS, SECONDS = 12, 180
+SHORT, LONG = 12, 13        # 5 seconds, 90 minutes
+NOTE, APART, RISE, SLOPE = 6000, 200, 9000, 20      # Hz, and Hz a second
+
+
+def encode(pcm, path, quality):
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '2', '-i', '-',
+                    '-c:a', 'libvorbis', '-q:a', str(quality), '-fflags', '+bitexact', '-flags:a', '+bitexact', path], input=pcm, check=True)
+
+
+def radio(out):
+    """<song>-<kbit/s>.ogg, made once."""
+    if (out / 'done').exists():
+        return
+    music = song(SECONDS) * .6 / 32767
+    t = np.arange(len(music)) / RATE
+    rise = .12 * np.sin(2 * np.pi * (RISE + SLOPE / 2 * t) * t)
+
+    def one(k):
+        n = 5 * RATE if k == SHORT else len(music)
+        note = .18 * np.sin(2 * np.pi * (NOTE + APART * k) * t[:n])
+        pcm = ((music[:n] + (note + rise[:n])[:, None]) * 32767).clip(-32768, 32767).astype('<i2').tobytes()
+        for rate in [160] if k == LONG else QUALITY:
+            encode(pcm, out / f'{k}-{rate}.ogg', QUALITY[rate])
+
+    with ThreadPoolExecutor(6) as pool:
+        list(pool.map(one, range(SONGS + 2)))
+    once = out / f'{LONG}-160.ogg'
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-stream_loop', '29', '-i', once, '-c', 'copy', out / 'long.ogg'], check=True)
+    (out / 'long.ogg').replace(once)
+    (out / 'done').touch()
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('out', type=Path)
     p.add_argument('--seconds', type=float, default=8)
+    p.add_argument('--radio', action='store_true', help='the songs of tools/access_point.py instead, about 280 MB')
     a = p.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
+    if a.radio:
+        return radio(a.out)
     pcm = song(a.seconds).tobytes()
     for rate, quality in QUALITY.items():
         path = a.out / f'bench-{rate}.ogg'
-        subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 's16le', '-ar', str(RATE), '-ac', '2', '-i', '-',
-                        '-c:a', 'libvorbis', '-q:a', str(quality), '-fflags', '+bitexact', '-flags:a', '+bitexact', path], input=pcm, check=True)
+        encode(pcm, path, quality)
         print(f'{path.name}: {path.stat().st_size * 8 / a.seconds / 1000:.0f} kbit/s')
 
 

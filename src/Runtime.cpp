@@ -16,7 +16,12 @@
 
 std::shared_ptr<ConfigJSON> configMan;
 char deviceId[]=DEVICE_ID;
+#ifdef SPOTIPSP_DEVKIT
+// access-point.flag: "address:port" of an invented one (tools/access_point.py).
+std::string spotivita_ap_override(){return flagLine("access-point.flag");}
+#else
 std::string spotivita_ap_override(){return "";}
+#endif
 std::string spotipsp_resolve(const char *type){
     uint8_t *body=nullptr;long status=0;int n=download((std::string("https://apresolve.spotify.com/?type=")+type).c_str(),&body,"GET","",{},&status);
     std::string result;if(n>0&&status==200)result.assign(reinterpret_cast<char*>(body),n);free(body);return result;

@@ -49,6 +49,10 @@ struct DecodeStats { uint32_t micros=0, bytes=0; };
 // Decoder time and PCM bytes since the previous call.
 DecodeStats takeDecodeStats();
 #ifdef SPOTIPSP_DEVKIT
+// The first line of a file next to the program, "" without it.
+std::string flagLine(const char *name);
+// server.flag: the address of an invented Spotify, asked for every host.
+std::string served(const char *url);
 struct HttpProfile { uint64_t requests=0,connections=0,totalUs=0; };
 HttpProfile httpProfile();
 #endif

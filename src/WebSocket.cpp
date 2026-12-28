@@ -29,6 +29,9 @@ bool WebSocket::write(const std::string &s){
 bool WebSocket::connect(const std::string &host,const std::string &path){
     curl=curl_easy_init();if(!curl)return false;curl_apply_tls(curl);
     std::string url="https://"+host;
+#ifdef SPOTIPSP_DEVKIT
+    url=served(url.c_str());
+#endif
     curl_easy_setopt(curl,CURLOPT_URL,url.c_str());curl_easy_setopt(curl,CURLOPT_CONNECT_ONLY,1L);
     if(auto r=curl_easy_perform(curl))return closing("no connection",r)>=0;
     unsigned char nonce[16];if(!randomBytes(nonce,sizeof(nonce)))return false;

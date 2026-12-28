@@ -425,12 +425,12 @@ static size_t readHeader(char *line,size_t size,size_t count,void*){
     return size*count;
 }
 #ifdef SPOTIPSP_DEVKIT
-// server.flag: the address of an invented Spotify, asked for every host.
-static std::string served(const char *url){
-    static const std::string server=[]{
-        char line[80]={0};if(FILE *f=fopen("server.flag","rb")){fgets(line,sizeof(line),f);fclose(f);}
-        return std::string(line,strcspn(line,"\r\n"));
-    }();
+std::string flagLine(const char *name){
+    char line[80]={0};if(FILE *f=fopen(name,"rb")){fgets(line,sizeof(line),f);fclose(f);}
+    return std::string(line,strcspn(line,"\r\n"));
+}
+std::string served(const char *url){
+    static const std::string server=flagLine("server.flag");
     return server.empty()||strncmp(url,"https://",8)?url:server+(url+7);
 }
 #endif
