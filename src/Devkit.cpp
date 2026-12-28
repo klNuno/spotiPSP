@@ -19,6 +19,7 @@
 #include <pspkernel.h>
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -133,6 +134,12 @@ static void readLink(const char *address){
     try{PlainConnection c;c.connectToAp(address);size=c.recvPacket().size();}catch(const std::exception &e){logLine("link: %s",e.what());}
     logLine("link bytes=%u ms=%u",size,unsigned((nowMicros()-t)/1000));
 }
+// What the threads of the sound do all the time: fail a call and leave their own
+// errno behind, between a socket's answer and the look its owner has at it.
+static void *noise(void*){
+    setTaskPriority(TaskPriority::Receive);
+    for(;;){errno=ECONNRESET;sceKernelDelayThread(200);}
+}
 static void socketLife(const char *address){
     WebSocket s;bool open=s.connect(address,"/");uint64_t t=nowMicros();int messages=0,r=0;std::string m;
     while(open&&nowMicros()-t<8000000&&(r=s.receive(m))>=0){messages+=r;sceKernelDelayThread(50000);}
@@ -150,6 +157,10 @@ void Devkit::fetch(){
             logLine("wifi-off lost=%d joined=%d",lost,init_network());continue;
         }
         if(!strncmp(line,"waits",5)){waits(line);continue;}
+        if(!strcmp(line,"noise")){start_pthread(noise,nullptr,16*1024);continue;}
+        if(!strcmp(line,"errno")){
+            errno=EDOM;sceKernelDelayThread(50000);logLine("errno mine=%d",errno==EDOM);continue;
+        }
         if(!strncmp(line,"link ",5)){readLink(line+5);continue;}
         if(!strncmp(line,"socket ",7)){socketLife(line+7);continue;}
         uint8_t *body=nullptr;long status=0;uint64_t t=nowMicros();

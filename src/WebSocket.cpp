@@ -58,7 +58,12 @@ bool WebSocket::sendFrame(unsigned opcode,const std::string &s){
 int WebSocket::closing(const char *reason,int code){failure=std::string(reason)+" ("+std::to_string(code)+")";return -1;}
 int WebSocket::receive(std::string &message){
     char buf[16384];size_t n=0;auto r=curl_easy_recv(curl,buf,sizeof(buf),&n);
-    if(r!=CURLE_OK&&r!=CURLE_AGAIN)return closing("read error",r);
+    if(r!=CURLE_OK&&r!=CURLE_AGAIN){
+        // A dead link says so each time; anything else has passed by the next look.
+        if(++errors<10)return 0;
+        long system=0;curl_easy_getinfo(curl,CURLINFO_OS_ERRNO,&system);return closing("read error",int(system?system:r));
+    }
+    errors=0;
     if(r==CURLE_OK&&!n)return closing("closed without a word");
     input.append(buf,n);if(input.size()>MAX_MESSAGE+16)return closing("too much data");
     while(input.size()>=2){

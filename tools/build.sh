@@ -15,3 +15,6 @@ cmake --build "build/$kind" -j "${BUILD_JOBS:-2}"
 if psp-nm "build/$kind/spotipsp" | grep -q ' T pte_osSemaphoreCancellablePend$'; then
   echo "src/Waits.cpp no longer replaces the wait of the SDK" >&2; exit 1
 fi
+if ! psp-nm "build/$kind/spotipsp" | grep -q ' T __wrap___errno$'; then
+  echo "threads share one errno again" >&2; exit 1
+fi

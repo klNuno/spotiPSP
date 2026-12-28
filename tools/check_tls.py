@@ -102,10 +102,10 @@ def main():
         threading.Thread(target=talk, args=(web, context), daemon=True).start()
         urls = '\n'.join([*(f'https://localhost:{ports[n]}/{n}' for n in names), good, good, 'wifi-off', good,
                           f'waits 3 https://127.0.0.1:{silent.getsockname()[1]}/',
-                          f'link 127.0.0.1:{late.getsockname()[1]}', f'socket localhost:{web.getsockname()[1]}'])
+                          f'link 127.0.0.1:{late.getsockname()[1]}', 'noise', 'errno', f'socket localhost:{web.getsockname()[1]}'])
         game = psp.run(eboot, app, 28, flags=[f'fetch={urls}\n', 'ui-demo=library'], timeout=50, realtime=True, network=True)
     log = (game / 'spotipsp.log').read_text()
-    print('\n'.join(line for line in log.splitlines() if re.search('certificates|fetch|waits|link|socket|transport|HTTP|wifi', line)))
+    print('\n'.join(line for line in log.splitlines() if re.search('certificates|fetch|waits|link|socket|errno|transport|HTTP|wifi', line)))
     status = re.findall(r'fetch \S+/(\w+) status=(\d+)', log)
     assert status == [('good', '200'), ('unknown', '0'), ('wrongname', '0'), ('expired', '0')] + [('good', '200')] * 3, status
     assert 'wifi-off lost=1 joined=1' in log, 'the Wi-Fi is joined again'
@@ -113,6 +113,7 @@ def main():
     left = int(re.search(r'waits 3 leave=(\d+)%', log)[1])
     assert left >= 90, f'three requests that wait leave {left} % of the processor'
     assert 'link bytes=12' in log, 'the link waits for a late answer'
+    assert 'errno mine=1' in log, 'errno belongs to each thread'
     assert 'socket open=1 messages=2 seconds=8 end=mine' in log, 'the websocket stays open'
     print('PASS TLS: known root accepted; unknown authority, wrong name and expired certificate refused; new connection after a Wi-Fi loss; quiet waits; late answer; websocket')
 

@@ -6,7 +6,7 @@ add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-rtti> $<$<COMPILE_LANGUAGE:CX
 add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-include> $<$<COMPILE_LANGUAGE:CXX>:cstdint>)
 add_compile_definitions(BELL_USE_MBEDTLS USE_DEFAULT_STDLIB=1 PB_ENABLE_MALLOC PB_FIELD_32BIT)
 # Ours instead of the ones of the SDK: see src/Sockets.cpp and src/Waits.cpp.
-add_link_options(-Wl,--wrap=select,--wrap=gethostbyname,--wrap=pte_osSemaphoreCancellablePend)
+add_link_options(-Wl,--wrap=select,--wrap=gethostbyname,--wrap=pte_osSemaphoreCancellablePend,--wrap=__errno)
 include_directories(include vendor vendor/cspot/include vendor/cspot/generated
   vendor/cspot/bell/include vendor/cspot/bell/include/platform
   vendor/cspot/bell/tremor vendor/cspot/bell/cJSON vendor/cspot/bell/nanopb)
