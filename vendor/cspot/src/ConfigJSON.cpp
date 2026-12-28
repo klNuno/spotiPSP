@@ -6,7 +6,7 @@
 
 ConfigJSON::ConfigJSON(std::string jsonFileName, std::shared_ptr<FileHelper> file)
 {
-    volume=65535;deviceName="spotiPSP";format=AudioFormat_OGG_VORBIS_96;
+    volume=65535;deviceName="spotiPSP";format=AudioFormat_OGG_VORBIS_320;
     _file = file;
     _jsonFileName = jsonFileName;
 }
@@ -34,7 +34,7 @@ bool ConfigJSON::load()
           auto bitrateObject = cJSON_GetObjectItemCaseSensitive(root, "bitrate");
           switch((uint16_t)cJSON_GetNumberValue(bitrateObject)){
             case 320:
-              this->format = AudioFormat_OGG_VORBIS_160;
+              this->format = AudioFormat_OGG_VORBIS_320;
               break;
             case 160:
               this->format = AudioFormat_OGG_VORBIS_160;
@@ -43,7 +43,7 @@ bool ConfigJSON::load()
               this->format = AudioFormat_OGG_VORBIS_96;
               break;
             default:
-              this->format = AudioFormat_OGG_VORBIS_96;
+              this->format = AudioFormat_OGG_VORBIS_320;
               break;
           }
         }
@@ -60,7 +60,7 @@ bool ConfigJSON::load()
          // Set default values
          this->volume = 32767;
          this->deviceName = defaultDeviceName;
-         this->format = AudioFormat_OGG_VORBIS_96;
+         this->format = AudioFormat_OGG_VORBIS_320;
       }
       return true;
     }

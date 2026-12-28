@@ -1,42 +1,107 @@
 #pragma once
 #include "Runtime.h"
-#include "Catalog.h"
-#include "BrowseCache.h"
+#include "Songs.h"
 #include <atomic>
+#include <deque>
+#include <functional>
 #include <string>
 #include <vector>
+// The lists and the queue. GUI thread only.
 struct Browser {
+    // A page left behind, to come back to with Circle.
+    struct View {
+        Rows rows;
+        std::string title,context,query,file;
+        CatalogItem about;
+        TrackOrder order;
+        int selected=0,searchKind=0,total=0;
+        bool isSearch=false,isArtist=false;
+    };
+    enum Repeat { RepeatOff, RepeatAll, RepeatTrack };
     Runtime &runtime;
-    std::vector<CatalogItem> rows;
-    std::vector<std::string> tracks,playingQueue;
-    std::string title="Library",context,playingContext,error,query;
-    int selected=0,page=0,queueOffset=0,searchKind=0;
+    Rows rows;
+    std::vector<SongId> playingQueue,playingOrder;     // the queue as it plays, and as the list had it
+    std::string title="Library",context,playingContext,playingTitle,error,query;
+    CatalogItem about;             // the playlist, album or artist on screen
+    std::vector<std::string> recent;   // playlists played on this PSP, the last one first
+    int selected=0,total=0,queueOffset=0,searchKind=0,repeat=RepeatOff;
     std::atomic<unsigned> generation{0};
-    bool busy=false,metadataBusy=false,isSearch=false,isLibrary=false,sorting=false;
+    unsigned page=0;               // changes when another list is shown
+    bool busy=false,isSearch=false,isLibrary=false,isQueue=false,isArtist=false,shuffled=false,light=false;
     LibrarySort librarySort=LibrarySort::Spotify;
-    TrackSort trackSort=TrackSort::Spotify;
-    size_t sortReady=0;
-    uint64_t nextSortRequest=0;
-    BrowseCache cache;
+    TrackOrder order;              // of the list on screen: each one keeps its own
+    Titles titles;
+    size_t titled=0;               // rows whose title is known
+    bool titlesBusy=false;
+    bool chosen=false;             // the user moved in this list: his row stays under his thumb
+    int moved=0;                   // rows the chosen one was moved by, for the screen to follow
     std::vector<CatalogItem> libraryRows;
-    uint64_t libraryFetched=0;
+    uint64_t libraryFetched=0;     // 0: only what the memory stick remembers
+    unsigned libraryVersion=0;
+    bool libraryBusy=false;
     std::string librarySelection;
+    std::vector<View> history;
+    View search_;                  // the last results, for when the section is opened again
     bool settingsLoaded=false;
-    explicit Browser(Runtime &r):runtime(r){}
+    explicit Browser(Runtime &r);
     void library(bool force=false);
-    void cycleSort();
-    void cycleTrackSort();
-    void finishTrackSort();
-    void continueSort();
-    void fetchMetadata(std::vector<std::string>,bool);
+    void sortLibraryBy(LibrarySort);
+    // The orders this list offers, and the one in use. The same again turns it round.
+    std::vector<TrackSort> orders() const;
+    TrackSort orderShown() const;
+    void sortBy(TrackSort);
+    bool sorts() const {return rows.songs()&&!isQueue&&!busy;}
+    bool sorting() const {return sorts()&&order.needsTitles()&&titled<rows.size()&&!titles.full();}
+    // Every frame: asks for the titles of the rows on screen, then for the others.
+    // `idle`: no picture waits for the network.
+    void loadTitles(bool idle);
     void loadSettings();
     void saveSettings();
-    void showLibrary();
-    void showTracks(const std::vector<std::string>&);
     void open(CatalogItem);
-    void search(std::string,int=0,int=0);
-    void metadata(int);
+    // The album or the artist of a song.
+    void openFrom(const std::string &uri,CatalogItem::Kind);
+    void search(std::string,int=0);
+    void searchMore();
+    bool reopenSearch();
+    void close(){leave();title.clear();}
+    void showQueue();
+    bool back();
     void play(int);
-    void continueQueue();
+    // After the playing song, and after what was added before.
+    void enqueue(const std::string &uri);
     void activate();
+    int playingIndex() const;
+    bool playsHere() const {return !context.empty()&&context==playingContext&&!playingQueue.empty();}
+    void setShuffle(bool);
+    void cycleRepeat();
+    void continueQueue();
+    void restartQueue();
+    // A list as if Spotify had just sent it.
+    void remember(const std::string &uri,std::vector<Song>);
+private:
+    enum class Past { Forget, Keep, Add };      // of `history`, when leaving a list
+    unsigned leave(Past=Past::Forget);
+    void show(View);
+    void showLibrary();
+    void showSongs(std::vector<Song>);
+    void refresh(std::vector<Song>);            // the list as Spotify has it now
+    void sortRows();
+    void readLiked(unsigned gen,std::shared_ptr<struct LikedPages>);
+    void failed();
+    static constexpr size_t RecentCount=8;
+    void rememberPlayed();
+    enum class Send { Now, After, Around };     // instead of the playing song, after it, around it
+    void sendQueue(Send);
+    mutable int lastIndex=0;
+    mutable bool asked=false;std::string heardBefore;       // the song at lastIndex, while this one is still heard
+    int addedFrom=0,addedEnd=0;                 // places of the songs added by hand
+    // Lists read less than two minutes ago are not asked for again.
+    struct Kept { std::string uri;std::vector<Song> songs;TrackOrder order;uint64_t at; };
+    std::deque<Kept> kept_;
+    const Kept *kept(const std::string &uri);
+    std::string file;                           // of the list on screen, "" when it is not kept
+    bool scanned=false;                         // the titles of the memory stick were looked through
+    size_t cursor=0;unsigned titleFailures=0;uint64_t nextTitles=0,sortedAt=0;
+    void countTitles();
+    void askTitles(std::vector<SongId>);
 };

@@ -14,19 +14,22 @@ def check(out):
     command('keyfail', index=1)
     before = state()['pcm_bytes']
     command('play', index=0)
-    wait_for(lambda s: not s['loading'] and s['pcm_bytes'] > before + 176400, 15)
+    wait_for(lambda s: not s['loading'] and s['pcm_bytes'] > before + 176400, 30)     # asked again after 10 s
     command('localpause')
-    command('keyfail', index=3)
+    command('keyfail', index=4)
     command('play', index=1)
-    failed = wait_for(lambda s: s.get('playback_error') and not s['loading'] and s['paused'], 15)
+    waiting = wait_for(lambda s: s.get('playback_error') and s['loading'], 15)
+    assert 'in a moment' in waiting['playback_error']
+    # Asked again after 10, 20 and 30 s, then given up.
+    failed = wait_for(lambda s: 'refused' in s.get('playback_error', '') and not s['loading'], 80)
     assert '2' in failed['playback_error']
     screenshot(out / 'audio-key-error.png')
     command('keyfail', index=0)
     before = state()['pcm_bytes']
     command('play', index=0)
-    wait_for(lambda s: not s['loading'] and not s.get('playback_error') and s['pcm_bytes'] > before + 176400, 15)
+    wait_for(lambda s: not s['loading'] and not s.get('playback_error') and s['pcm_bytes'] > before + 176400, 45)
     report = {'binary_sha256': hashlib.sha256((APP / 'EBOOT.PBP').read_bytes()).hexdigest(),
-              'single_refusal_retried': True, 'three_refusals_stop_loading': True,
+              'single_refusal_retried': True, 'four_refusals_stop_loading': True,
               'error_visible': True, 'subsequent_play_recovers': True, 'passed': True}
     (out / 'key-failure.json').write_text(json.dumps(report, indent=2))
     print('PASS: ' + json.dumps(report))

@@ -15,18 +15,20 @@
 #include <cassert>
 #include <variant>
 #include <atomic>
+#include <chrono>
 
 enum class CSpotEventType {
     PLAY_PAUSE,
     VOLUME,
     TRACK_INFO,
-    DISC,
     NEXT,
     PREV,
     SEEK,
 	LOAD,
     PLAYBACK_START,
-    LOAD_FAILED
+    LOAD_FAILED,
+    LOAD_WAITS,   // for a key: Spotify gave too many in a row
+    QUEUE_END
 };
 
 struct CSpotEvent {
@@ -43,12 +45,19 @@ private:
     bool firstFrame = true;
     bool repeatQueue = false;
     bool queueContinues = false;   // the app has more of the list after this queue
+    std::atomic<int> previousIndex{-1};   // last song heard to its end, or left at the end of the queue; -1 once the queue is replaced
     // PlayerState reports "paused" for every loading track, so a toggle during a
-    // load reads these instead, and a pause asked then holds once it loads.
+    // load reads these instead. What was asked last also holds for the songs that
+    // follow by themselves.
     std::atomic<bool> loading{false};
-    std::atomic<bool> pausedWhileLoading{false};
+    std::atomic<bool> pauseAsked{false};
+    std::atomic<bool> stopped{false};   // the queue ended or its song failed: play loads the current one
     uint32_t loadPositionMs = 0;   // arguments of the running load, for reloadAfterReconnect
-    bool loadPaused = false;
+    bool fromStart = false;   // the song loads, or plays, from its first note
+    std::chrono::steady_clock::time_point loadedAt, toldAt;   // when the load began, and the account was told
+    bool untold = false;   // something changed since
+    int silentInRow = 0, unavailableInRow = 0;   // songs nobody asked for, since the last one that played
+    bool followsSong = false;   // the running load comes after a song that ended, nobody asked for it
     std::unique_ptr<Player> player;
     std::unique_ptr<PlayerState> state;
     std::shared_ptr<AudioSink> audioSink;
@@ -59,16 +68,34 @@ private:
     void notify();
 	void sendEvent(CSpotEventType eventType, std::variant<TrackInfo, int, bool> data = 0);
     void handleFrame(std::vector<uint8_t> &data);
-    void loadTrack(uint32_t position_ms = 0, bool isPaused = 0);
+    void loadTrack(uint32_t position_ms = 0, bool isPaused = 0, bool follows = false);
     void skipTo();
+    bool aboutToPlay(const pb_bytes_array_t *gid);
+    // The queue belongs to the thread that runs the commands. The player ends a
+    // song on its own thread and leaves the rest to update().
+    std::mutex eventsMutex;
+    std::vector<std::function<void()>> events;
+    void post(uint32_t load, std::function<void()> event);
+    void songEnded();
+    void goOn();
+    void backToShown();
+    void loadFailed(int code);
+    void queueReplaced(bool continues);
+    bool queueTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index);
+    void reportQueue();
 public:
     /**
      * @brief Drops the PCM already queued in the sink
      *
-     * The sink buffers about 1.5 s; without this a skip or a seek kept playing
+     * The sink buffers about 3 s; without this a skip or a seek kept playing
      * the old audio until the buffer drained.
      */
     std::function<void()> flushAudio = []() {};
+
+    /**
+     * @brief Whether any sound came out since the last flushAudio()
+     */
+    std::function<bool()> heard = []() { return true; };
 
     /**
      * @brief Runs on the cspot thread when a queue from playTracks(..., true)
@@ -77,9 +104,21 @@ public:
      */
     std::function<void()> queueEnded = []() {};
 
+    /**
+     * @brief Another device sent its own queue: the tracks' gids, and the one
+     * that plays. Runs on the cspot thread.
+     */
+    std::function<void(std::vector<std::vector<uint8_t>>, uint32_t)> queueTaken = nullptr;
+
     SpircController(std::shared_ptr<MercuryManager> manager, std::string username, std::shared_ptr<AudioSink> audioSink);
     ~SpircController();
     void subscribe();
+
+    /**
+     * @brief Goes on after a song that ended or failed, and tells the account what changed.
+     * Call often, on the thread of the commands.
+     */
+    void update();
 
     /**
      * @brief Loads the current track again if a load was running (cspot thread)
@@ -143,14 +182,30 @@ public:
      * @param uris spotify:track:<base62> URIs, played in order
      * @param contextUri playlist URI shown to other clients, may be empty
      * @param index position in `uris` to start from
+     * @param continues more of the list comes after these tracks
+     * @param follows these come after the ones just played: the sound still
+     * buffered is heard to its end
      */
     void playTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index,
-                    bool continues = false);
+                    bool continues = false, bool follows = false);
+
+    /**
+     * @brief Replaces the queue around the playing track, which goes on
+     *
+     * For shuffle, repeat and edits. The playing track is looked up in `uris`.
+     */
+    void updateQueue(const std::vector<std::string> &uris, const std::string &contextUri, bool continues);
 
     /**
      * @brief Seeks the current track and notifies spotify SPIRC
      */
     void seek(uint32_t positionMs);
+
+    /**
+     * @brief Seeks in the song before, whose end is still heard while the
+     * decoder is on the next one
+     */
+    void seekPrevious(uint32_t positionMs, bool paused);
 
     /**
      * @brief Sets shuffle on the local queue and notifies spotify SPIRC
@@ -165,15 +220,10 @@ public:
     void setEventHandler(cspotEventHandler handler);
     void stopPlayer();
 
-    /** 
-     * @brief Disconnect players and notify
-     */
-    void disconnect();
-
     /**
      * @brief Another device of the account started playing: pause here and
      * give up the active slot. Phones announce it through connect-state only,
-     * never with a notify frame, so the app calls this.
+     * never with a notify frame, so the app calls this too.
      */
     void yieldPlayback();
 };

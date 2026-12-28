@@ -3,9 +3,6 @@
 #include <memory>
 #include <chrono>
 #include <string>
-#include <sstream>
-#include <iostream>
-#include <iomanip>
 
 unsigned long long getCurrentTimestamp()
 {
@@ -23,16 +20,15 @@ uint64_t hton64(uint64_t value) {
     }
 }
 
-std::string bytesToHexString(std::vector<uint8_t>& v) {
-    std::stringstream ss;
-    ss << std::hex << std::setfill('0');
-    std::vector<uint8_t>::const_iterator it;
-
-    for (it = v.begin(); it != v.end(); it++) {
-        ss << std::setw(2) << static_cast<unsigned>(*it);
+std::string bytesToHexString(const std::vector<uint8_t> &v) {
+    static const char hex[] = "0123456789abcdef";
+    std::string out;
+    out.resize(v.size() * 2);
+    for (size_t i = 0; i < v.size(); ++i) {
+        out[i * 2] = hex[v[i] >> 4];
+        out[i * 2 + 1] = hex[v[i] & 0x0f];
     }
-
-    return ss.str();
+    return out;
 }
 
 std::vector<uint8_t> bigNumAdd(std::vector<uint8_t> num, int n)

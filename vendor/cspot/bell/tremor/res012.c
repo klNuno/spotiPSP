@@ -52,6 +52,7 @@ int res_unpack(vorbis_info_residue *info,
 
   info->stagemasks=_ogg_malloc(info->partitions*sizeof(*info->stagemasks));
   info->stagebooks=_ogg_malloc(info->partitions*8*sizeof(*info->stagebooks));
+  if(!info->stagemasks || !info->stagebooks)goto errout;
 
   for(j=0;j<info->partitions;j++){
     int cascade=oggpack_read(opb,3);
@@ -117,26 +118,16 @@ int res_inverse(vorbis_dsp_state *vd,vorbis_info_residue *info,
 	    if(s==0){
 	      /* fetch the partition word for each channel */
 	      
-	      partword[0][i+partitions_per_word-1]=1;
-	      for(k=partitions_per_word-2;k>=0;k--)
-		partword[0][i+k]=partword[0][i+k+1]*info->partitions;
-	      
-	      for(j=1;j<ch;j++)
-		for(k=partitions_per_word-1;k>=0;k--)
-		  partword[j][i+k]=partword[j-1][i+k];
-	      
 	      for(j=0;j<ch;j++){
-		int temp=vorbis_book_decode(phrasebook,&vd->opb);
-		if(temp==-1)goto eopbreak;
+		ogg_uint32_t temp=vorbis_book_decode(phrasebook,&vd->opb);
+		if(temp==(ogg_uint32_t)-1)goto eopbreak;
 		
-		/* this can be done quickly in assembly due to the quotient
-		   always being at most six bits */
-		for(k=0;k<partitions_per_word;k++){
-		  ogg_uint32_t div=partword[j][i+k];
-		  partword[j][i+k]=temp/div;
-		  temp-=partword[j][i+k]*div;
+		/* from the last digit, so that each one is a partition
+		   whatever the book holds */
+		for(k=partitions_per_word-1;k>=0;k--){
+		  partword[j][i+k]=temp%(ogg_uint32_t)info->partitions;
+		  temp/=(ogg_uint32_t)info->partitions;
 		}
-		
 	      }
 	    }
 	    
@@ -184,21 +175,15 @@ int res_inverse(vorbis_dsp_state *vd,vorbis_info_residue *info,
 	for(i=0;i<partvals;){
 	  
 	  if(s==0){
-	    int temp;
-	    partword[i+partitions_per_word-1]=1;
-	    for(k=partitions_per_word-2;k>=0;k--)
-	      partword[i+k]=partword[i+k+1]*info->partitions;
-	    
 	    /* fetch the partition word */
-	    temp=vorbis_book_decode(phrasebook,&vd->opb);
-	    if(temp==-1)goto eopbreak;
+	    ogg_uint32_t temp=vorbis_book_decode(phrasebook,&vd->opb);
+	    if(temp==(ogg_uint32_t)-1)goto eopbreak;
 	    
-	    /* this can be done quickly in assembly due to the quotient
-	       always being at most six bits */
-	    for(k=0;k<partitions_per_word;k++){
-	      ogg_uint32_t div=partword[i+k];
-	      partword[i+k]=temp/div;
-	      temp-=partword[i+k]*div;
+	    /* from the last digit, so that each one is a partition
+	       whatever the book holds */
+	    for(k=partitions_per_word-1;k>=0;k--){
+	      partword[i+k]=temp%(ogg_uint32_t)info->partitions;
+	      temp/=(ogg_uint32_t)info->partitions;
 	    }
 	  }
 	  

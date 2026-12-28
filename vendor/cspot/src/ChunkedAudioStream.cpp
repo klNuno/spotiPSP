@@ -1,11 +1,33 @@
 #include "ChunkedAudioStream.h"
 #include "Logger.h"
 #include "BellUtils.h"
+#include <cerrno>
+#include <cmath>
+#include <cstring>
 #ifdef __PSP__
 #include <pspkernel.h>
 extern void spotipsp_diagnostic(const char *stage);
 extern void spotipsp_decode_sample(uint32_t micros, uint32_t bytes);
 #endif
+
+// The header holds, in floats, the gain of the song in dB and its highest
+// sample. Only ever turned down, as librespot does without a pregain: a louder
+// song would need a limiter. The bits are looked at first, since a float that
+// is not finite ends the app on a PSP.
+static int songLevel(ChunkedByteStream &file)
+{
+    float header[2];
+    uint32_t bits[2];
+    file.seek(144);
+    size_t got = file.read(reinterpret_cast<uint8_t *>(header), sizeof(header));
+    file.seek(SPOTIFY_HEADER_SIZE);
+    memcpy(bits, header, sizeof(bits));
+    if (got != sizeof(header) || (bits[0] >> 23 & 255) == 255 || (bits[1] >> 23 & 255) == 255) return 0x8000;
+    float gain = header[0], peak = header[1];
+    float level = gain < 0 && gain > -40 ? powf(10, gain / 20) : 1;
+    if (peak > 1 && level > 1 / peak) level = 1 / peak;
+    return int(level * 0x8000);
+}
 
 static size_t vorbisReadCb(void *ptr, size_t size, size_t nmemb, ChunkedAudioStream *self)
 {
@@ -13,7 +35,8 @@ static size_t vorbisReadCb(void *ptr, size_t size, size_t nmemb, ChunkedAudioStr
     while (readSize < nmemb * size && self->byteStream->position() < self->byteStream->size()) {
         size_t n = self->byteStream->read((uint8_t *) ptr + readSize, (size * nmemb) - readSize);
         if (n == 0) {
-            break;  // chunk lost for good: a short read, not a busy loop
+            errno = EIO;   // lost for good or skipped: the decoder would take a short read for the end of the file
+            break;
         }
         readSize += n;
     }
@@ -50,7 +73,7 @@ ChunkedAudioStream::~ChunkedAudioStream()
 ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<uint8_t> audioKey, uint32_t duration, std::shared_ptr<MercuryManager> manager, uint32_t startPositionMs, bool isPaused)
 {
     this->duration = duration;
-    this->startPositionMs = startPositionMs;
+    if (startPositionMs) seekTo = startPositionMs;
     this->isPaused = isPaused;
 
 //    auto beginChunk = manager->fetchAudioChunk(fileId, audioKey, 0, 0x4000);
@@ -64,7 +87,10 @@ ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<
 
     this->byteStream = std::make_shared<ChunkedByteStream>(manager);
     this->byteStream->setFileInfo(fileId, audioKey);
-    this->byteStream->fetchFileInformation();
+    // Only asks. The answer is awaited in the playback loop, as is the link if
+    // it is down: this constructor runs on the thread that handles the buttons
+    // and Connect.
+    if (manager->isConnected()) this->byteStream->requestFileInformation();
     vorbisFile = { };
     vorbisCallbacks =
         {
@@ -75,16 +101,36 @@ ChunkedAudioStream::ChunkedAudioStream(std::vector<uint8_t> fileId, std::vector<
         };
 }
 
+void ChunkedAudioStream::setPaused(bool paused)
+{
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        isPaused = paused;
+    }
+    stateCv.notify_all();
+}
+
+// In this order: the loop checks for an abort after it sets isRunning, so a
+// cancel is never lost, even one that arrives before the loop starts.
+void ChunkedAudioStream::cancel()
+{
+    byteStream->abort();
+    {
+        std::lock_guard<std::mutex> lock(stateMutex);
+        isRunning = false;
+    }
+    stateCv.notify_all();
+}
+
+// The playback loop makes the jump. The decoder may still be opening the file,
+// and a jump waits for its chunk, which must not hold the buttons.
 void ChunkedAudioStream::seekMs(uint32_t positionMs)
 {
-    byteStream->setEnableLoadAhead(false);
     {
-        std::lock_guard<WrappedMutex> guard(seekMutex);
-        ov_time_seek(&vorbisFile, positionMs);
+        std::lock_guard<std::mutex> lock(stateMutex);
+        seekTo = positionMs;
     }
-    byteStream->setEnableLoadAhead(true);
-
-    CSPOT_LOG(debug, "--- Finished seeking!");
+    stateCv.notify_all();
 }
 
 void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
@@ -93,10 +139,20 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
     spotipsp_diagnostic("decoder open begin");
 #endif
     try {
-        isRunning = true;
+        {
+            std::lock_guard<std::mutex> lock(stateMutex);
+            isRunning = !byteStream->isAborted();
+        }
 
         byteStream->setEnableLoadAhead(false);
-        int32_t r = ov_open_callbacks(this, &vorbisFile, NULL, 0, vorbisCallbacks);
+        // The end of the file tells the decoder how long the song is, which
+        // Spotify already said: it used to hold back the first note.
+        bool known = duration > 1000;
+        byteStream->fetchFileInformation(!known);
+        int level = byteStream->size() > SPOTIFY_HEADER_SIZE ? songLevel(*byteStream) : 0x8000;
+        int64_t size = int64_t(byteStream->size()) - SPOTIFY_HEADER_SIZE;
+        int32_t r = known ? ov_open_known(this, &vorbisFile, size, duration, vorbisCallbacks)
+                          : ov_open_callbacks(this, &vorbisFile, NULL, 0, vorbisCallbacks);
     #ifdef __PSP__
         spotipsp_diagnostic("decoder open end");
     #endif
@@ -105,41 +161,56 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
         {
             // Unreadable stream: end it like a finished track so the queue moves
             // on, instead of looping on ov_read errors forever.
-            CSPOT_LOG(error, "Could not open the stream (%d)", r);
+            if (!byteStream->isAborted()) CSPOT_LOG(error, "Could not open the stream (%d)", r);
             eof = true;
         }
         else
         {
-            CSPOT_LOG(debug, "--- Loaded file");
-            if (this->startPositionMs != 0)
-            {
-                 ov_time_seek(&vorbisFile, startPositionMs);
-            }
+            CSPOT_LOG(info, "--- Loaded file");
         }
         int errors = 0;
-        byteStream->setEnableLoadAhead(true);
 
         while (!eof && isRunning)
         {
+            int32_t position = seekTo.exchange(-1);
+            if (position >= 0)
+            {
+                byteStream->setEnableLoadAhead(false);
+                // Once more after a failure: the link may be back. The decoder
+                // cannot play from where a jump that failed leaves it, and past
+                // its end the song is over.
+                if (ov_time_seek(&vorbisFile, position) && !byteStream->isAborted() && ov_time_seek(&vorbisFile, position))
+                {
+                    CSPOT_LOG(error, "Could not jump to %d ms", int(position));
+                    eof = seekTo < 0;
+                    continue;
+                }
+            }
+            byteStream->setEnableLoadAhead(true);
             if (!isPaused)
             {
 
-                long ret;
+#ifdef __PSP__
+                uint32_t decodeStart = sceKernelGetSystemTimeLow();
+#endif
+                long ret = ov_read(&vorbisFile, (char *)&pcmOut[0], pcmOut_len, &currentSection);
+#ifdef __PSP__
+                if (ret > 0)
+                    spotipsp_decode_sample(sceKernelGetSystemTimeLow() - decodeStart, uint32_t(ret));
+#endif
+                if (seekTo >= 0)
                 {
-                    std::lock_guard<WrappedMutex> guard(seekMutex);
-#ifdef __PSP__
-                    uint32_t decodeStart = sceKernelGetSystemTimeLow();
-#endif
-                    ret = ov_read(&vorbisFile, (char *)&pcmOut[0], pcmOut_len, &currentSection);
-#ifdef __PSP__
-                    if (ret > 0)
-                        spotipsp_decode_sample(sceKernelGetSystemTimeLow() - decodeStart, uint32_t(ret));
-#endif
+                    continue;   // samples from before the jump
                 }
                 if (ret == 0)
                 {
                     CSPOT_LOG(info, "EOL");
                     // and done :)
+                    eof = true;
+                }
+                else if (ret == OV_EREAD)
+                {
+                    CSPOT_LOG(error, "The stream lost a part of the file");
                     eof = true;
                 }
                 else if (ret < 0)
@@ -155,6 +226,7 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
                 else
                 {
                     errors = 0;
+                    if (!sounded.exchange(true) && audioSink) audioSink->songStarts(level);
                     // Write the actual data
                     pcmCallback(pcmOut, ret);
                     // audioSink->feedPCMFrames(data);
@@ -162,16 +234,20 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
             }
             else
             {
-                BELL_SLEEP_MS(100);
+                std::unique_lock<std::mutex> lock(stateMutex);
+                stateCv.wait(lock, [this]() {
+                    return !isPaused.load() || !isRunning.load() || seekTo.load() >= 0;
+                });
             }
         }
 
         ov_clear(&vorbisFile);
         vorbisCallbacks = {};
-        CSPOT_LOG(debug, "Track finished");
+        CSPOT_LOG(info, "Track finished");
         finished = true;
 
-        if (eof)
+        // A read cut short by a skip looks like the end of the song.
+        if (eof && !byteStream->isAborted())
         {
             this->streamFinishedCallback();
         }

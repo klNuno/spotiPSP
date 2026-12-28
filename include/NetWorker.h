@@ -2,11 +2,13 @@
 
 #include <atomic>
 #include <condition_variable>  // NOLINT
+#include <cstddef>
 #include <deque>
 #include <functional>
 #include <mutex>  // NOLINT
 
-// One background thread that owns every blocking HTTP call the UI makes.
+// A background thread for the blocking HTTP calls of the interface: one for the
+// lists and the account, one for the pictures.
 //
 // The GUI thread never waits on the network: it posts a job, keeps rendering,
 // and gets the outcome back as a closure that runs on the GUI thread between
@@ -16,7 +18,7 @@ class NetWorker {
  public:
     using Job = std::function<void()>;
 
-    void start();
+    void start(size_t stack = 512 * 1024);
 
     // Queue work for the worker thread. Urgent jobs (a tap on play/seek) jump
     // ahead of background fetches, preserving order among urgent jobs.

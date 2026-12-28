@@ -2,7 +2,6 @@
 #define CONFIGJSON_H
 
 #include <memory>
-#include <iostream>
 #include "FileHelper.h"
 #include "protobuf/metadata.pb.h"
 

@@ -7,27 +7,56 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check Connect queue memory handling
-        run: sh tests/player_state.sh
+        run: |
+          sh tests/player_state.sh
+          sh tests/player.sh
       - name: Check priority command order
         run: sh tests/net_worker.sh
       - name: Check PSP wall clock and monotonic timing
         run: sh tests/rtc_clock.sh
-      - name: Check playlist sorting and bounded browsing caches
-        run: sh tests/browse_cache.sh
+      - name: Check lists of songs, their orders and the memory stick, lyrics
+        run: |
+          sh tests/songs.sh
+          sh tests/lyrics.sh
       - name: Check PCM recovery after starvation
-        run: sh tests/psp_audio.sh
+        run: |
+          sh tests/psp_audio.sh
+          sh tests/psp_audio_output.sh
+      - name: Check lost connections, names and waits
+        run: |
+          sh tests/sockets.sh
+          sh tests/dns.sh
+          sh tests/wifi.sh
+          sh tests/http_headers.sh
+      - name: Check what the buttons do to another device
+        run: |
+          sh tests/remote.sh
+          sh tests/connect_watch.sh
       - name: Check semaphore timeouts used by chunk waits
         run: sh tests/semaphore.sh
       - name: Install pairing test dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libmbedtls-dev python3-cryptography
-      - name: Check encrypted account pairing
-        run: sh tests/pairing.sh
+      - name: Check encrypted account pairing and the numbers behind the keys
+        run: |
+          sh tests/pairing.sh
+          sh tests/random.sh
       - name: Check audio chunk boundaries and account API recovery
         run: |
+          sh tests/connection.sh
+          sh tests/link.sh
+          sh tests/access_point.sh
           sh tests/audio_chunk.sh
+          sh tests/read_ahead.sh
+          sh tests/audio_stream.sh
           sh tests/api_retry.sh
+      - name: Check the Vorbis decoder, damaged files included
+        run: sh tests/vorbis.sh
+      - name: Look for threads that touch the same data
+        run: |
+          export SANITIZE=-fsanitize=thread
+          for t in player link read_ahead audio_stream; do setarch -R sh tests/$t.sh; done
       - name: Install pinned PSPDEV
         shell: bash
         run: |
@@ -36,6 +65,13 @@ jobs:
           echo "90303df823b790b302868e8fd9930cba6f325a5904a662a05d6b4d8d0490004a  $RUNNER_TEMP/pspdev.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/pspdev.tar.gz" -C "$RUNNER_TEMP"
           echo "PSPDEV=$RUNNER_TEMP/pspdev" >> "$GITHUB_ENV"
+      - name: Cache trimmed mbedTLS and libcurl
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/deps/install
+            build/deps/tarballs
+          key: psp-deps-${{ hashFiles('tools/mbedtls_config.h', 'tools/mbedtls_psp.c', 'tools/build_deps.sh') }}
       - name: Build release and package
         run: |
           sh tools/build.sh release

@@ -164,6 +164,7 @@ static ogg_int64_t _get_prev_page(OggVorbis_File *vf,ogg_page *og){
 	offset=ret;
       }
     }
+    if(offset==-1 && begin==0)return OV_EFAULT; /* nothing further back */
   }
 
   /* we have the offset.  Actually snork and hold the page now */
@@ -179,7 +180,9 @@ static ogg_int64_t _get_prev_page(OggVorbis_File *vf,ogg_page *og){
 /* finds each bitstream link one at a time using a bisection search
    (has to begin by knowing the offset of the lb's initial page).
    Recurses for each link so it can alloc the link storage after
-   finding them all, then unroll and fill the cache at the same time */
+   finding them all, then unroll and fill the cache at the same time.
+   Each link takes some stack: no more than MAXLINKS */
+#define MAXLINKS 64
 static int _bisect_forward_serialno(OggVorbis_File *vf,
 				    ogg_int64_t begin,
 				    ogg_int64_t searched,
@@ -191,6 +194,8 @@ static int _bisect_forward_serialno(OggVorbis_File *vf,
   ogg_page og={0,0,0,0};
   ogg_int64_t ret;
   
+  if(m>=MAXLINKS)return OV_EBADLINK;
+
   /* the below guards against garbage seperating the last and
      first pages of two links. */
   while(searched<endsearched){
@@ -223,12 +228,13 @@ static int _bisect_forward_serialno(OggVorbis_File *vf,
     vf->links=m+1;
     vf->offsets=_ogg_malloc((vf->links+1)*sizeof(*vf->offsets));
     vf->serialnos=_ogg_malloc(vf->links*sizeof(*vf->serialnos));
+    if(!vf->offsets || !vf->serialnos)return OV_EFAULT;
     vf->offsets[m+1]=searched;
   }else{
     ret=_bisect_forward_serialno(vf,next,vf->offset,
 				 end,ogg_page_serialno(&og),m+1);
     ogg_page_release(&og);
-    if(ret==OV_EREAD)return OV_EREAD;
+    if(ret)return ret;
   }
   
   vf->offsets[m]=begin;
@@ -345,42 +351,10 @@ static int _set_link_number_preserve_pos(OggVorbis_File *vf,int link){
   return 0;
 }
 
-/* last step of the OggVorbis_File initialization; get all the offset
-   positions.  Only called by the seekable initialization (local
-   stream storage is hacked slightly; pay attention to how that's
-   done) */
-
-/* this is void and does not propogate errors up because we want to be
-   able to open and use damaged bitstreams as well as we can.  Just
-   watch out for missing information for links in the OggVorbis_File
-   struct */
-static void _prefetch_all_offsets(OggVorbis_File *vf, ogg_int64_t dataoffset){
+/* fetch beginning PCM offset of a link; the cursor is after its headers */
+static void _first_pcm_offset(OggVorbis_File *vf,int i){
   ogg_page og={0,0,0,0};
-  int i;
   ogg_int64_t ret;
-  
-  vf->dataoffsets=_ogg_malloc(vf->links*sizeof(*vf->dataoffsets));
-  vf->pcmlengths=_ogg_malloc(vf->links*2*sizeof(*vf->pcmlengths));
-  
-  for(i=0;i<vf->links;i++){
-    if(i==0){
-      /* we already grabbed the initial header earlier.  Just set the offset */
-      vf->dataoffsets[i]=dataoffset;
-      _seek_helper(vf,dataoffset);
-
-    }else{
-
-      /* seek to the location of the initial header */
-
-      _seek_helper(vf,vf->offsets[i]);
-      if(_fetch_headers(vf,&vf->vi,&vf->vc,NULL,NULL)<0){
-    	vf->dataoffsets[i]=-1;
-      }else{
-	vf->dataoffsets[i]=vf->offset;
-      }
-    }
-
-    /* fetch beginning PCM offset */
 
     if(vf->dataoffsets[i]!=-1){
       ogg_int64_t accumulated=0,pos;
@@ -428,6 +402,46 @@ static void _prefetch_all_offsets(OggVorbis_File *vf, ogg_int64_t dataoffset){
 
       vf->pcmlengths[i*2]=accumulated;
     }
+  ogg_page_release(&og);
+}
+
+/* last step of the OggVorbis_File initialization; get all the offset
+   positions.  Only called by the seekable initialization (local
+   stream storage is hacked slightly; pay attention to how that's
+   done) */
+
+/* this only fails for want of memory, because we want to be
+   able to open and use damaged bitstreams as well as we can.  Just
+   watch out for missing information for links in the OggVorbis_File
+   struct */
+static int _prefetch_all_offsets(OggVorbis_File *vf, ogg_int64_t dataoffset){
+  ogg_page og={0,0,0,0};
+  int i;
+  ogg_int64_t ret;
+  
+  vf->dataoffsets=_ogg_malloc(vf->links*sizeof(*vf->dataoffsets));
+  vf->pcmlengths=_ogg_calloc(vf->links*2,sizeof(*vf->pcmlengths));
+  if(!vf->dataoffsets || !vf->pcmlengths)return OV_EFAULT;
+  
+  for(i=0;i<vf->links;i++){
+    if(i==0){
+      /* we already grabbed the initial header earlier.  Just set the offset */
+      vf->dataoffsets[i]=dataoffset;
+      _seek_helper(vf,dataoffset);
+
+    }else{
+
+      /* seek to the location of the initial header */
+
+      _seek_helper(vf,vf->offsets[i]);
+      if(_fetch_headers(vf,&vf->vi,&vf->vc,NULL,NULL)<0){
+    	vf->dataoffsets[i]=-1;
+      }else{
+	vf->dataoffsets[i]=vf->offset;
+      }
+    }
+
+    _first_pcm_offset(vf,i);
 
     /* get the PCM length of this link. To do this,
        get the last page of the stream */
@@ -437,12 +451,9 @@ static void _prefetch_all_offsets(OggVorbis_File *vf, ogg_int64_t dataoffset){
 
       while(1){
 	ret=_get_prev_page(vf,&og);
-	if(ret<0){
-	  /* this should not be possible */
-	  vorbis_info_clear(&vf->vi);
-	  vorbis_comment_clear(&vf->vc);
+	if(ret<0)
+	  /* no page has a position: the length stays 0 */
 	  break;
-	}
 	if(ogg_page_granulepos(&og)!=-1){
 	  vf->pcmlengths[i*2+1]=ogg_page_granulepos(&og)-vf->pcmlengths[i*2];
 	  break;
@@ -452,6 +463,7 @@ static void _prefetch_all_offsets(OggVorbis_File *vf, ogg_int64_t dataoffset){
     }
   }
   ogg_page_release(&og);
+  return 0;
 }
 
 static int _make_decode_ready(OggVorbis_File *vf){
@@ -467,6 +479,7 @@ static int _make_decode_ready(OggVorbis_File *vf){
     /* fall through */
   case LINKSET:
     vf->vd=vorbis_dsp_create(&vf->vi);
+    if(!vf->vd)return OV_EFAULT;
     vf->ready_state=INITSET;
     vf->bittrack=0;
     vf->samptrack=0;
@@ -483,6 +496,7 @@ static int _open_seekable2(OggVorbis_File *vf){
   ogg_uint32_t tempserialno;
   ogg_int64_t dataoffset=vf->offset, end;
   ogg_page og={0,0,0,0};
+  int ret;
 
   /* we're partially open and have a first link header state in
      storage in vf */
@@ -503,17 +517,19 @@ static int _open_seekable2(OggVorbis_File *vf){
 
     /* Chained bitstream. Bisect-search each logical bitstream
        section.  Do so based on serial number only */
-    if(_bisect_forward_serialno(vf,0,0,end+1,serialno,0)<0)return OV_EREAD;
+    ret=_bisect_forward_serialno(vf,0,0,end+1,serialno,0);
 
   }else{
 
     /* Only one logical bitstream */
-    if(_bisect_forward_serialno(vf,0,end,end+1,serialno,0))return OV_EREAD;
+    ret=_bisect_forward_serialno(vf,0,end,end+1,serialno,0);
 
   }
+  if(ret)return ret;
 
   /* the initial header memory is referenced by vf after; don't free it */
-  _prefetch_all_offsets(vf,dataoffset);
+  ret=_prefetch_all_offsets(vf,dataoffset);
+  if(ret)return ret;
   return ov_raw_seek(vf,0);
 }
 
@@ -606,14 +622,16 @@ static int _fetch_and_process_packet(OggVorbis_File *vf,
     }
 
     if(vf->ready_state>=OPENED){
-      int ret;
       if(!readp){
 	ret=0;
 	goto cleanup;
       }
-      if((ret=_get_next_page(vf,&og,-1))<0){
-	ret=OV_EOF; /* eof. leave unitialized */
-	goto cleanup;
+      {
+	ogg_int64_t got=_get_next_page(vf,&og,-1);
+	if(got<0){
+	  ret=got==OV_EREAD?OV_EREAD:OV_EOF; /* leave unitialized */
+	  goto cleanup;
+	}
       }
 
 	/* bitrate tracking; add the header's bytes here, the body bytes
@@ -646,7 +664,7 @@ static int _fetch_and_process_packet(OggVorbis_File *vf,
     */
 
     if(vf->ready_state!=INITSET){ 
-      int link,ret;
+      int link;
 
       if(vf->ready_state<STREAMSET){
 	if(vf->seekable){
@@ -671,13 +689,16 @@ static int _fetch_and_process_packet(OggVorbis_File *vf,
 	  /* we're streaming */
 	  /* fetch the three header packets, build the info struct */
 	  
-	  int ret=_fetch_headers(vf,&vf->vi,&vf->vc,&vf->current_serialno,&og);
+	  ret=_fetch_headers(vf,&vf->vi,&vf->vc,&vf->current_serialno,&og);
 	  if(ret) goto cleanup;
 	  vf->current_link++;
 	}
       }
       
-      if(_make_decode_ready(vf)) return OV_EBADLINK;
+      if(_make_decode_ready(vf)){
+	ret=OV_EBADLINK;
+	goto cleanup;
+      }
     }
     ogg_stream_pagein(vf->os,&og);
   }
@@ -752,6 +773,37 @@ static int _ov_open2(OggVorbis_File *vf){
   return 0;
 }
 
+/* Same as ov_open_callbacks for one bitstream whose size and duration are
+   known: the end of the file is not read. The duration only guides the search
+   of a seek and bounds it, so it need not be exact. */
+int ov_open_known(void *f,OggVorbis_File *vf,ogg_int64_t end,
+		  ogg_int64_t milliseconds,ov_callbacks callbacks){
+  int ret=_ov_open1(f,vf,NULL,0,callbacks);
+  if(ret)return ret;
+  if(!vf->seekable || end<=vf->offset || milliseconds<=0)return _ov_open2(vf);
+
+  vf->end=end;
+  vf->offsets=_ogg_calloc(2,sizeof(*vf->offsets));
+  vf->serialnos=_ogg_calloc(1,sizeof(*vf->serialnos));
+  vf->dataoffsets=_ogg_calloc(1,sizeof(*vf->dataoffsets));
+  vf->pcmlengths=_ogg_calloc(2,sizeof(*vf->pcmlengths));
+  if(!vf->offsets || !vf->serialnos || !vf->dataoffsets || !vf->pcmlengths){
+    vf->datasource=NULL;
+    ov_clear(vf);
+    return OV_EFAULT;
+  }
+  vf->offsets[1]=end;
+  vf->serialnos[0]=vf->current_serialno;
+  vf->dataoffsets[0]=vf->offset;
+  _first_pcm_offset(vf,0);
+  vf->pcmlengths[1]=milliseconds*vf->vi.rate/1000;
+  ret=ov_raw_seek(vf,0);
+  if(ret){
+    vf->datasource=NULL;
+    ov_clear(vf);
+  }
+  return ret;
+}
 
 /* clear out the OggVorbis_File struct */
 int ov_clear(OggVorbis_File *vf){
@@ -849,6 +901,7 @@ long ov_seekable(OggVorbis_File *vf){
    vorbis_info structs */
 
 long ov_bitrate(OggVorbis_File *vf,int i){
+  ogg_int64_t total;
   if(vf->ready_state<OPENED)return OV_EINVAL;
   if(i>=vf->links)return OV_EINVAL;
   if(!vf->seekable && i!=0)return ov_bitrate(vf,0);
@@ -861,11 +914,13 @@ long ov_bitrate(OggVorbis_File *vf,int i){
      * gcc 3.x on x86 miscompiled this at optimisation level 2 and above,
      * so this is slightly transformed to make it work.
      */
-    return bits*1000/ov_time_total(vf,-1);
+    total=ov_time_total(vf,-1);
+    return total>0?bits*1000/total:OV_FALSE;
   }else{
     if(vf->seekable){
       /* return the actual bitrate */
-      return (vf->offsets[i+1]-vf->dataoffsets[i])*8000/ov_time_total(vf,i);
+      total=ov_time_total(vf,i);
+      return total>0?(vf->offsets[i+1]-vf->dataoffsets[i])*8000/total:OV_FALSE;
     }else{
       /* return nominal if set */
       if(vf->vi.bitrate_nominal>0){
@@ -962,6 +1017,7 @@ ogg_int64_t ov_time_total(OggVorbis_File *vf,int i){
       acc+=ov_time_total(vf,i);
     return acc;
   }else{
+    if(!vf->vi.rate)return OV_EINVAL; /* a failed seek leaves no headers */
     return ((ogg_int64_t)vf->pcmlengths[i*2+1])*1000/vf->vi.rate;
   }
 }
@@ -975,6 +1031,7 @@ ogg_int64_t ov_time_total(OggVorbis_File *vf,int i){
 
 int ov_raw_seek(OggVorbis_File *vf,ogg_int64_t pos){
   ogg_stream_state *work_os=NULL;
+  int failure=OV_EBADLINK;
   ogg_page og={0,0,0,0};
   ogg_packet op={0,0,0,0,0,0};
   
@@ -1055,7 +1112,12 @@ int ov_raw_seek(OggVorbis_File *vf,ogg_int64_t pos){
       }
       
       if(!lastblock){
-	if(_get_next_page(vf,&og,-1)<0){
+	ogg_int64_t got=_get_next_page(vf,&og,-1);
+	if(got==OV_EREAD){
+	  failure=OV_EREAD;
+	  goto seek_error;
+	}
+	if(got<0){
 	  vf->pcm_offset=ov_pcm_total(vf,-1);
 	  break;
 	}
@@ -1069,7 +1131,6 @@ int ov_raw_seek(OggVorbis_File *vf,ogg_int64_t pos){
       if(vf->ready_state>=STREAMSET)
 	if(vf->current_serialno!=ogg_page_serialno(&og)){
 	  _decode_clear(vf); /* clear out stream state */
-	  ogg_stream_destroy(work_os);
 	}
 
       if(vf->ready_state<STREAMSET){
@@ -1118,7 +1179,7 @@ int ov_raw_seek(OggVorbis_File *vf,ogg_int64_t pos){
   vf->pcm_offset=-1;
   ogg_stream_destroy(work_os);
   _decode_clear(vf);
-  return OV_EBADLINK;
+  return failure;
 }
 
 /* Page granularity seek (faster than sample granularity because we
@@ -1146,8 +1207,8 @@ int ov_pcm_seek_page(OggVorbis_File *vf,ogg_int64_t pos){
 
 
   if(link!=vf->current_link){
-    int ret=_set_link_number(vf,link);
-    if(ret) goto seek_error;
+    result=_set_link_number(vf,link);
+    if(result) goto seek_error;
   }else{
     vorbis_dsp_restart(vf->vd);
   }
@@ -1176,8 +1237,9 @@ int ov_pcm_seek_page(OggVorbis_File *vf,ogg_int64_t pos){
 	bisect=begin;
       }else{
 	/* take a (pretty decent) guess. */
-	bisect=begin + 
-	  (target-begintime)*(end-begin)/(endtime-begintime) - CHUNKSIZE;
+	bisect=begin;
+	if(endtime>begintime)
+	  bisect+=(target-begintime)*(end-begin)/(endtime-begintime) - CHUNKSIZE;
 	if(bisect<=begin)
 	  bisect=begin+1;
       }
@@ -1185,7 +1247,8 @@ int ov_pcm_seek_page(OggVorbis_File *vf,ogg_int64_t pos){
       _seek_helper(vf,bisect);
     
       while(begin<end){
-	result=_get_next_page(vf,&og,end-vf->offset);
+	result=OV_FALSE;
+	if(vf->offset<end)result=_get_next_page(vf,&og,end-vf->offset);
 	if(result==OV_EREAD) goto seek_error;
 	if(result<0){
 	  if(bisect<=begin+1)
@@ -1234,9 +1297,10 @@ int ov_pcm_seek_page(OggVorbis_File *vf,ogg_int64_t pos){
       _seek_helper(vf,best);
       vf->pcm_offset=-1;
       
-      if(_get_next_page(vf,&og,-1)<0){
+      result=_get_next_page(vf,&og,-1);
+      if(result<0){
 	ogg_page_release(&og);
-	return OV_EOF; /* shouldn't happen */
+	return result==OV_EREAD?OV_EREAD:OV_EOF; /* shouldn't happen */
       }
 
       ogg_stream_pagein(vf->os,&og);
@@ -1257,6 +1321,8 @@ int ov_pcm_seek_page(OggVorbis_File *vf,ogg_int64_t pos){
 	    if(result<0) goto seek_error;
 	    if(ogg_page_granulepos(&og)>-1 ||
 	       !ogg_page_continued(&og)){
+	      ogg_page_release(&og);
+	      ogg_packet_release(&op);
 	      return ov_raw_seek(vf,result);
 	    }
 	    vf->offset=result;
@@ -1352,7 +1418,15 @@ int ov_pcm_seek(OggVorbis_File *vf,ogg_int64_t pos){
       if(ret<0 && ret!=OV_HOLE)break;
       
       /* suck in a new page */
-      if(_get_next_page(vf,&og,-1)<0)break;
+      {
+	ogg_int64_t got=_get_next_page(vf,&og,-1);
+	if(got==OV_EREAD){
+	  ogg_page_release(&og);
+	  ogg_packet_release(&op);
+	  return OV_EREAD;
+	}
+	if(got<0)break;
+      }
       if(vf->current_serialno!=ogg_page_serialno(&og))_decode_clear(vf);
       
       if(vf->ready_state<STREAMSET){
@@ -1370,8 +1444,12 @@ int ov_pcm_seek(OggVorbis_File *vf,ogg_int64_t pos){
 
 	vf->current_link=link;
 	ret=_fetch_headers(vf,&vf->vi,&vf->vc,&vf->current_serialno,&og);
-	if(ret) return ret;
-	if(_make_decode_ready(vf))return OV_EBADLINK;
+	if(!ret && _make_decode_ready(vf))ret=OV_EBADLINK;
+	if(ret){
+	  ogg_page_release(&og);
+	  ogg_packet_release(&op);
+	  return ret;
+	}
 	lastblock=0;
       }
 
@@ -1391,14 +1469,17 @@ int ov_pcm_seek(OggVorbis_File *vf,ogg_int64_t pos){
     vorbis_dsp_read(vf->vd,samples);
     vf->pcm_offset+=samples;
     
-    if(samples<target)
-      if(_fetch_and_process_packet(vf,1,1)<=0)
+    if(samples<target){
+      ret=_fetch_and_process_packet(vf,1,1);
+      if(ret==OV_EREAD)break;
+      if(ret<=0)
 	vf->pcm_offset=ov_pcm_total(vf,-1); /* eof */
+    }
   }
 
   ogg_page_release(&og);
   ogg_packet_release(&op);
-  return 0;
+  return ret==OV_EREAD?OV_EREAD:0;
 }
 
 /* seek to a playback time relative to the decompressed pcm stream 
@@ -1407,11 +1488,16 @@ int ov_time_seek(OggVorbis_File *vf,ogg_int64_t milliseconds){
   /* translate time to PCM position and call ov_pcm_seek */
 
   int link=-1;
-  ogg_int64_t pcm_total=ov_pcm_total(vf,-1);
-  ogg_int64_t time_total=ov_time_total(vf,-1);
+  ogg_int64_t pcm_total,time_total;
 
   if(vf->ready_state<OPENED)return OV_EINVAL;
   if(!vf->seekable)return OV_ENOSEEK;
+  if(vf->ready_state<STREAMSET){ /* a failed seek leaves no headers */
+    int ret=_set_link_number(vf,vf->current_link);
+    if(ret)return ret;
+  }
+  pcm_total=ov_pcm_total(vf,-1);
+  time_total=ov_time_total(vf,-1);
   if(milliseconds<0 || milliseconds>time_total)return OV_EINVAL;
   
   /* which bitstream section does this time offset occur in? */
@@ -1437,11 +1523,16 @@ int ov_time_seek_page(OggVorbis_File *vf,ogg_int64_t milliseconds){
   /* translate time to PCM position and call ov_pcm_seek */
 
   int link=-1;
-  ogg_int64_t pcm_total=ov_pcm_total(vf,-1);
-  ogg_int64_t time_total=ov_time_total(vf,-1);
+  ogg_int64_t pcm_total,time_total;
 
   if(vf->ready_state<OPENED)return OV_EINVAL;
   if(!vf->seekable)return OV_ENOSEEK;
+  if(vf->ready_state<STREAMSET){ /* a failed seek leaves no headers */
+    int ret=_set_link_number(vf,vf->current_link);
+    if(ret)return ret;
+  }
+  pcm_total=ov_pcm_total(vf,-1);
+  time_total=ov_time_total(vf,-1);
   if(milliseconds<0 || milliseconds>time_total)return OV_EINVAL;
   
   /* which bitstream section does this time offset occur in? */
@@ -1480,7 +1571,7 @@ ogg_int64_t ov_time_tell(OggVorbis_File *vf){
   ogg_int64_t pcm_total=0;
   ogg_int64_t time_total=0;
   
-  if(vf->ready_state<OPENED)return OV_EINVAL;
+  if(vf->ready_state<OPENED || !vf->vi.rate)return OV_EINVAL;
   if(vf->seekable){
     pcm_total=ov_pcm_total(vf,-1);
     time_total=ov_time_total(vf,-1);

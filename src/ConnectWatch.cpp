@@ -2,10 +2,12 @@
 #include "ConnectWatch.h"
 #include "API.h"
 #include "Utils.h"
+#include <ApResolve.h>
+#include <TaskPriority.h>
 #include <Logger.h>
 #include <cJSON.h>
-#include <curl/curl.h>
 #include "Platform.h"
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -16,8 +18,8 @@ namespace {
 // TLS handshakes and cJSON on a whole cluster (see NetWorker.cpp).
 const int WATCH_STACK_SIZE = 0x80000;
 // The dealer drops a connection that stays silent; the web player pings
-// every 30 s.
-const uint64_t PING_US = 30ULL * 1000000ULL;
+// every 30 s. Nothing to say is not a fault: only a ping without an answer is.
+const uint64_t PING_US = 30ULL * 1000000ULL, ANSWER_US = 45ULL * 1000000ULL, HELD_US = 60ULL * 1000000ULL;
 // A cluster with a long queue runs to a few hundred KB; anything past this is
 // not one.
 
@@ -90,6 +92,7 @@ void ConnectWatch::setStatus(const std::string &s) {
 }
 
 void ConnectWatch::loop() {
+    setTaskPriority(TaskPriority::Network);
     int failures = 0;
     while (true) {
         if (!api_->has_token()) {
@@ -97,9 +100,12 @@ void ConnectWatch::loop() {
             continue;
         }
         uint64_t began = nowUs();
-        bool ok = session();
-        // A session that held a while was fine; start the backoff over.
-        if (ok && nowUs() - began > 60ULL * 1000000ULL) failures = 0;
+        int before = clusters_;
+        session();
+        // One that told something is asked again soon: the screen forgets the
+        // other device after 20 s (ConnectView).
+        if (nowUs() - began > HELD_US) failures = 0;
+        else if (clusters_ != before && failures > 1) failures = 1;
         failures = failures < 6 ? failures + 1 : 6;
         sceKernelDelayThread(static_cast<SceUInt>(5 << (failures - 1)) * 1000 * 1000 / 2);
     }
@@ -108,23 +114,31 @@ void ConnectWatch::loop() {
 // One websocket connection, until it drops. False when it never connected.
 bool ConnectWatch::session() {
     setStatus("connecting"); WebSocket socket;
-    if(!socket.connect("dealer.spotify.com", "/?access_token="+api_->access_token())) {
+    if(hosts_.empty())hosts_=resolveServers("dealer","dealer.spotify.com:443");
+    // Kept only if it holds: the next one is tried otherwise.
+    std::string host=hosts_.front();hosts_.erase(hosts_.begin());
+    if(!socket.connect(host.substr(0,host.find(":443")), "/?access_token="+api_->access_token())) {
+        logLine("Connect dealer: %s",socket.failure.empty()?"no answer":socket.failure.c_str());
         setStatus("connection failed"); return false;
     }
-    setStatus("connected"); logLine("Connect dealer connected");
-    uint64_t ping=nowUs();
+    setStatus("connected"); logLine("Connect dealer connected: %s",host.c_str());
+    uint64_t ping=nowUs(),heard=ping,began=ping;const char *why=nullptr;int words=0,system=0;
     while(true) {
         std::string message;int result=socket.receive(message);
-        if(result<0)break;
-        if(result==1&&!handleMessage(message))break;
-        if(nowUs()-ping>PING_US){if(!socket.send("{\"type\":\"ping\"}"))break;ping=nowUs();}
+        if(result<0){system=errno;break;}
+        if(result==1){words++;heard=nowUs();if(!handleMessage(socket,message)){why="observer refused";break;}continue;}
+        if(ping>heard){if(nowUs()-ping>ANSWER_US){why="silent";break;}}
+        else if(nowUs()-heard>PING_US){if(!socket.send("{\"type\":\"ping\"}")){why="ping not sent";break;}ping=nowUs();}
         sceKernelDelayThread(50000);
     }
-    {std::lock_guard<std::mutex> g(mutex_);connectionId_.clear();}
+    uint64_t end=nowUs();
+    logLine("Connect dealer lost after %u s: %s, errno %d, %d messages, the last one %u s ago",unsigned((end-began)/1000000),why?why:socket.failure.c_str(),system,words,unsigned((end-heard)/1000000));
+    if(end-began>HELD_US)hosts_.insert(hosts_.begin(),host);
+    {std::lock_guard<std::mutex> g(mutex_);connectionId_.clear();view_.lost(nowUs());}
     setStatus("disconnected");return true;
 }
 
-bool ConnectWatch::handleMessage(const std::string &msg) {
+bool ConnectWatch::handleMessage(WebSocket &socket, const std::string &msg) {
     cJSON *root = cJSON_Parse(msg.c_str());
     if (root == NULL) return true;
     bool keep = true;
@@ -132,7 +146,11 @@ bool ConnectWatch::handleMessage(const std::string &msg) {
         std::lock_guard<std::mutex> g(mutex_);
         messages_++;
     }
-    std::string uri = str(root, "uri");
+    std::string uri = str(root, "uri"), type = str(root, "type");
+    // Whoever asks waits for a word, before anything else is done. This observer
+    // cannot play, and says so: the player listens elsewhere (SpircController).
+    if (type == "request") socket.send("{\"type\":\"reply\",\"key\":" + jsonQuote(str(root, "key")) + ",\"payload\":{\"success\":false}}");
+    else if (type == "ping") socket.send("{\"type\":\"pong\"}");
     std::string connId = str(cJSON_GetObjectItemCaseSensitive(root, "headers"), "Spotify-Connection-Id");
     if (!connId.empty()) {
         {
@@ -203,7 +221,7 @@ void ConnectWatch::applyCluster(cJSON *cluster) {
     int64_t pos = num(ps, "position_as_of_timestamp");
     int64_t at = num(ps, "timestamp"), server = num(cluster, "server_timestamp_ms");
     if (s.playing && at > 0 && server > at) pos += server - at;
-    s.positionMs = pos;
+    s.positionMs = s.durationMs > 0 && pos > s.durationMs ? s.durationMs : pos;
     s.receivedAtUs = nowUs();
 
     std::string list;
@@ -215,31 +233,43 @@ void ConnectWatch::applyCluster(cJSON *cluster) {
     }
     s.devices = list;
 
+#ifdef SPOTIPSP_DEVKIT
     char *printed = cJSON_PrintUnformatted(cluster);
+#endif
     std::lock_guard<std::mutex> g(mutex_);
     clusters_++;
-    if (s.activeId != state_.activeId || s.playing != state_.playing || s.trackUri != state_.trackUri) {
+    auto &old = view_.look(s.receivedAtUs);
+    if (s.activeId != old.activeId || s.playing != old.playing || s.trackUri != old.trackUri) {
         CSPOT_LOG(info, "cluster: %s %s %s", s.deviceName.empty() ? "(none)" : s.deviceName.c_str(),
                   s.playing ? "playing" : "paused", s.trackUri.c_str());
     }
-    if (!injected_) {
-        s.version = state_.version + 1;
-        state_ = s;
-    }
+    view_.apply(s, s.receivedAtUs);
+#ifdef SPOTIPSP_DEVKIT
     if (printed != NULL) {
         sample_.assign(printed, strnlen(printed, 6000));
         free(printed);
     }
+#endif
 }
 
 ConnectState ConnectWatch::snapshot() const {
     std::lock_guard<std::mutex> g(mutex_);
-    return state_;
+    return view_.look(nowUs());
+}
+
+void ConnectWatch::claim() {
+    std::lock_guard<std::mutex> g(mutex_);
+    view_.claim(nowUs());
+}
+
+void ConnectWatch::expect(const std::string &action, int64_t value) {
+    std::lock_guard<std::mutex> g(mutex_);
+    view_.expect(action, value, nowUs());
 }
 
 std::string ConnectWatch::debugJson() const {
     std::lock_guard<std::mutex> g(mutex_);
-    const ConnectState &s = state_;
+    const ConnectState &s = view_.look(nowUs());
     return "{\"status\":" + jsonQuote(status_) +
            ",\"messages\":" + std::to_string(messages_) +
            ",\"clusters\":" + std::to_string(clusters_) +
@@ -278,17 +308,12 @@ bool ConnectWatch::transfer(const std::string &targetId) {
 
 void ConnectWatch::inject(ConnectState s) {
     std::lock_guard<std::mutex> g(mutex_);
-    injected_ = true;
     s.valid = true;
     s.receivedAtUs = nowUs();
-    s.version = state_.version + 1;
-    state_ = s;
+    view_.freeze(s);
 }
 
 void ConnectWatch::release() {
     std::lock_guard<std::mutex> g(mutex_);
-    injected_ = false;
-    unsigned version = state_.version + 1;
-    state_ = ConnectState();
-    state_.version = version;
+    view_.thaw();
 }

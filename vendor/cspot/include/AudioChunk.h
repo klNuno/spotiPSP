@@ -13,14 +13,6 @@
 
 class AudioChunk {
 private:
-    /**
-     * @brief Calculates a correct IV by performing bignum addition.
-     *
-     * @param num Number to add to IV.
-     * @return std::vector<uint8_t>
-     */
-    std::vector<uint8_t> getIVSum(uint32_t num);
-
     size_t decryptedCount = 0;
     size_t oldStartPos;
 
@@ -29,16 +21,23 @@ public:
     std::vector<uint8_t> decryptedData;
     std::vector<uint8_t> audioKey;
     bool keepInMemory = false;
+    // Milliseconds, wrapping. When this chunk last got data, or was asked for,
+    // and when the link last brought audio for any song: a slow answer is not a
+    // lost one.
+    static uint32_t clockMs();
+    static std::atomic<uint32_t> linkHeardAt;
+    std::atomic<uint32_t> heardAt{0};
     pthread_mutex_t loadingMutex;
     std::mutex dataAccessMutex;
-    uint32_t startPosition;
-    uint32_t endPosition;
+    std::atomic<uint32_t> startPosition;   // both corrected by the chunk manager when it is complete
+    std::atomic<uint32_t> endPosition;
     uint16_t seqId;
 
     size_t headerFileSize = -1;
     // Written by the chunk manager, polled by the reading thread.
     std::atomic<bool> isLoaded = false;
     std::atomic<bool> isFailed = false;
+    std::atomic<bool> linkLost = false;   // why it failed: the link went, the server refused nothing
 
     /**
      * @brief Triggered when audiochunk is fully downloaded and decrypted.
@@ -74,6 +73,7 @@ public:
      *
      * @param data encrypted binary audio data.
      */
+    void appendData(const uint8_t *data, size_t len);
     void appendData(const std::vector<uint8_t> &data);
 
     /**

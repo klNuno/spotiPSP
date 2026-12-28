@@ -4,6 +4,16 @@
 #include "SpotifyTrack.h"
 #include <cstring>
 
+// The account is told the whole queue, about 10 KB for a hundred songs.
+static constexpr std::chrono::milliseconds TELL_EVERY{250};
+// A song that is still silent after this can be asked for again.
+static constexpr std::chrono::seconds LOAD_PATIENCE{15};
+// Songs asked for closer than this are a burst of skips: only the one it stops
+// on costs a key.
+static constexpr uint32_t BURST_MS = 600;
+// Songs without sound cost a key each, those that are withdrawn only a question.
+static constexpr int SILENT_IN_ROW = 3, UNAVAILABLE_IN_ROW = 20;
+
 SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
                                  std::string username,
                                  std::shared_ptr<AudioSink> audioSink) {
@@ -13,29 +23,74 @@ SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
     this->state = std::make_unique<PlayerState>(manager->timeProvider);
     this->username = username;
 
-    player->endOfFileCallback = [=]() {
-        // nextTrack() wraps to index 0 and pauses at the end of the queue.
-        if (state->nextTrack()) {
-            loadTrack();
-        } else if (queueContinues) {
-            queueEnded();   // the app sends the next part of a long list
-        } else if (repeatQueue) {
-            loadTrack();
-        }
-    };
-
+    player->endOfFileCallback = [this](uint32_t load) { post(load, [this] { songEnded(); }); };
+    player->loadFailedCallback = [this](uint32_t load, int code) { post(load, [this, code] { loadFailed(code); }); };
     player->setVolume(configMan->volume);
-    player->loadFailedCallback = [this](int code) {
-        loading = false;
-        pausedWhileLoading = true;
-        flushAudio();
-        setPause(true);
-        sendEvent(CSpotEventType::LOAD_FAILED, code);
-    };
     subscribe();
 }
 
 SpircController::~SpircController() {
+}
+
+void SpircController::post(uint32_t load, std::function<void()> event) {
+    std::lock_guard<std::mutex> guard(eventsMutex);
+    events.push_back([this, load, event = std::move(event)] {
+        if (load == player->loads) event();   // else a skip came first
+    });
+    manager->wake();
+}
+
+void SpircController::update() {
+    std::vector<std::function<void()>> ready;
+    {
+        std::lock_guard<std::mutex> guard(eventsMutex);
+        ready.swap(events);
+    }
+    for (auto &event : ready) event();
+    player->update();
+    if (!loading) player->prepare(stopped ? nullptr : state->following(repeatQueue && !queueContinues));
+
+    // Not while the last word is still waiting for the network.
+    auto now = std::chrono::steady_clock::now();
+    if (!untold || now - toldAt < TELL_EVERY || !manager->flush()) return;
+    untold = false;
+    toldAt = now;
+    sendCmd(MessageType_kMessageTypeNotify);
+}
+
+void SpircController::songEnded() {
+    silentInRow = unavailableInRow = 0;
+    previousIndex = state->innerFrame.state.playing_track_index;
+    goOn();
+}
+
+void SpircController::goOn() {
+    // nextTrack() wraps to index 0 and pauses at the end of the queue.
+    if (state->nextTrack()) {
+        loadTrack(0, pauseAsked, true);
+    } else if (queueContinues) {
+        queueEnded();   // the app sends the next part of a long list
+    } else if (repeatQueue) {
+        loadTrack(0, pauseAsked, true);
+    } else {
+        stopped = true;
+        sendEvent(CSpotEventType::QUEUE_END);
+        notify();
+    }
+}
+
+void SpircController::loadFailed(int code) {
+    if (code == SpotifyTrack::Waiting) return sendEvent(CSpotEventType::LOAD_WAITS);
+    loading = false;
+    // The music goes on without it, but not through the whole queue. Only a song
+    // asked for says why it is silent.
+    if (code == SpotifyTrack::Silent && ++silentInRow < SILENT_IN_ROW) return goOn();
+    if (code == SpotifyTrack::Unavailable && followsSong && ++unavailableInRow < UNAVAILABLE_IN_ROW) return goOn();
+    previousIndex = state->innerFrame.state.playing_track_index;
+    flushAudio();
+    setPause(true);
+    stopped = true;
+    sendEvent(CSpotEventType::LOAD_FAILED, code);
 }
 
 void SpircController::subscribe() {
@@ -45,7 +100,7 @@ void SpircController::subscribe() {
         CSPOT_LOG(debug, "Sent kMessageTypeHello!");
     };
     mercuryCallback subLambda = [=](std::unique_ptr<MercuryResponse> res) {
-        this->handleFrame(res->parts[0]);
+        if (!res->parts.empty()) this->handleFrame(res->parts[0]);
     };
 
     manager->execute(MercuryType::SUB,
@@ -54,10 +109,16 @@ void SpircController::subscribe() {
 }
 
 void SpircController::setPause(bool isPaused, bool notifyPlayer) {
-    if (loading) pausedWhileLoading = isPaused;
+    if (!isPaused && !state->innerFrame.state.track_count) return;   // nothing was chosen yet
+    pauseAsked = isPaused;
     // Playing again after yieldPlayback: claim the active slot back, so Spotify
     // stops the device that took it.
     if (!isPaused && !state->isActive()) state->setActive(true);
+    if (!isPaused && stopped) {
+        loadTrack();
+        notify();
+        return;
+    }
     sendEvent(CSpotEventType::PLAY_PAUSE, isPaused);
     if (isPaused) {
         CSPOT_LOG(debug, "External pause command");
@@ -71,21 +132,13 @@ void SpircController::setPause(bool isPaused, bool notifyPlayer) {
     notify();
 }
 
-void SpircController::disconnect(void) {
-    skipTo();
-    state->setActive(false);
-    notify();
-    // Send the event at the end at it might be a last gasp
-    sendEvent(CSpotEventType::DISC);
-}
-
 void SpircController::yieldPlayback() {
     state->setActive(false);
     setPause(true);
 }
 
 void SpircController::playToggle() {
-    bool paused = loading ? pausedWhileLoading.load()
+    bool paused = loading ? pauseAsked.load()
                           : state->innerFrame.state.status == PlayStatus_kPlayStatusPause;
     setPause(!paused);
 }
@@ -113,28 +166,78 @@ void SpircController::setRemoteVolume(int volume) {
 // A skip asked by a user (here or on another device): stop the current track and
 // its buffered audio now instead of letting them play while the next one loads.
 // The end of a track takes endOfFileCallback instead and stays gapless.
+// So does a song still loading: past the end of the queue nothing replaces it,
+// and it started the queue again once loaded.
 void SpircController::skipTo() {
+    player->dropLoad();
+    loading = false;
     player->cancelCurrentTrack();
     flushAudio();
 }
 
+// X pressed again on a song that takes a few seconds to come started it over
+// each time, from the first request.
+bool SpircController::aboutToPlay(const pb_bytes_array_t *gid) {
+    auto &s = state->innerFrame.state;
+    if (!fromStart || followsSong || stopped || !gid || s.playing_track_index >= s.track_count || (!loading && heard())) return false;
+    if (std::chrono::steady_clock::now() - loadedAt > LOAD_PATIENCE) return false;
+    auto own = s.track[s.playing_track_index].gid;
+    return own && own->size == gid->size && memcmp(own->bytes, gid->bytes, gid->size) == 0;
+}
+
+// Once stopped, R and L start from the song shown: the queue is back on its
+// first one.
+void SpircController::backToShown() {
+    if (stopped && previousIndex >= 0) state->innerFrame.state.playing_track_index = previousIndex;
+}
+
 void SpircController::nextSong() {
     skipTo();
-    if (state->nextTrack()) {
+    backToShown();
+    // "Repeat this track" holds at its end, not against a skip.
+    bool repeatTrack = state->innerFrame.state.repeat;
+    state->setRepeat(false);
+    int left = state->innerFrame.state.playing_track_index;
+    bool more = state->nextTrack();
+    state->setRepeat(repeatTrack);
+    if (more) {
         loadTrack();
     } else if (queueContinues) {
+        pauseAsked = false;
         queueEnded();
     } else if (repeatQueue) {
         loadTrack();
+    } else {
+        previousIndex = left;   // still the song shown
+        stopped = true;
+        sendEvent(CSpotEventType::QUEUE_END);
     }
     notify();
 }
 
 void SpircController::prevSong() {
-    skipTo();
+    backToShown();
+    auto &s = state->innerFrame.state;
+    uint32_t left = s.playing_track_index;
     state->prevTrack();
+    if (s.playing_track_index == left && s.track_count && aboutToPlay(s.track[left].gid)) return;
+    skipTo();
     loadTrack();
     notify();
+}
+
+void SpircController::seekPrevious(uint32_t positionMs, bool paused) {
+    if (previousIndex < 0) return;
+    skipTo();
+    state->innerFrame.state.playing_track_index = previousIndex;
+    loadTrack(positionMs, paused);
+    state->updatePositionMs(positionMs);
+    notify();
+}
+
+void SpircController::queueReplaced(bool continues) {
+    queueContinues = continues;
+    previousIndex = -1;
 }
 
 void SpircController::handleFrame(std::vector<uint8_t> &data) {
@@ -175,18 +278,15 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
         CSPOT_LOG(debug, "Notify frame");
         // Pause the playback if another player took control
         if (state->isActive() &&
-            state->remoteFrame.device_state.is_active) {
-            disconnect();
+            state->remoteFrame.device_state.is_active &&
+            !state->saidBefore(state->remoteFrame.device_state)) {
+            yieldPlayback();
         }
         break;
     }
     case MessageType_kMessageTypeSeek: {
-        CSPOT_LOG(debug, "Seek command");
-        sendEvent(CSpotEventType::SEEK, (int) state->remoteFrame.position);
-        state->updatePositionMs(state->remoteFrame.position);
-        this->player->seekMs(state->remoteFrame.position);
-        flushAudio();
-        notify();
+        CSPOT_LOG(info, "Seek command");
+        seek(state->remoteFrame.position);
         break;
     }
     case MessageType_kMessageTypeVolume:
@@ -208,11 +308,12 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
         prevSong();
         break;
     case MessageType_kMessageTypeLoad: {
-        CSPOT_LOG(debug, "Load frame!");
+        CSPOT_LOG(info, "Load frame!");
+        if (!state->remoteFrame.state.track_count) break;
 
         state->setActive(true);
         skipTo();
-        queueContinues = false;   // a phone's queue, not the app's long list
+        queueReplaced(false);   // a phone's queue, not the app's long list
 
         // Every sane person on the planet would expect std::move to work here.
         // And it does... on every single platform EXCEPT for ESP32 for some
@@ -225,6 +326,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
         loadTrack(state->remoteFrame.state.position_ms,
                   state->remoteFrame.state.status != PlayStatus_kPlayStatusPlay);
         state->updatePositionMs(state->remoteFrame.state.position_ms);
+        reportQueue();
 
         this->notify();
         break;
@@ -232,12 +334,16 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
     case MessageType_kMessageTypeReplace: {
         CSPOT_LOG(debug, "Got replace frame!");
         state->updateTracks();
+        queueReplaced(false);
+        reportQueue();
         this->notify();
         break;
     }
     case MessageType_kMessageTypeShuffle: {
         CSPOT_LOG(debug, "Got shuffle frame");
         state->setShuffle(state->remoteFrame.state.shuffle);
+        queueReplaced(false);
+        reportQueue();
         this->notify();
         break;
     }
@@ -276,10 +382,19 @@ static std::vector<uint8_t> trackGid(const std::string &uri) {
     return gid;
 }
 
-void SpircController::playTracks(const std::vector<std::string> &uris,
-                                 const std::string &contextUri, uint32_t index,
-                                 bool continues) {
-    queueContinues = continues;
+void SpircController::reportQueue() {
+    if (!queueTaken) return;
+    std::vector<std::vector<uint8_t>> gids;
+    auto &s = state->innerFrame.state;
+    for (pb_size_t i = 0; i < s.track_count; i++) {
+        auto gid = s.track[i].gid;
+        gids.push_back(gid ? std::vector<uint8_t>(gid->bytes, gid->bytes + gid->size) : std::vector<uint8_t>());
+    }
+    queueTaken(std::move(gids), s.playing_track_index);
+}
+
+bool SpircController::queueTracks(const std::vector<std::string> &uris,
+                                  const std::string &contextUri, uint32_t index) {
     std::vector<std::pair<std::string, std::vector<uint8_t>>> tracks;
     uint32_t start = 0;
     for (size_t i = 0; i < uris.size(); i++) {
@@ -289,8 +404,8 @@ void SpircController::playTracks(const std::vector<std::string> &uris,
         tracks.push_back({uris[i], gid});
     }
     if (tracks.empty()) {
-        CSPOT_LOG(error, "playTracks: no playable track");
-        return;
+        CSPOT_LOG(error, "queue: no playable track");
+        return false;
     }
 
     // Build the queue in remoteFrame and let updateTracks copy it, the same
@@ -312,19 +427,54 @@ void SpircController::playTracks(const std::vector<std::string> &uris,
     rs.context_uri = strdup(contextUri.c_str());
     rs.has_playing_track_index = true;
     rs.playing_track_index = start;
+    return true;
+}
 
+void SpircController::updateQueue(const std::vector<std::string> &uris,
+                                  const std::string &contextUri, bool continues) {
+    auto &s = state->innerFrame.state;
+    if (s.track_count == 0 || s.playing_track_index >= s.track_count) return;
+    auto playing = s.track[s.playing_track_index].gid;
+    uint32_t index = 0;
+    for (size_t i = 0; playing && i < uris.size(); i++) {
+        auto gid = trackGid(uris[i]);
+        if (gid.size() == playing->size && memcmp(gid.data(), playing->bytes, gid.size()) == 0) { index = i; break; }
+    }
+    if (!queueTracks(uris, contextUri, index)) return;
+    queueReplaced(continues);
+    state->updateTracks();
+    notify();
+}
+
+void SpircController::playTracks(const std::vector<std::string> &uris,
+                                 const std::string &contextUri, uint32_t index,
+                                 bool continues, bool follows) {
+    if (!queueTracks(uris, contextUri, index)) return;
+    queueReplaced(continues);
     state->setActive(true);
-    skipTo();
+    auto &asked = state->remoteFrame.state;
+    if (!follows && aboutToPlay(asked.track[asked.playing_track_index].gid)) {
+        state->updateTracks();
+        if (loading ? pauseAsked.load() : state->innerFrame.state.status == PlayStatus_kPlayStatusPause) setPause(false);
+        notify();
+        return;
+    }
+    if (!follows) skipTo();
     state->updateTracks();
     state->updatePositionMs(0);
-    loadTrack(0, false);
+    loadTrack(0, follows && pauseAsked, follows);
     notify();
 }
 
 void SpircController::seek(uint32_t positionMs) {
-    sendEvent(CSpotEventType::SEEK, (int) positionMs);
+    if (loading) {
+        loadTrack(positionMs, pauseAsked, followsSong);   // there is no stream to move yet
+    } else {
+        fromStart = false;
+        sendEvent(CSpotEventType::SEEK, (int) positionMs);
+        player->seekMs(positionMs);
+    }
     state->updatePositionMs(positionMs);
-    player->seekMs(positionMs);
     flushAudio();
     notify();
 }
@@ -344,33 +494,46 @@ void SpircController::setRepeat(int mode) {
 }
 
 void SpircController::reloadAfterReconnect() {
+    player->prepare(nullptr);   // its answers went with the link
     if (!loading) return;
     CSPOT_LOG(info, "Reconnected during a load, loading the track again");
-    loadTrack(loadPositionMs, loadPaused || pausedWhileLoading);
+    loadTrack(loadPositionMs, pauseAsked, followsSong);
 }
 
-void SpircController::loadTrack(uint32_t position_ms, bool isPaused) {
+void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follows) {
+    if (!state->innerFrame.state.track_count) return;   // L before any song was chosen
     sendEvent(CSpotEventType::LOAD, (int) position_ms);
     state->setPlaybackState(PlaybackState::Loading);
-    pausedWhileLoading = false;
+    pauseAsked = isPaused;
+    stopped = false;
+    followsSong = follows;
     loading = true;
     loadPositionMs = position_ms;
-    loadPaused = isPaused;
-    std::function<void()> loadedLambda = [=]() {
-        // Loading finished, notify that playback started. A pause asked while
-        // it loaded (a tap, the sleep timer) holds.
-        bool paused = isPaused || pausedWhileLoading;
+    fromStart = position_ms == 0;
+    auto now = std::chrono::steady_clock::now();
+    if (!follows) {
+        silentInRow = unavailableInRow = 0;
+        if (now - loadedAt < std::chrono::milliseconds(BURST_MS)) manager->restKeys(BURST_MS);
+    }
+    loadedAt = now;
+    std::function<bool()> loadedLambda = [=]() {
+        // Loading finished, notify that playback started. What was asked while
+        // it loaded, pause or play, holds.
+        bool paused = pauseAsked;
         loading = false;
         setPause(paused, false);
         sendEvent(CSpotEventType::PLAYBACK_START);
+        return paused;
     };
 
     player->handleLoad(state->getCurrentTrack(), loadedLambda, position_ms,
                        isPaused);
 }
 
+// update() tells it. Each press used to send the queue, twice when a song
+// started, on the thread that answers the next press.
 void SpircController::notify() {
-    this->sendCmd(MessageType_kMessageTypeNotify);
+    untold = true;
 }
 
 void SpircController::sendEvent(CSpotEventType eventType, std::variant<TrackInfo, int, bool> data) {

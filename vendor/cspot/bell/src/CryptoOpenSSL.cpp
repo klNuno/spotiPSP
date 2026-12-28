@@ -99,25 +99,30 @@ std::vector<uint8_t> CryptoOpenSSL::sha1HMAC(const std::vector<uint8_t>& inputKe
 }
 
 // AES CTR
-void CryptoOpenSSL::aesCTRXcrypt(const std::vector<uint8_t>& key, std::vector<uint8_t>& iv, uint8_t* buffer, size_t nbytes)
+void CryptoOpenSSL::aesCTRXcrypt(const uint8_t* key, size_t keyLen, uint8_t* iv, uint8_t* buffer, size_t nbytes)
 {
     // Prepare AES_KEY
     auto cryptoKey = AES_KEY();
-    AES_set_encrypt_key(key.data(), 128, &cryptoKey);
+    AES_set_encrypt_key(key, static_cast<int>(keyLen * 8), &cryptoKey);
 
     // Needed for openssl internal cache
     unsigned char ecountBuf[16] = {0};
     unsigned int offsetInBlock = 0;
 
     CRYPTO_ctr128_encrypt(
-            buffer,
-            buffer,
+        buffer,
+        buffer,
         nbytes,
         &cryptoKey,
-        iv.data(),
+        iv,
         ecountBuf,
         &offsetInBlock,
         block128_f(AES_encrypt));
+}
+
+void CryptoOpenSSL::aesCTRXcrypt(const std::vector<uint8_t>& key, std::vector<uint8_t>& iv, uint8_t* buffer, size_t nbytes)
+{
+    aesCTRXcrypt(key.data(), key.size(), iv.data(), buffer, nbytes);
 }
 
 void CryptoOpenSSL::aesECBdecrypt(const std::vector<uint8_t>& key, std::vector<uint8_t>& data)

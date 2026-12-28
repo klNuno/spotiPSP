@@ -1,5 +1,6 @@
+#include "TaskPriority.h"
 #include "MercuryManager.h"
-#include <iostream>
+#include <stdexcept>
 #include "Logger.h"
 #ifdef SPOTIPSP_DEVKIT
 #include <atomic>
@@ -26,9 +27,11 @@ MercuryManager::MercuryManager(std::unique_ptr<Session> session): bell::Task("me
     this->sequenceId = 0x00000001;
     this->audioChunkManager = std::make_unique<AudioChunkManager>();
     this->audioChunkSequence = 0;
-    this->audioKeySequence = 0;
+    this->audioKeySequence = 1;   // 0: a free place in keys
+    this->keysAfter = AudioChunk::clockMs();
     this->queue = std::vector<std::unique_ptr<Packet>>();
     queueSemaphore = std::make_unique<WrappedSemaphore>(200);
+    lastPingAt = AudioChunk::clockMs();
 
     this->session->shanConn->conn->timeoutHandler = [this]() {
         return this->timeoutHandler();
@@ -43,21 +46,32 @@ MercuryManager::~MercuryManager()
 bool MercuryManager::timeoutHandler()
 {
     if (!isRunning) return true;
-        
-    auto currentTimestamp = timeProvider->getSyncedTimestamp();
+    if (networkUp && !networkUp()) return true;
 
-    if (this->lastRequestTimestamp != -1 && currentTimestamp - this->lastRequestTimestamp > AUDIOCHUNK_TIMEOUT_MS)
+    // Signed: the other threads write these dates, and "| 1" puts one up to a
+    // millisecond ahead of the clock. Unsigned, that was a wait of 49 days.
+    uint32_t asked = this->lastRequestAt, pinged = this->lastPingAt, now = AudioChunk::clockMs();
+    if ((asked != 0 && int32_t(now - asked) > AUDIOCHUNK_TIMEOUT_MS) || this->audioChunkManager->isSilent(AUDIOCHUNK_TIMEOUT_MS))
     {
-        CSPOT_LOG(debug, "Reconnection required, no mercury response");
+        CSPOT_LOG(info, "Reconnection required, no mercury response");
         return true;
     }
 
-    if (currentTimestamp - this->lastPingTimestamp > PING_TIMEOUT_MS)
+    if (int32_t(now - pinged) > PING_TIMEOUT_MS)
     {
-        CSPOT_LOG(debug, "Reconnection required, no ping received");
+        CSPOT_LOG(info, "Reconnection required, no ping received");
         return true;
     }
     return false;
+}
+
+// Before sending: an answer that came first was forgotten, and the link was
+// dropped for its silence. The oldest question counts: each new one used to push
+// the date back, and a dead link lasted 10 s on a PSP-3000 (2026-12-28).
+void MercuryManager::awaitAnswer()
+{
+    uint32_t none = 0;
+    this->lastRequestAt.compare_exchange_strong(none, AudioChunk::clockMs() | 1);
 }
 
 void MercuryManager::unregisterMercuryCallback(uint64_t seqId)
@@ -70,13 +84,46 @@ void MercuryManager::unregisterMercuryCallback(uint64_t seqId)
     }
 }
 
-void MercuryManager::requestAudioKey(std::vector<uint8_t> trackId, std::vector<uint8_t> fileId, audioKeyCallback& audioCallback, const void *owner)
+uint32_t MercuryManager::keyRest()
 {
+    int32_t left = int32_t(this->keysAfter - AudioChunk::clockMs());
+    return left > 0 ? left : 0;
+}
+
+void MercuryManager::restKeys(uint32_t ms)
+{
+    if (keyRest() < ms) this->keysAfter = AudioChunk::clockMs() + ms;
+}
+
+bool MercuryManager::requestAudioKey(const std::vector<uint8_t> &trackId, const std::vector<uint8_t> &fileId, audioKeyCallback& audioCallback, const void *owner)
+{
+    std::array<uint8_t, 36> of{};
+    std::copy_n(trackId.begin(), std::min<size_t>(trackId.size(), 16), of.begin());
+    std::copy_n(fileId.begin(), std::min<size_t>(fileId.size(), 20), of.begin() + 16);
     std::lock_guard<std::recursive_mutex> callbackGuard(callbackMutex);
-    std::lock_guard<std::mutex> guard(reconnectionMutex);
-    auto buffer = fileId;
+    Key *place = std::find_if(keys.begin(), keys.end(), [&](const Key &k) { return k.sequence && k.of == of; });
+    if (place == keys.end())
+        place = std::min_element(keys.begin(), keys.end(), [](const Key &a, const Key &b) { return a.sequence < b.sequence; });
+    else if (place->given)
+    {
+        std::vector<uint8_t> answer(4);
+        answer.insert(answer.end(), place->key.begin(), place->key.end());
+        audioCallback(true, answer);
+        return true;
+    }
+    std::lock_guard<std::mutex> guard(sessionMutex);
+    if (!connected) return true;   // the song is loaded again once the link is back
+    bool asked = keyAwaited && place->of == of && place->sequence == this->audioKeySequence - 1;
+    // The song that asked for it only asks again when it has waited enough.
+    bool coming = asked && owner != this->keyCallbackOwner && AudioChunk::clockMs() - keyAskedAt < KEY_PATIENCE_MS;
+    if (!coming && keyRest()) return false;
     this->keyCallback = audioCallback;
     this->keyCallbackOwner = owner;
+    if (coming) return true;
+    *place = {this->audioKeySequence, asked ? place->sequence : 0, false, of, {}};
+    keyAwaited = true;
+    keyAskedAt = AudioChunk::clockMs();
+    auto buffer = fileId;
     // Structure: [FILEID] [TRACKID] [4 BYTES SEQUENCE ID] [0x00, 0x00]
     buffer.insert(buffer.end(), trackId.begin(), trackId.end());
     auto audioKeySequence = pack<uint32_t>(htonl(this->audioKeySequence));
@@ -87,9 +134,9 @@ void MercuryManager::requestAudioKey(std::vector<uint8_t> trackId, std::vector<u
     // Bump audio key sequence
     this->audioKeySequence += 1;
 
-    // Used for broken connection detection
-    this->lastRequestTimestamp = timeProvider->getSyncedTimestamp();
+    awaitAnswer();
     this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_KEY_REQUEST_COMMAND), buffer);
+    return true;
 }
 
 // A finished track is deleted after the next one may already have asked for
@@ -111,7 +158,8 @@ std::shared_ptr<AudioChunk> MercuryManager::fetchAudioChunk(std::vector<uint8_t>
 
 std::shared_ptr<AudioChunk> MercuryManager::fetchAudioChunk(std::vector<uint8_t> fileId, std::vector<uint8_t>& audioKey, uint32_t startPos, uint32_t endPos)
 {
-    std::lock_guard<std::mutex> guard(reconnectionMutex);
+    std::unique_lock<std::mutex> guard(sessionMutex);
+    linked.wait(guard, [this] { return connected || !isRunning; });
     auto sampleStartBytes = pack<uint32_t>(htonl(startPos));
     auto sampleEndBytes = pack<uint32_t>(htonl(endPos));
 
@@ -132,53 +180,78 @@ std::shared_ptr<AudioChunk> MercuryManager::fetchAudioChunk(std::vector<uint8_t>
     uint16_t sequence = this->audioChunkSequence;
     this->audioChunkSequence += 1;
     auto chunk = this->audioChunkManager->registerNewChunk(sequence, audioKey, startPos, endPos);
-    this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_CHUNK_REQUEST_COMMAND), buffer);
+    if (!connected)
+    {
+        this->audioChunkManager->failAllChunks();   // stop() came instead of a link
+        return chunk;
+    }
 
-    // Used for broken connection detection
-    this->lastRequestTimestamp = this->timeProvider->getSyncedTimestamp();
+    this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_CHUNK_REQUEST_COMMAND), buffer);
     return chunk;
 }
 
+bool MercuryManager::isConnected()
+{
+    std::lock_guard<std::mutex> guard(sessionMutex);
+    return connected;
+}
+
+// On the receiving thread, the only other user of session.
 void MercuryManager::reconnect()
 {
-    std::lock_guard<std::mutex> guard(this->reconnectionMutex);
-    this->lastPingTimestamp = -1;
-    this->lastRequestTimestamp = -1;
-RECONNECT:
-    if (!isRunning) return;
-    CSPOT_LOG(debug, "Trying to reconnect...");
-    try
     {
-        if (this->session->shanConn->conn != nullptr)
-        {
-            this->session->shanConn->conn->timeoutHandler = nullptr;
-        }
-        this->audioChunkManager->failAllChunks();
-        if (this->session->authBlob != nullptr)
-        {
-            this->lastAuthBlob = this->session->authBlob;
-        }
-        this->session = std::make_unique<Session>();
-        this->session->connectWithRandomAp();
-        this->session->authenticate(this->lastAuthBlob);
-        this->session->shanConn->conn->timeoutHandler = [this]() {
-            return this->timeoutHandler();
-        };
-        CSPOT_LOG(debug, "Reconnected successfuly :)");
+        std::lock_guard<std::mutex> guard(this->sessionMutex);
+        connected = false;
+        keyAwaited = false;
+        if (this->session->authBlob != nullptr) this->lastAuthBlob = this->session->authBlob;
+        this->session = nullptr;
     }
-    catch (...)
+    this->lastRequestAt = 0;
+    this->audioChunkManager->failAllChunks(true);
+    // Handshakes: the decoder and the screen go first until the link is back.
+    setTaskPriority(TaskPriority::Network);
+    for (int failures = 0; isRunning;)
     {
-        CSPOT_LOG(debug, "Reconnection failed, willl retry in %d secs", RECONNECTION_RETRY_MS / 1000);
-        usleep(RECONNECTION_RETRY_MS * 1000);
-        goto RECONNECT;
-        //reconnect();
+        failures++;
+        CSPOT_LOG(info, "Trying to reconnect...");
+        try
+        {
+            if (connectNetwork) connectNetwork(failures > 1 && failures % 2 == 1);
+            // Each try gives up the access point it fails on.
+            if (networkUp && !networkUp()) throw std::runtime_error("no network");
+            auto fresh = std::make_unique<Session>();
+            fresh->connectWithRandomAp();
+            failures = 0;   // the Wi-Fi works: whatever fails now, joining it again would not help
+            // A refusal is no link: taken for one, it was lost at once and asked
+            // for again without a pause.
+            if (fresh->authenticate(this->lastAuthBlob).empty()) throw std::runtime_error("login refused");
+            fresh->shanConn->conn->timeoutHandler = [this]() {
+                return this->timeoutHandler();
+            };
+            this->lastPingAt = AudioChunk::clockMs();
+            {
+                std::lock_guard<std::mutex> guard(this->sessionMutex);
+                this->session = std::move(fresh);
+                connected = true;
+            }
+            linked.notify_all();
+            setTaskPriority(TaskPriority::Receive);
+            CSPOT_LOG(info, "Reconnected successfuly :)");
+            return;
+        }
+        catch (...)
+        {
+            CSPOT_LOG(info, "Reconnection failed, willl retry in %d secs", RECONNECTION_RETRY_MS / 1000);
+            usleep(RECONNECTION_RETRY_MS * 1000);
+        }
     }
+    setTaskPriority(TaskPriority::Receive);
 }
 
 bool MercuryManager::dropLink(bool writeOnly)
 {
-    std::unique_lock<std::mutex> guard(this->reconnectionMutex, std::try_to_lock);
-    if (!guard.owns_lock() || this->session == nullptr || this->session->shanConn == nullptr ||
+    std::lock_guard<std::mutex> guard(this->sessionMutex);
+    if (!connected || this->session == nullptr || this->session->shanConn == nullptr ||
         this->session->shanConn->conn == nullptr || this->session->shanConn->conn->apSock < 0)
     {
         return false;
@@ -196,6 +269,7 @@ bool MercuryManager::dropLink(bool writeOnly)
 
 void MercuryManager::runTask()
 {
+    setTaskPriority(TaskPriority::Receive);
     std::scoped_lock lock(this->runningMutex);
     // Listen for mercury replies and handle them accordingly
     isRunning = true;
@@ -225,13 +299,13 @@ void MercuryManager::runTask()
         {
             this->timeProvider->syncWithPingPacket(packet->data);
 
-            this->lastPingTimestamp = this->timeProvider->getSyncedTimestamp();
+            this->lastPingAt = AudioChunk::clockMs();
             this->session->shanConn->sendPacket(0x49, packet->data);
         }
         else if (static_cast<MercuryType>(packet->command) == MercuryType::AUDIO_CHUNK_SUCCESS_RESPONSE)
         {
-            this->lastRequestTimestamp = -1;
-            this->audioChunkManager->handleChunkData(packet->data, false);
+            this->lastRequestAt = 0;
+            this->audioChunkManager->handleChunkData(std::move(packet->data), false);
         }
         else
         {
@@ -247,24 +321,40 @@ void MercuryManager::runTask()
 void MercuryManager::stop() {
     std::scoped_lock stop(this->stopMutex); 
     CSPOT_LOG(debug, "Stopping mercury manager");
-    isRunning = false;
+    {
+        std::lock_guard<std::mutex> guard(sessionMutex);
+        isRunning = false;
+    }
+    linked.notify_all();
     audioChunkManager->close();
     std::scoped_lock lock(this->runningMutex);
     CSPOT_LOG(debug, "mercury stopped");
 }
 
-void MercuryManager::updateQueue() {
-    if (queueSemaphore->twait() == 0) {
+void MercuryManager::wake() {
+    queueSemaphore->give();
+}
+
+bool MercuryManager::flush() {
+    std::lock_guard<std::mutex> guard(sessionMutex);
+    return !connected || this->session->shanConn->conn->flush();
+}
+
+// One packet each time, and the loop around it slept: an answer that came
+// behind a few others took a tenth of a second to be read.
+void MercuryManager::updateQueue(long waitMs) {
+    queueSemaphore->twait(waitMs);
+    for (;;) {
         std::unique_ptr<Packet> packet;
         {
             std::lock_guard<std::mutex> guard(queueMutex);
-            if (queue.empty()) return;
+            if (queue.empty()) break;
             packet = std::move(this->queue[0]);
             this->queue.erase(this->queue.begin());
         }
         {
             if(packet == nullptr){
-                return;
+                continue;
             }
             CSPOT_LOG(debug, "Received packet with code %d of length %d", packet->command, packet->data.size());
             switch (static_cast<MercuryType>(packet->command))
@@ -272,6 +362,7 @@ void MercuryManager::updateQueue() {
             case MercuryType::COUNTRY_CODE_RESPONSE:
             {
 
+                if (packet->data.size() < 2) break;
                 memcpy(countryCode, packet->data.data(), 2);
                 CSPOT_LOG(debug, "Received country code: %.2s", countryCode);
                 break;
@@ -279,24 +370,47 @@ void MercuryManager::updateQueue() {
             case MercuryType::AUDIO_KEY_FAILURE_RESPONSE:
             case MercuryType::AUDIO_KEY_SUCCESS_RESPONSE:
             {
-                this->lastRequestTimestamp = -1;
+                this->lastRequestAt = 0;
 
+                if (packet->data.size() < 6) break;
                 // First four bytes mark the sequence id
                 auto seqId = ntohl(extract<uint32_t>(packet->data, 0));
-                std::lock_guard<std::recursive_mutex> callbackGuard(callbackMutex);
-                if (seqId == (this->audioKeySequence - 1) && this->keyCallback != nullptr)
-                {
-                    auto success = static_cast<MercuryType>(packet->command) == MercuryType::AUDIO_KEY_SUCCESS_RESPONSE;
+                bool success = static_cast<MercuryType>(packet->command) == MercuryType::AUDIO_KEY_SUCCESS_RESPONSE && packet->data.size() >= 20;
 #ifdef SPOTIPSP_DEVKIT
-                    if (success && testAudioKeyFailures.load() > 0) {
-                        testAudioKeyFailures--;
-                        success = false;
-                        packet->data.resize(6);
-                        packet->data[4] = 0;
-                        packet->data[5] = 2;
-                        CSPOT_LOG(info, "devkit: injected audio-key refusal");
-                    }
+                if (success && testAudioKeyFailures.load() > 0) {
+                    testAudioKeyFailures--;
+                    success = false;
+                    packet->data.resize(6);
+                    packet->data[4] = 0;
+                    packet->data[5] = 2;
+                    CSPOT_LOG(info, "devkit: injected audio-key refusal");
+                }
 #endif
+                std::lock_guard<std::recursive_mutex> callbackGuard(callbackMutex);
+                // Kept even if the song was skipped since: it was paid for.
+                const uint32_t last = this->audioKeySequence - 1;
+                bool awaited = seqId == last;
+                for (auto &key : keys)
+                {
+                    if (!seqId || key.given || (key.sequence != seqId && key.late != seqId)) continue;
+                    if ((key.given = success))
+                    {
+                        std::copy_n(packet->data.begin() + 4, key.key.size(), key.key.begin());
+                        awaited |= key.sequence == last;
+                    }
+                    else if (key.late == seqId) key.late = 0;   // the second request may do better
+                    else key = {};
+                }
+                if (success) keyRefusals = 0;
+                else if (ntohs(extract<uint16_t>(packet->data, 4)) == 2)
+                {
+                    // For every song: another one asked for at once is refused too.
+                    if (keyRefusals < 3) keyRefusals++;
+                    restKeys(KEY_REST_MS * keyRefusals);
+                }
+                // Once: a request made twice may be answered twice.
+                if (awaited && keyAwaited.exchange(false) && this->keyCallback != nullptr)
+                {
                     // A copy: the callback may request another key, which
                     // replaces keyCallback while it runs.
                     audioKeyCallback callback = this->keyCallback;
@@ -307,14 +421,15 @@ void MercuryManager::updateQueue() {
             case MercuryType::AUDIO_CHUNK_FAILURE_RESPONSE:
             {
                 CSPOT_LOG(error, "Audio Chunk failure!");
-                this->audioChunkManager->handleChunkData(packet->data, true);
-                this->lastRequestTimestamp = -1;
+                this->audioChunkManager->handleChunkData(std::move(packet->data), true);
+                this->lastRequestAt = 0;
                 break;
             }
             case MercuryType::SEND:
             case MercuryType::SUB:
             case MercuryType::UNSUB:
             {
+                this->lastRequestAt = 0;
                 auto response = std::make_unique<MercuryResponse>(packet->data);
                 if (response->parts.size() > 0)
                 {
@@ -347,6 +462,7 @@ void MercuryManager::updateQueue() {
             }
         }
     }
+    flush();
 }
 
 void MercuryManager::handleQueue()
@@ -363,7 +479,8 @@ uint64_t MercuryManager::execute(MercuryType method, std::string uri, mercuryCal
 {
     if (!isRunning) return -1;
     std::lock_guard<std::recursive_mutex> callbackGuard(callbackMutex);
-    std::lock_guard<std::mutex> guard(reconnectionMutex);
+    std::lock_guard<std::mutex> guard(sessionMutex);
+    if (!connected) return -1;
     // Construct mercury header
 
     CSPOT_LOG(debug, "executing MercuryType %s", MercuryTypeMap[method].c_str());
@@ -378,6 +495,9 @@ uint64_t MercuryManager::execute(MercuryType method, std::string uri, mercuryCal
     if (method == MercuryType::GET)
     {
         method = MercuryType::SEND;
+        // Something waits for this answer. Without a date, a song asked for on
+        // a silent link kept loading until the ping was two minutes late.
+        awaitAnswer();
     }
 
     auto headerBytes = pbEncode(Header_fields, &tempMercuryHeader);

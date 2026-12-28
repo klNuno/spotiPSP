@@ -1,6 +1,7 @@
 #ifndef PLAYERSTATE_H
 #define PLAYERSTATE_H
 
+#include <chrono>
 #include <vector>
 #include <memory>
 #include <string>
@@ -27,6 +28,7 @@ private:
     uint8_t capabilityIndex = 0;
     std::vector<uint8_t> frameData;
     std::shared_ptr<TimeProvider> timeProvider;
+    std::chrono::steady_clock::time_point activeSince;
     std::shared_ptr<ConfigJSON> config;
 
     void addCapability(CapabilityType typ, int intValue = -1, std::vector<std::string> stringsValue = std::vector<std::string>());
@@ -58,6 +60,9 @@ public:
      * @param isActive activity status
      */
     void setActive(bool isActive);
+    // A device that had the sound before this one, heard just after: it said so
+    // before it knew. Only for a moment: the dates come from two clocks.
+    bool saidBefore(const DeviceState &other);
 
     /**
      * @brief Simple getter
@@ -110,6 +115,11 @@ public:
      * In that case, it will pause if repeat is disabled.
      */
     bool nextTrack();
+
+    /**
+     * @brief The one nextTrack() would lead to, nullptr at the end of the queue unless it wraps.
+     */
+    const TrackRef *following(bool wrap) const;
 
     /**
      * @brief Changes playback to previous queued track.

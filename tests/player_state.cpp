@@ -8,9 +8,9 @@ std::shared_ptr<ConfigJSON> configMan;
 char deviceId[]="test-device";
 class QuietLogger:public bell::AbstractLogger{
 public:
- void debug(std::string,int,std::string,const char*,...)override{}
- void info(std::string,int,std::string,const char*,...)override{}
- void error(std::string,int,std::string,const char*,...)override{}
+ void debug(const char*,int,const char*,const char*,...)override{}
+ void info(const char*,int,const char*,const char*,...)override{}
+ void error(const char*,int,const char*,const char*,...)override{}
 };
 static std::vector<uint8_t> read(const char *path){std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
 int main(int argc,char **argv){
@@ -33,6 +33,12 @@ int main(int argc,char **argv){
             assert(state.getCurrentTrack()->gid.size()==16);
             assert(!state.encodeCurrentFrame(MessageType_kMessageTypeNotify).empty());
         }
+    }
+    {
+        auto &s=state.innerFrame.state;auto next=[&](unsigned at,bool repeat,bool wrap){s.playing_track_index=at;s.repeat=repeat;auto t=state.following(wrap);return t?int(t-s.track):-1;};
+        assert(next(3,false,false)==4&&next(3,true,false)==3);
+        assert(next(29,false,false)==-1&&next(29,false,true)==0);
+        s.repeat=false;s.playing_track_index=0;
     }
     if(argc==3){
         auto before=read(argv[1]),load=read(argv[2]);

@@ -5,15 +5,41 @@
 using Headers = std::vector<std::string>;
 bool start_pthread(void *(*fn)(void *), void *arg, size_t stack_size);
 void curl_apply_tls(void *handle);
+// Reads the root certificates before the first connection needs them.
+void warm_tls();
 void curl_record_result(void *handle, int result, const char *operation);
 std::string httpFailureMessage();
 int download(const char *url, uint8_t **out, const char *method = "GET",
              std::string body = "", Headers headers = {}, long *status = nullptr);
+// The seconds that Spotify asked this thread to wait in the last answer that
+// download() got (429 or 503), 0 if none.
+int retryAfter();
+// Where an address leads, asked for without going there. "" on any failure.
+std::string redirect_of(const char *url);
+// The last certificate refused was so for its dates only, or the PSP lives before 2026.
+bool clockWrong();
 int spclient_get(const char *url, const std::string &bearer, uint8_t **out,
     long *status = nullptr, const char *accept = nullptr,
     const std::string *body = nullptr, const char *contentType = nullptr);
 int image_get(const char *url, uint8_t **out);
-bool init_network();
+// Joins the Wi-Fi unless it already has it: the saved connection that worked
+// last, then the others, within 45 s (30 with only one).
+// `again`: leaves it first, for a connection through which nothing comes.
+bool init_network(bool again = false);
+// Why the last init_network() failed.
+enum class WifiProblem { None, SwitchOff, NoProfile, NotJoined };
+WifiProblem wifiProblem();
+// The name of the network it is on, "" when none.
+std::string wifiName();
+// What the firmware said of the Wi-Fi since the last call, in the log.
+void logWifi();
+// Signal, memory of the stack and processor time, for the log.
+std::string wifiReport();
+// Percent of the processor each thread took since the last call, by priority.
+std::string threadReport();
+// The PSP's own "WLAN Power Save" setting.
+bool wifiSaving();
+bool network_up();
 void logLine(const char *format, ...);
 // Writes buffered log lines now; called before exit.
 void logFlush();

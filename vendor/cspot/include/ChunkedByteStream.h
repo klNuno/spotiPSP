@@ -15,6 +15,9 @@ private:
     // Spotify internal fileId
     std::vector<uint8_t> fileId;
 
+    // The head of the file, on its way
+    std::shared_ptr<AudioChunk> beginChunk;
+
     // Buffer for storing currently read chunks
     std::vector<std::shared_ptr<AudioChunk>> chunks;
 
@@ -33,7 +36,12 @@ private:
     std::shared_ptr<MercuryManager> mercuryManager;
 
     /**
-     * Waits for a chunk to load or fail. Returns false on timeout or abort.
+     * Whether the answer to this request will not come: silence, or a later one complete.
+     */
+    bool isLost(const AudioChunk &chunk);
+
+    /**
+     * Waits for a chunk to load or fail. Returns false when it is lost, or on abort.
      */
     bool waitForChunk(const std::shared_ptr<AudioChunk> &chunk);
 
@@ -52,6 +60,11 @@ private:
     std::shared_ptr<AudioChunk> requestChunk(uint16_t position);
 
     /**
+     * Keeps the chunks after the one being read on their way.
+     */
+    void requestAhead(size_t chunkIndex);
+
+    /**
      * Tries to read data from a given audio chunk.
      * @param buffer destination buffer
      * @param bytes number of bytes to read
@@ -60,13 +73,26 @@ private:
      */
     size_t attemptRead(uint8_t *buffer, size_t bytes, std::shared_ptr<AudioChunk> chunk);
 public:
+    /** Chunks fetched at once past the one being read. */
+    static inline int chunksAhead = 4;
+    /** And those kept in the end, one request at a time: a weak Wi-Fi stops for 18 s. */
+    static inline int chunksMost = 16;
+    /** The first ones are there: the next song may use the network. */
+    std::atomic<bool> settled = false;
+
     ChunkedByteStream(std::shared_ptr<MercuryManager> manager);
     ~ChunkedByteStream() {};
 
     /**
-     * Requests first chunk from the file, and then fills file information based on its header
+     * Asks for the head of the file, which holds its size. Does not wait.
      */
-    void fetchFileInformation();
+    void requestFileInformation();
+
+    /**
+     * Waits for the head of the file, then asks for the rest of its first chunk
+     * and, if the decoder needs it, its end.
+     */
+    void fetchFileInformation(bool withEnd);
 
     /**
      * Enables / disables load-ahead of chunks.
@@ -78,6 +104,7 @@ public:
      * Ends pending and future reads; used when the track is cancelled.
      */
     void abort();
+    bool isAborted() const { return aborted; }
 
     /**
      * Sets information about given spotify file, necessary for chunk request

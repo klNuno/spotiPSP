@@ -108,6 +108,14 @@ bool PlayerState::nextTrack()
     return true;
 }
 
+const TrackRef *PlayerState::following(bool wrap) const
+{
+    auto &s = innerFrame.state;
+    uint32_t next = s.playing_track_index + (s.repeat ? 0 : 1);
+    if (next >= s.track_count && wrap) next = 0;
+    return next < s.track_count ? &s.track[next] : nullptr;
+}
+
 void PlayerState::prevTrack()
 {
     if (innerFrame.state.playing_track_index > 0)
@@ -127,7 +135,14 @@ void PlayerState::setActive(bool isActive)
     {
         innerFrame.device_state.became_active_at = timeProvider->getSyncedTimestamp();
         innerFrame.device_state.has_became_active_at = true;
+        activeSince = std::chrono::steady_clock::now();
     }
+}
+
+bool PlayerState::saidBefore(const DeviceState &other)
+{
+    return other.has_became_active_at && other.became_active_at < innerFrame.device_state.became_active_at &&
+           std::chrono::steady_clock::now() - activeSince < std::chrono::seconds(3);
 }
 
 void PlayerState::updatePositionMs(uint32_t position)
@@ -189,6 +204,7 @@ void PlayerState::updateTracks()
     innerFrame.state.track_count = remoteFrame.state.track_count;
     innerFrame.state.has_playing_track_index = true;
     innerFrame.state.playing_track_index = remoteFrame.state.playing_track_index;
+    if (innerFrame.state.playing_track_index >= innerFrame.state.track_count) innerFrame.state.playing_track_index = 0;
 
     if (remoteFrame.state.repeat)
     {
@@ -211,7 +227,7 @@ void PlayerState::setVolume(uint32_t volume)
 void PlayerState::setShuffle(bool shuffle)
 {
     innerFrame.state.shuffle = shuffle;
-    if (shuffle)
+    if (shuffle && innerFrame.state.track_count > 0)
     {
         // Put current song at the begining
         std::swap(innerFrame.state.track[0], innerFrame.state.track[innerFrame.state.playing_track_index]);

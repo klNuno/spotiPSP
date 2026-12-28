@@ -1,35 +1,19 @@
 #pragma once
 
+#include "ConnectView.h"
+#include "Config.h"
 #include <atomic>
 #include <cstdint>
 #include <mutex>  // NOLINT
 #include <string>
+#include <vector>
 
 class API;
+class WebSocket;
 struct cJSON;
 
-// What Spotify Connect says the account is playing, on any device, this PSP
-// included. Filled from the cluster that connect-state sends.
-struct ConnectState {
-    bool valid = false;            // a cluster arrived
-    std::string activeId;          // active device, "" when none
-    std::string deviceName;        // its name
-    std::string deviceType;        // "SMARTPHONE", "COMPUTER", ...
-    std::string trackUri;
-    std::string title;             // from the cluster, may be empty
-    std::string artist;
-    std::string imageUrl;          // https://i.scdn.co/image/<hex>, or ""
-    int durationMs = 0;
-    int volume = -1;               // of the active device, 0..65535, -1 unknown
-    int64_t positionMs = 0;        // at receivedAtUs
-    bool playing = false;          // playing and not paused
-    uint64_t receivedAtUs = 0;     // process time the state was received
-    std::string devices;           // "id=name/type, ..." (devkit)
-    unsigned version = 0;          // bumped on each change
-};
-
 // A hidden observer on the dealer websocket, the way the web player listens:
-// it opens wss://dealer.spotify.com, reads the connection id, registers a
+// it opens a websocket to a dealer, reads the connection id, registers a
 // hidden device that cannot play (PUT connect-state/v1/devices/hobs_<id>) and
 // then receives every cluster update of the account. Runs on its own thread
 // and reconnects on its own.
@@ -38,6 +22,10 @@ class ConnectWatch {
     explicit ConnectWatch(API *api) : api_(api) {}
     void start();
     ConnectState snapshot() const;
+    // Music starts on this PSP: it has the sound, whatever Spotify still says.
+    void claim();
+    // Shows what the other device is about to do.
+    void expect(const std::string &action, int64_t value);
     std::string debugJson() const;
 
     // Asks device targetId to pause, resume, skip_next, skip_prev or seek_to
@@ -54,7 +42,7 @@ class ConnectWatch {
     static void *threadMain(void *arg);
     void loop();
     bool session();
-    bool handleMessage(const std::string &msg);
+    bool handleMessage(WebSocket &socket, const std::string &msg);
     bool registerObserver();
     void applyCluster(cJSON *cluster);
     void setStatus(const std::string &s);
@@ -62,12 +50,12 @@ class ConnectWatch {
     API *api_;
     std::atomic<bool> started_{false};
     mutable std::mutex mutex_;
-    ConnectState state_;
+    mutable ConnectView view_{DEVICE_ID};
+    std::vector<std::string> hosts_;   // dealers left to try
     std::string status_ = "idle";
     std::string connectionId_;
     std::string hobsId_;
     std::string sample_;           // start of the last cluster (devkit)
     int messages_ = 0;
     int clusters_ = 0;
-    bool injected_ = false;
 };

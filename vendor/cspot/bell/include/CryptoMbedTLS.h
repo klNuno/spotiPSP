@@ -38,6 +38,8 @@ class CryptoMbedTLS {
 private:
     mbedtls_md_context_t sha1Context;
     mbedtls_aes_context aesCtx;
+    uint8_t cachedEncKey[32] = {};
+    size_t cachedEncKeyLen = 0;
 public:
     CryptoMbedTLS();
     ~CryptoMbedTLS();
@@ -56,6 +58,7 @@ public:
     std::vector<uint8_t> sha1HMAC(const std::vector<uint8_t>& inputKey, const std::vector<uint8_t>& message);
 
     // AES CTR
+    void aesCTRXcrypt(const uint8_t* key, size_t keyLen, uint8_t* iv, uint8_t* data, size_t nbytes);
     void aesCTRXcrypt(const std::vector<uint8_t>& key, std::vector<uint8_t>& iv, uint8_t* data, size_t nbytes);
     
     // AES ECB

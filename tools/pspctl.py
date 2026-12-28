@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(os.environ.get('PPSSPP_ROOT', Path(__file__).resolve().parents[1] / 'build/ppsspp'))
-APP = ROOT / 'memstick/PSP/GAME/spotiPSP'
+APP = Path(os.environ.get('PSP_APP', ROOT / 'memstick/PSP/GAME/spotiPSP'))
 
 def state():
     for _ in range(20):
@@ -26,7 +26,7 @@ def command(action, value='', index=0, timeout=20):
         result = state()
         if result.get('ack') == ident:
             return result
-        time.sleep(.1)
+        time.sleep(.02)
     raise TimeoutError(f'Command {action} was not acknowledged')
 
 def wait_for(predicate, timeout=60):
@@ -35,7 +35,7 @@ def wait_for(predicate, timeout=60):
         value = state()
         if predicate(value):
             return value
-        time.sleep(.25)
+        time.sleep(.05)
     raise TimeoutError('Application condition not reached')
 
 def screenshot(path):

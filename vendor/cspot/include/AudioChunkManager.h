@@ -46,11 +46,19 @@ public:
      * @param failed whenever given chunk request failed
      */
     void handleChunkData(std::vector<uint8_t>& data, bool failed = false);
+    void handleChunkData(std::vector<uint8_t>&& data, bool failed = false);
 
     /**
-     * @brief Fails all requested chunks, used for reconnection.
+     * @brief Fails all requested chunks.
+     * @param linkLost they can be asked for again on the next link
      */
-    void failAllChunks();
+    void failAllChunks(bool linkLost = false);
+
+    /**
+     * @brief Whether a chunk somebody waits for got nothing for that long,
+     * while the link brought no audio at all.
+     */
+    bool isSilent(uint32_t ms);
 
     void close();
 };

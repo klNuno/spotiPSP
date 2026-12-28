@@ -14,10 +14,9 @@
 #include <cstdio>
 #ifdef SPOTIPSP_PSP
 #include "Platform.h"
-#include <pspnet_inet.h>
-#ifdef SPOTIPSP_DEVKIT
 #include "Utils.h"
-#endif
+#include <pspnet.h>
+#include <pspnet_inet.h>
 #else
 #include <chrono>
 #endif
@@ -70,6 +69,17 @@ bool nonblocking(int socket) {
 #else
     int flags = fcntl(socket, F_GETFL);
     return flags >= 0 && fcntl(socket, F_SETFL, flags | O_NONBLOCK) == 0;
+#endif
+}
+
+// Each address asked for stays in the network's memory for minutes. Half of it
+// is left for the login.
+bool roomToGreet() {
+#ifdef SPOTIPSP_PSP
+    SceNetMallocStat memory{};
+    return sceNetGetMallocStat(&memory) < 0 || memory.free > memory.pool / 2;
+#else
+    return true;
 #endif
 }
 
@@ -154,6 +164,29 @@ void PairingServer::announce(uint32_t ttl) {
     announceAt = milliseconds() + 5000;
 }
 
+// On WPA2, which only custom firmware gives it, the PSP hears nothing sent to the
+// whole network: no mDNS query and no "who has this address?". A device that got
+// the announcement could not connect (PSP-3000 with ARK, 2026-12-27). Writing to
+// a device makes the PSP ask for its address first, and that teaches it ours.
+void PairingServer::greet() {
+    if (!discovery || milliseconds() < greetAt) return;
+    greetAt = milliseconds() + 20;
+    if (neighbour == 254 || !roomToGreet()) {
+#ifdef SPOTIPSP_PSP
+        SceNetMallocStat memory{}; sceNetGetMallocStat(&memory);
+        logLine("pairing greeted %u addresses, network memory free=%d of %d", neighbour, memory.free, memory.pool);
+#endif
+        neighbour %= 254; greetAt = milliseconds() + 20000;
+        return;
+    }
+    if (++neighbour == ip[3]) return;
+    uint8_t address[4] = {ip[0], ip[1], ip[2], neighbour};
+    sockaddr_in target{}; target.sin_family = AF_INET; target.sin_port = htons(9);
+    memcpy(&target.sin_addr.s_addr, address, 4);
+    char nothing = 0;   // port 9 discards it
+    sockets::sendto(multicast, &nothing, 1, 0, reinterpret_cast<sockaddr*>(&target), sizeof(target));
+}
+
 void PairingServer::respond(int status, const std::string& body) {
     const char* reason = status == 200 ? "OK" : status == 404 ? "Not Found" : status == 413 ? "Payload Too Large" : "Bad Request";
     auto reply = "HTTP/1.1 " + std::to_string(status) + " " + reason +
@@ -232,6 +265,7 @@ std::shared_ptr<LoginBlob> PairingServer::readClient() {
 std::shared_ptr<LoginBlob> PairingServer::poll() {
     if (client >= 0 && milliseconds() >= clientDeadline) closeClient();
     if (discovery && milliseconds() >= announceAt) announce(120);
+    greet();
     fd_set ready; FD_ZERO(&ready); FD_SET(listener, &ready);
     int largest = listener;
     if (multicast >= 0) { FD_SET(multicast, &ready); largest = std::max(largest, multicast); }
@@ -240,7 +274,7 @@ std::shared_ptr<LoginBlob> PairingServer::poll() {
 #ifdef SPOTIPSP_PSP
         0
 #else
-        100000
+        10000
 #endif
     };
     int selected=sockets::select(largest + 1, &ready, nullptr, nullptr, &timeout);

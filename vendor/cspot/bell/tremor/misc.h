@@ -145,28 +145,58 @@ static inline ogg_int32_t MULT31_SHIFT15(ogg_int32_t x, ogg_int32_t y) {
 
 #else
 
+/* One 64-bit accumulator per output: the Allegrex mult/madd/msub do a sum of
+ * two products without reading the accumulator in between. As in the ARM
+ * version, the halves are added before the low word is dropped. */
+#if defined(__PSP__) && !defined(_LOW_ACCURACY_)
+/* Written as one piece: left alone, GCC carries the accumulator through general
+ * registers between the two instructions, which costs more than it saves. */
+static inline ogg_int32_t SUM32(ogg_int32_t a, ogg_int32_t b, ogg_int32_t c, ogg_int32_t d) {
+  ogg_int64_t sum;
+  __asm__("mult %1,%2\n\tmadd %3,%4" : "=x"(sum) : "%r"(a), "r"(b), "r"(c), "r"(d));
+  return (ogg_int32_t)(sum >> 32);
+}
+static inline ogg_int32_t DIF32(ogg_int32_t a, ogg_int32_t b, ogg_int32_t c, ogg_int32_t d) {
+  ogg_int64_t sum;
+  __asm__("mult %1,%2\n\tmsub %3,%4" : "=x"(sum) : "%r"(a), "r"(b), "r"(c), "r"(d));
+  return (ogg_int32_t)(sum >> 32);
+}
+#define SUM31(a, b, c, d) (SUM32(a, b, c, d) << 1)
+#define DIF31(a, b, c, d) (DIF32(a, b, c, d) << 1)
+#elif !defined(_LOW_ACCURACY_)
+#define SUM32(a, b, c, d) ((ogg_int32_t)(((ogg_int64_t)(a) * (b) + (ogg_int64_t)(c) * (d)) >> 32))
+#define DIF32(a, b, c, d) ((ogg_int32_t)(((ogg_int64_t)(a) * (b) - (ogg_int64_t)(c) * (d)) >> 32))
+#define SUM31(a, b, c, d) (SUM32(a, b, c, d) << 1)
+#define DIF31(a, b, c, d) (DIF32(a, b, c, d) << 1)
+#else
+#define SUM32(a, b, c, d) (MULT32(a, b) + MULT32(c, d))
+#define DIF32(a, b, c, d) (MULT32(a, b) - MULT32(c, d))
+#define SUM31(a, b, c, d) (MULT31(a, b) + MULT31(c, d))
+#define DIF31(a, b, c, d) (MULT31(a, b) - MULT31(c, d))
+#endif
+
 static inline void XPROD32(ogg_int32_t  a, ogg_int32_t  b,
 			   ogg_int32_t  t, ogg_int32_t  v,
 			   ogg_int32_t *x, ogg_int32_t *y)
 {
-  *x = MULT32(a, t) + MULT32(b, v);
-  *y = MULT32(b, t) - MULT32(a, v);
+  *x = SUM32(a, t, b, v);
+  *y = DIF32(b, t, a, v);
 }
 
 static inline void XPROD31(ogg_int32_t  a, ogg_int32_t  b,
 			   ogg_int32_t  t, ogg_int32_t  v,
 			   ogg_int32_t *x, ogg_int32_t *y)
 {
-  *x = MULT31(a, t) + MULT31(b, v);
-  *y = MULT31(b, t) - MULT31(a, v);
+  *x = SUM31(a, t, b, v);
+  *y = DIF31(b, t, a, v);
 }
 
 static inline void XNPROD31(ogg_int32_t  a, ogg_int32_t  b,
 			    ogg_int32_t  t, ogg_int32_t  v,
 			    ogg_int32_t *x, ogg_int32_t *y)
 {
-  *x = MULT31(a, t) - MULT31(b, v);
-  *y = MULT31(b, t) + MULT31(a, v);
+  *x = DIF31(a, t, b, v);
+  *y = SUM31(b, t, a, v);
 }
 
 #endif
@@ -177,10 +207,9 @@ static inline void XNPROD31(ogg_int32_t  a, ogg_int32_t  b,
 #define _V_CLIP_MATH
 
 static inline ogg_int32_t CLIP_TO_15(ogg_int32_t x) {
-  int ret=x;
-  ret-= ((x<=32767)-1)&(x-32767);
-  ret-= ((x>=-32768)-1)&(x+32768);
-  return(ret);
+  if(x>32767)x=32767;
+  if(x<-32768)x=-32768;
+  return x;
 }
 
 #endif

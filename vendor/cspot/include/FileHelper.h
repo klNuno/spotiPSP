@@ -1,8 +1,7 @@
 #ifndef FILEHELPER_H
 #define FILEHELPER_H
 
-#include <iostream>
-#include <fstream>
+#include <string>
 
 class FileHelper
 {
