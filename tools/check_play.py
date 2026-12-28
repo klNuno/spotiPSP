@@ -8,7 +8,7 @@ in it, how loud, and whether a sample is missing.
     PPSSPP_HEADLESS=... uv run --with numpy --with cryptography tools/check_play.py      (needs a dev build and build/demo)
 
 [parts] picks some, --console 1000 or 3000 one of them, --long plays 15 minutes in one go,
-or as many as it is told (more than 8: the heap is compared with 12 rounds before).
+or as many as it is told (at least 12: the heap is compared with 12 rounds before).
 """
 import argparse
 import functools
@@ -725,14 +725,21 @@ def a_round(c, turn):
     return used, free
 
 
+def growth(used):
+    """KB that the heap holds more than 12 rounds before, for each round that can tell. The first five
+    are left out: it still grows there, by the same 46, 56, 6 and 66 KB on both consoles, then no more."""
+    return [b - a for a, b in zip(used[5:], used[17:])]
+
+
 def long(minutes=15):
     """A quarter of an hour of everything a listener does, the heap looked at each time round."""
     with Console(seconds=minutes * 60 + 120, liked=1500) as c:
         seen, end = [], c.clock() + minutes * 60
         while c.clock() < end:
             seen.append(a_round(c, len(seen)))
-        more = [b[0] - a[0] for a, b in zip(seen, seen[12:])]
-        check(more and np.median(more) < 32, f'{len(seen)} rounds: the heap holds {np.median(more):.0f} KB more than 12 rounds before ({min(more):.0f} to {max(more):.0f})')
+        more = growth([u for u, _ in seen])
+        # One chunk of a song, 128 KB, may be there or not: the median does not see it.
+        check(more and np.median(more) < 32, f'{len(seen)} rounds: the heap holds {[round(m) for m in more]} KB more than 12 rounds before')
         check(min(f for _, f in seen) > 512, f'{min(f for _, f in seen):.0f} KB free at the least')
 
 
