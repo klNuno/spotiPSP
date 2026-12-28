@@ -90,6 +90,9 @@ void state(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
     yes("list_busy",browser.busy);yes("titles_busy",browser.titlesBusy);
     yes("is_library",browser.isLibrary);num("library_sort",int(browser.librarySort));
     num("track_sort",int(browser.orderShown()));yes("reversed",browser.order.reversed);yes("sorting",browser.sorting());num("titled",browser.titled);
+    auto heart=[&](const std::string &uri){SongId id;return songId(uri,id)&&browser.likes.has(id);};
+    num("liked",browser.likes.known()?int(browser.likes.size()):-1);yes("playing_liked",heart(runtime.playing().song.uri));str("said",ui.saying());
+    yes("selected_liked",browser.selected<int(browser.rows.size())&&heart(browser.rows[browser.selected].uri));
     num("section",ui.section());num("tile",ui.tileIndex());num("tiles",ui.tileCount());yes("menu_open",ui.menuOpen());num("menu",ui.menuIndex());yes("light",browser.light);
     num("choice",ui.choiceIndex());auto offered=cJSON_AddArrayToObject(root,"choices");for(auto &name:ui.choiceNames())cJSON_AddItemToArray(offered,cJSON_CreateString(name.c_str()));
     yes("lyrics_open",ui.lyricsOpen());num("lyrics_state",ui.lyrics.state());num("lyrics_line",ui.lyrics.line());num("lyrics_count",ui.lyrics.count());num("lyrics_chosen",ui.lyrics.chosen());
@@ -206,7 +209,7 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
         // Its order is on the memory stick, as for a list Spotify sent.
         std::vector<Song> old;TrackOrder order;auto file=ListStore::fileOf(uri,runtime.api.user());
         if(!ListStore::read(file,old,order)&&!file.empty())ListStore::write(file,ids,{});
-        browser.context=uri;browser.order=order;browser.remember(uri,std::move(ids));browser.context.clear();browser.order={};
+        browser.remember(uri,std::move(ids),order);
     };
     cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"playlists")){
         int n=int(browser.libraryRows.size());char id[40];snprintf(id,sizeof(id),"spotify:playlist:000000000000000000p%03d",n);auto uri=n?std::string(id):std::string("spotify:collection:tracks");

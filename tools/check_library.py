@@ -79,6 +79,7 @@ class Spotify(http.server.ThreadingHTTPServer):
         super().__init__(('127.0.0.1', 0), Handler)
         self.liked, self.lists = list(range(liked)), {'one': list(range(1000, 1000 + short)), 'two': list(range(2000, 2400))}
         self.asked, self.lose, self.slow = Counter(), [], 0
+        self.written, self.refuse, self.stale = [], 0, None     # stale: the liked songs as a list asked for just after still has them
 
     def handle_error(self, *_):
         pass
@@ -119,9 +120,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             at = int(token[1]) if token else 0
             if at:
                 time.sleep(s.slow)
-            part = s.liked[at:at + 200]
-            more = [(2, f'page{at + 200}')] if at + 200 < len(s.liked) else []
+            liked = s.liked if s.stale is None else s.stale
+            part = liked[at:at + 200]
+            more = [(2, f'page{at + 200}')] if at + 200 < len(liked) else []
             return self.answer(pb(*[(1, pb((1, song(n)), (2, 1700000000 - n))) for n in part], *more))
+        if '/collection/v2/write' in self.path:
+            time.sleep(s.slow)
+            uri, on = re.search(rb'spotify:track:\w{22}', body)[0].decode(), not body.endswith(b'\x18\x01')
+            s.written.append((number(uri), on, self.headers['Content-Type'], body))
+            if s.refuse:
+                s.refuse -= 1
+                return self.answer(b'', 500)
+            s.liked = [n for n in s.liked if n != number(uri)]
+            if on:
+                s.liked.insert(0, number(uri))
+            return self.answer(b'')
         if '/extended-metadata' in self.path:
             wanted = re.findall(rb'spotify:track:\w{22}', body)
             if s.lose and song(s.lose[0]).encode() in wanted:
@@ -307,7 +320,83 @@ def queue():
         end(child)
 
 
-PARTS = {'kept': kept, 'lost': lost, 'queue': queue}
+def likes():
+    """The heart of a song: from its menu, from the player, refused, and in a list Spotify has not brought up to date."""
+    from check_ui import capture, command, go, press, state, uris, wait_for
+    spotify = Spotify(liked=250)
+    threading.Thread(target=spotify.serve_forever, daemon=True).start()
+    child = begin(spotify)
+
+    def menu(what):
+        s = press('triangle', lambda s: s['choices'])
+        while s['choices'][s['choice']] != what:
+            s = press('down')
+        return press('cross', lambda s: not s['choices'])
+
+    def sent(count):
+        until = time.monotonic() + 10
+        while len(spotify.written) < count and time.monotonic() < until:
+            time.sleep(.05)
+        return [(n, on) for n, on, *_ in spotify.written]
+
+    try:
+        wait_for(lambda s: s['tiles'] == 3, 15)
+        s = wait_for(lambda s: s['liked'] == 250, 20)
+        check(s['is_library'], 'the hearts are known without opening Liked Songs')
+        press('right')
+        press('cross', lambda s: s['page'] == 'List one')
+        wait_for(lambda s: s['titled'] == 6, 10)
+        press('down')
+        menu('Add to Liked Songs')
+        check(sent(1) == [(1001, True)], f'a heart from the menu of a song ({sent(1)})')
+        kind, body = spotify.written[0][2:]
+        fields = pb((1, 'demo'), (2, 'collection'))
+        check(kind == 'application/vnd.collection-v2.spotify.proto' and body.startswith(fields), 'asked for as the official program does')
+        s = wait_for(lambda s: s['selected_liked'], 5)
+        capture('liked-row')
+        # The list was asked for before Spotify brought it up to date.
+        spotify.stale = list(range(250))
+        go('library')
+        press('cross', lambda s: s['page'] == 'Liked Songs')
+        s = wait_for(lambda s: s['rows'] == 251 and not s['busy'], 20)
+        check(uris(s)[0] == song(1001), 'it is the first of Liked Songs')
+        # Out again, from the list itself: the row under the thumb leaves.
+        menu('Remove from Liked Songs')
+        s = wait_for(lambda s: s['rows'] == 250, 10)
+        check(sent(2)[-1] == (1001, False) and s['liked'] == 250 and uris(s)[0] == song(0), 'and out of it again')
+        # Up in the player, twice, faster than the answers.
+        spotify.slow = .5
+        command('song', value=song(1003).rsplit(':', 1)[1])
+        press('select', lambda s: s['player_open'])
+        s = press('up')
+        check(s['playing_liked'] and not s['lyrics_open'], 'Up in the player: the heart is full before the answer')
+        capture('player-liked')
+        s = press('up')
+        check(not s['playing_liked'], 'and empty again')
+        check(sent(4)[2:] == [(1003, True), (1003, False)], f'both presses reach Spotify, in order ({sent(4)[2:]})')
+        spotify.slow = 0
+        spotify.refuse = 1
+        press('up')
+        s = wait_for(lambda s: not s['playing_liked'] and 'not added' in s['said'], 10)
+        capture('like-refused')
+        check(s['liked'] == 250, f"a heart Spotify refuses is taken back, and said ({s['said']})")
+        press('up')
+        sent(6)
+        wait_for(lambda s: s['liked'] == 251, 5)
+    finally:
+        end(child)
+    spotify.stale = None
+    child = begin(spotify)
+    try:
+        wait_for(lambda s: s['tiles'] == 3, 15)
+        spotify.slow = 2
+        s = tap('cross', lambda s: s['rows'] >= 200)
+        check(s['rows'] == 251 and uris(s)[0] == song(1003), f"the memory stick has the change after a restart ({s['rows']} songs)")
+    finally:
+        end(child)
+
+
+PARTS = {'kept': kept, 'lost': lost, 'queue': queue, 'likes': likes}
 
 
 def main():
@@ -326,7 +415,7 @@ def main():
         print(r.stdout, r.stderr[-1500:], sep='', end='')
     if any(r.returncode for r in results):
         raise SystemExit('FAIL library')
-    print('PASS library: long lists kept with their order, lost requests, emptied lists, covers once, songs added by hand')
+    print('PASS library: long lists kept with their order, lost requests, emptied lists, covers once, songs added by hand, hearts')
 
 
 if __name__ == '__main__':

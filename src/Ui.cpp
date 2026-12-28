@@ -69,6 +69,7 @@ void Ui::openSong(const CatalogItem &r){
     auto add=[&](const char *name,int id,Draw::Icon icon){Choice c;c.name=name;c.id=id;c.icon=icon;choices.push_back(std::move(c));};
     // The queue of another device is its own.
     if(!now.elsewhere)add("Add to queue",AddToQueue,Draw::Add);
+    if(browser.likes.known()){SongId id;bool on=songId(r.uri,id)&&browser.likes.has(id);add(on?"Remove from Liked Songs":"Add to Liked Songs",Like,on?Draw::Heart:Draw::HeartLine);}
     if(!browser.isArtist)add("Go to artist",ToArtist,Draw::Person);
     if(browser.about.kind!=CatalogItem::ALBUM||!nested())add("Go to album",ToAlbum,Draw::Disc);
     add("Search",NewSearch,Draw::Search);
@@ -76,6 +77,7 @@ void Ui::openSong(const CatalogItem &r){
 void Ui::choose(const Choice &c){
     if(sorting){if(nested())browser.sortBy(TrackSort(c.id));else browser.sortLibraryBy(LibrarySort(c.id));return;}
     if(c.id==AddToQueue){browser.enqueue(chosen.uri);say("Added to your queue");}
+    else if(c.id==Like)browser.like(chosen.uri);
     else if(c.id==ToArtist)browser.openFrom(chosen.uri,CatalogItem::ARTIST);
     else if(c.id==ToAlbum)browser.openFrom(chosen.uri,CatalogItem::ALBUM);
     else ask();
@@ -107,7 +109,12 @@ void Ui::transportKeys(unsigned pressed){
 void Ui::playerKeys(const Pad&,unsigned pressed){
     if(pressed&PSP_CTRL_CIRCLE){if(words)words=false;else player=false;return;}
     int by=(pressed&PSP_CTRL_DOWN?1:0)-(pressed&PSP_CTRL_UP?1:0);
-    if(!words){if(by&&!now.nothing()){words=true;lyrics.follow();}by=0;}
+    if(!words){
+        // One press, one heart: held, it would beat on and off.
+        if(by<0&&!repeats&&!now.nothing()){browser.like(now.song.uri);beat=1;}
+        if(by>0&&!now.nothing()){words=true;lyrics.follow();}
+        by=0;
+    }
     if(int whole=int(stickRows)){stickRows-=whole;by+=whole;}
     if(words&&by)lyrics.move(by);
     if(pressed&PSP_CTRL_CROSS){
@@ -215,7 +222,7 @@ bool Ui::step(const Pad &pad,float dt){
         v=to>v?std::min(1.f,v+dt/time):std::max(0.f,v-dt/time);moving=true;
     };
     if(!choices.empty()){folding=choices;foldingAt=choice;foldingSort=sorting;}
-    glide(open,player,.34f);glide(wide,menu&&!player,.18f);glide(verse,words,.3f);glide(unfold,!choices.empty(),.16f);glide(pushed,false,.25f);
+    glide(open,player,.34f);glide(wide,menu&&!player,.18f);glide(verse,words,.3f);glide(unfold,!choices.empty(),.16f);glide(pushed,false,.25f);glide(beat,false,.3f);
     if(player){
         now=runtime.playing();
         moving|=lyrics.step(dt,now.song,!now.nothing(),words);

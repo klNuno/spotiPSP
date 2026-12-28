@@ -1,4 +1,5 @@
 #pragma once
+#include "Likes.h"
 #include "Runtime.h"
 #include "Songs.h"
 #include <atomic>
@@ -69,6 +70,13 @@ struct Browser {
     void play(int);
     // After the playing song, and after what was added before.
     void enqueue(const std::string &uri);
+    // The heart of a song, from anywhere.
+    void like(const std::string &uri);
+    // Every frame: Liked Songs is read once per start, a page at a time, when
+    // nothing else needs the network. The hearts depend on it.
+    void loadLikes(bool idle);
+    Likes likes;
+    std::function<void(std::string)> tell;      // what a press did, or could not do
     void activate();
     int playingIndex() const;
     bool playsHere() const {return !context.empty()&&context==playingContext&&!playingQueue.empty();}
@@ -77,7 +85,7 @@ struct Browser {
     void continueQueue();
     void restartQueue();
     // A list as if Spotify had just sent it.
-    void remember(const std::string &uri,std::vector<Song>);
+    void remember(const std::string &uri,std::vector<Song>,TrackOrder);
 private:
     enum class Past { Forget, Keep, Add };      // of `history`, when leaving a list
     unsigned leave(Past=Past::Forget);
@@ -86,7 +94,11 @@ private:
     void showSongs(std::vector<Song>);
     void refresh(std::vector<Song>);            // the list as Spotify has it now
     void sortRows();
-    void readLiked(unsigned gen,std::shared_ptr<struct LikedPages>);
+    std::shared_ptr<struct LikedPages> liked_;  // being read
+    bool likedBusy=false,likedOnStick=false,likedRead=false;uint64_t likedNext=0;
+    void readLiked();
+    void sendLike(const SongId&,bool on);
+    bool spare(bool idle);                      // nothing on screen, nor the sound, needs the network
     void failed();
     static constexpr size_t RecentCount=8;
     void rememberPlayed();

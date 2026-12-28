@@ -262,6 +262,8 @@ void Ui::row(const CatalogItem &r,int index,int y,bool selected){
     if(r.name.empty()){skeleton(y,r.uri.empty()?index:unsigned(r.uri.back()),1);return;}
     if(!song||browser.about.kind!=CatalogItem::ALBUM||!nested()){picture(pictureOf(r),r,x,y+2,Art::ThumbSize,abs(index-browser.selected));x+=Art::ThumbSize+10;}
     if(song&&r.durationMs>0){char dur[16];Draw::textRight(Font::Small,right,y+22,formatClock(dur,sizeof(dur),r.durationMs),Grey);right-=42;}
+    // In Liked Songs they all are.
+    if(SongId id;song&&r.uri!=LikedUri&&browser.context!=LikedUri&&songId(r.uri,id)&&browser.likes.has(id)){Draw::icon(Draw::HeartSmall,right-6,y+18,Leaf);right-=20;}
     if(song&&selected&&choices.empty()){Draw::icon(Draw::Triangle,right-4,y+18,Grey);right-=22;}
     if(playing&&!(nested()&&song)){bars(right-12,y+23);right-=22;}
     int room=right-x;

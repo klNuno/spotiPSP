@@ -127,7 +127,7 @@ int main(){
         if(status==3&&!opened){opened=true;ui.show(Ui::Home);changed=true;}
         // A newer release is looked for once, long after the start.
         if(status==3&&now-start>60000000&&art.idle()&&!browser.busy)ui.update.askQuietly();
-        browser.loadTitles(art.idle());
+        browser.loadTitles(art.idle());browser.loadLikes(art.idle());
         changed|=runtime.followSound();
         if(runtime.queueEnded.exchange(false)){browser.continueQueue();changed=true;}
         changed|=ui.step(readPad(),dt);

@@ -16,7 +16,7 @@ public:
     struct Pad { unsigned pressed=0,held=0; int stick=0; };   // stick: -127 up, 127 down
     std::function<std::string()> keyboard;
     std::function<void()> hardwareTest;
-    Ui(Runtime &r,Browser &b,Art &a):lyrics(r),update(a.thread()),runtime(r),browser(b),art(a){}
+    Ui(Runtime &r,Browser &b,Art &a):lyrics(r),update(a.thread()),runtime(r),browser(b),art(a){b.tell=[this](std::string text){say(std::move(text));};}
     // True if the screen has to be drawn again.
     bool step(const Pad&,float dt);
     void draw();
@@ -30,6 +30,7 @@ public:
     bool menuOpen() const {return menu;}
     int menuIndex() const {return menuAt;}
     bool onButton() const {return button;}
+    const std::string &saying() const {return said;}
     int choiceIndex() const {return choices.empty()?-1:choice;}     // in the open list of choices
     std::vector<std::string> choiceNames() const;
     LyricsView lyrics;
@@ -42,7 +43,7 @@ private:
     int menuAt=0;
     float open=0,wide=0,verse=0,enter=1;            // 0 to 1: the player, the menu, the lyrics, a new page
     float scroll=0,cursor=0;int target=0,setting=0,tile=0;unsigned page=~0u;Section pageAt=Sections;
-    float angle=0,rested=0,stickRows=0,leaned=0,pushed=0,flight=0;bool waited=false;bool slides=false;   // a title is too long and slides
+    float angle=0,rested=0,stickRows=0,leaned=0,pushed=0,flight=0,beat=0;bool waited=false;bool slides=false;   // a title is too long and slides
     uint64_t repeatAt=0,seekAt=0;int repeats=0,seekTo=-1;std::string seekFor;     // the song the jump is for
     uint32_t washFrom=0,washTo=0;float washed=1;    // the panel's colour, from one page to the next
     std::string notice,slid,said;float noticeAge=0,saidAge=0;bool alert=false,told=false;   // `said`: what a press just did
@@ -55,7 +56,7 @@ private:
     std::vector<Choice> choices;int choice=0;bool sorting=false;float unfold=0;
     std::vector<Choice> folding;int foldingAt=0;bool foldingSort=false;    // still drawn while it closes
     CatalogItem chosen;                             // the song they are for
-    enum { AddToQueue, ToArtist, ToAlbum, NewSearch };
+    enum { AddToQueue, Like, ToArtist, ToAlbum, NewSearch };
     void openSort();
     void openSong(const CatalogItem&);
     void closeChoices(){choices.clear();}

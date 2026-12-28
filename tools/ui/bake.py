@@ -267,6 +267,11 @@ def icons():
         poly(d, p, [(8 + 6.6 * (math.sin(t) ** 3), 7.4 - .41 * (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)))
                     for t in np.linspace(0, 2 * math.pi, 120)])
 
+    def heart_line(d, p, k):
+        heart(d, p, k)
+        d.polygon([tuple(p(8 + 5 * (math.sin(t) ** 3), 7.5 - .31 * (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))))
+                   for t in np.linspace(0, 2 * math.pi, 120)], 0)
+
     def note(d, p, k):
         line(d, p, [(5.6, 12), (5.6, 2.6), (13.4, 1.5), (13.4, 10.6)], 1.4)
         for x, y in ((3.8, 12.2), (11.6, 10.9)):
@@ -365,7 +370,7 @@ def icons():
                   Up=one(down).transpose(Image.FLIP_TOP_BOTTOM), Check=one(check), Add=one(add), Mic=one(mic),
                   PlayBig=one(play, 22), PauseBig=one(pause, 22), NextBig=one(following, 24), PreviousBig=flip(one(following, 24)),
                   ShuffleBig=one(shuffle, 20), RepeatBig=one(repeat, 20), RepeatOneBig=one(repeat_one, 20),
-                  HeartBig=one(heart, 40), NoteBig=one(note, 40), Logo=logo(20), LogoBig=logo(48))
+                  HeartLine=one(heart_line), HeartSmall=one(heart, 12), Liked=one(heart, 22), Unliked=one(heart_line, 22), HeartBig=one(heart, 40), NoteBig=one(note, 40), Logo=logo(20), LogoBig=logo(48))
     names = list(images)
     for r in RADII:
         im, d, p, k = canvas(2 * r)

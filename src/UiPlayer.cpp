@@ -58,10 +58,17 @@ void Ui::track(int dy){
     }
     int index=now.elsewhere?-1:browser.playingIndex();
     if(index>=0)Draw::textRight(Font::Small,Right,22,groupDigits(index+1)+" of "+groupDigits(browser.playingQueue.size()),Soft);
+    // The heart beside the title, its key under it.
+    SongId id;bool heart=browser.likes.known()&&songId(s.uri,id);int room=heart?Room-34:Room;
+    if(heart){
+        bool on=browser.likes.has(id);
+        if(beat>0)Draw::circle(Right-11,82,20,rgb(0xffffff,uint32_t(70*beat)));
+        Draw::icon(on?Draw::Liked:Draw::Unliked,Right-11,82,on?Green:White);Draw::icon(Draw::Up,Right-11,104,quiet);
+    }
     int wideName=Draw::width(Font::Title,s.name);
-    Draw::text(Font::Title,Left-1,76,s.name,White,Room,slide(wideName,Room));
-    Draw::text(Font::Body,Left,96,s.artist,Soft,Room);
-    if(!s.album.empty()&&s.album!=s.name)Draw::text(Font::Small,Left,113,s.album,Soft,Room);
+    Draw::text(Font::Title,Left-1,76,s.name,White,room,slide(wideName,room));
+    Draw::text(Font::Body,Left,96,s.artist,Soft,room);
+    if(!s.album.empty()&&s.album!=s.name)Draw::text(Font::Small,Left,113,s.album,Soft,room);
     progress(Left,134,Room);
     y=184;
     if(now.elsewhere){Draw::icon(Draw::ShuffleBig,Left+11,y,rgb(0xffffff,60));Draw::icon(Draw::RepeatBig,Right-11,y,rgb(0xffffff,60));}
