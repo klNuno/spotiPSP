@@ -15,6 +15,6 @@ spotiPSP is licensed under GPL-3.0-or-later. Component notices below also apply.
 | Manrope | [sharanda/manrope](https://github.com/sharanda/manrope) | Static TTFs in `tools/ui`: the Cyrillic and Greek letters of the same files | SIL OFL 1.1, `licenses/Manrope.txt` |
 | CA certificate bundle | [curl CA extract](https://curl.se/docs/caextract.html) | Date recorded in `assets/cacert.pem` | Mozilla CA store terms |
 
-The PSP build links PSPDEV's curl, mbedTLS, zlib, newlib and PSP SDK libraries. Their upstream licenses apply. PPSSPP and the PSPDEV compiler are development tools downloaded separately and are not included in the application package.
+The PSP build links PSPDEV's curl, mbedTLS, zlib, newlib and PSP SDK libraries. Their upstream licenses apply. PPSSPP and the PSPDEV compiler are development tools downloaded separately and are not included in the application package. `tools/ppsspp/consoles.patch` changes [PPSSPP](https://github.com/hrydgard/ppsspp) 2.0.2 and is under PPSSPP's own licence, GPL-2.0-or-later.
 
 The cspot snapshot keeps its generated protobuf messages so building the application does not require a protobuf generator. Tremor's multiplications, inverse MDCT and Huffman reading are rewritten for the PSP's processor. Other PSP-specific changes cover networking timeouts, thread stacks, PCM buffering, Connect transfer handling and bounded audio quality selection.

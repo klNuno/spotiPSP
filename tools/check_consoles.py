@@ -30,13 +30,11 @@ What none of this can tell, for want of the console:
 - a stick pulled out while the firmware writes to it, and what is left on it.
 - custom firmware: its settings, plugins and patches (ARK, PRO, LME).
 """
-import fcntl
 import json
 import os
 import re
 import shutil
 import socket
-import struct
 import subprocess
 import sys
 import threading
@@ -49,7 +47,7 @@ import psp
 EVIDENCE = psp.ROOT / 'build/evidence/consoles'
 EBOOT = psp.ROOT / 'build/dev/EBOOT.PBP'
 THOUSANDS = 3764
-SWITCH_OFF, NO_PROFILE = 1, 3                   # WifiProblem in include/Utils.h
+SWITCH_OFF, NO_PROFILE = 1, 2                   # WifiProblem in include/Utils.h
 failures = []
 
 
@@ -90,6 +88,17 @@ def spotify():
     server.searched = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
+
+
+def state():
+    """The program's, even when it takes its time to write it."""
+    import pspctl
+    for _ in range(5):
+        try:
+            return pspctl.state()
+        except RuntimeError:
+            pass
+    raise AssertionError('the program does not say its state any more')
 
 
 class AccessPoint:
@@ -154,8 +163,6 @@ class Console:
 
     def wait(self, wanted, seconds=10, what='it did not come'):
         """The state that answers `wanted`."""
-        from pspctl import state
-
         def ready():
             s = state()
             return s if wanted(s) else None
@@ -163,7 +170,6 @@ class Console:
 
     def holds(self, wanted, seconds):
         """Whether `wanted` stays true that long."""
-        from pspctl import state
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             if not wanted(state()):
@@ -304,7 +310,7 @@ def whole(console, street=False):
     # What is chosen survives.
     press('circle', lambda s: not s['lyrics_open'])
     press('circle', lambda s: not s['player_open'])
-    look(c)
+    look()
     c.home()
     c.start(scene='server')
     check(c.wait(lambda s: s['tiles'] >= 3, 15)['light'], 'its settings survive a restart')
@@ -313,14 +319,22 @@ def whole(console, street=False):
         check(not (c.stick / 'PSP').exists(), 'nothing was written on the memory stick')
 
 
-def look(c):
+def look():
     """The colours, day or night, in the settings."""
-    from check_ui import go, press
-    go('settings')
-    while 'Look' not in str(c.setting()):
-        press('down')
-    before = c.wait(lambda s: True)['light']
+    from check_ui import press
+    before = setting('Appearance')['light']
     return press('cross', lambda s: s['light'] != before)
+
+
+def setting(name):
+    """In the settings, on that line. The page writes three texts for each: its value, its name, a note."""
+    from check_ui import command, go, press
+    words = go('settings')['words'].splitlines()
+    for _ in range(len(words) // 3):
+        s = command('button', index=psp.BUTTONS['up'])
+    for _ in range(words.index(name) // 3):
+        s = press('down')
+    return s
 
 
 def psp1000():
@@ -356,7 +370,6 @@ def street():
 
 def silent(c, seconds):
     """Paused, and not one block of sound for that long."""
-    from pspctl import state
     blocks = state()['blocks']
     return c.holds(lambda s: s['paused'] and s['blocks'] <= blocks + 1, seconds)
 
@@ -402,7 +415,7 @@ def hold():
 
 
 def asleep(c, what):
-    from check_ui import command, go, press
+    from check_ui import command, press
     c.playing()
     links, asked = len(c.point.links), c.server.asked['/spclient.wg.spotify.com/playlist/v2/user/demo/rootlist']
     c.event('sleep=28800')
@@ -410,11 +423,7 @@ def asleep(c, what):
     check(silent(c, 3), 'and it wakes silent, for good')
     joined = c.until(lambda: len(c.point.links) > links or None, 25, 'the Wi-Fi was not joined again') if links else None
     check(joined and c.journal().count('network connected in') == 2, 'the Wi-Fi and the link to Spotify are made again')
-    go('settings')
-    for _ in range(6):
-        if 'Reload' in c.setting():
-            break
-        press('down')
+    setting('Reload your library')
     press('cross', lambda s: s['is_library'])
     check(c.server.asked['/spclient.wg.spotify.com/playlist/v2/user/demo/rootlist'] > asked, 'and the library comes from Spotify again')
     command('sound', index=1)
@@ -551,19 +560,26 @@ def power_save():
 
 def japanese():
     """Circle confirms, on a console in Japanese."""
-    from check_ui import command, go
+    from check_ui import SECTIONS, command, menu, press
     c = Console(confirm='circle', language=0).start()
     c.playing()
-    go('search')
-    # The keyboard, by whichever button opens it.
-    for button in 'cross', 'circle':
-        command('button', index=psp.BUTTONS[button])
-        time.sleep(1.2)
+
+    def search(button):
+        menu()
+        while press('down')['menu'] != SECTIONS.index('search'):
+            pass
+        return press(button, lambda s: not s['menu_open'])['section'] == SECTIONS.index('search')
+    yes = 'circle' if search('circle') else 'cross'
+    check(yes == 'circle', 'Circle opens a page, as everywhere on that console')
+    if yes == 'cross':
+        search(yes)
+    command('button', index=psp.BUTTONS[yes])
+    time.sleep(1.2)
     for key in 'pad-circle', 'pad-right', 'pad-circle', 'pad-start':
         c.event(key)
         time.sleep(.35)
     c.soon(lambda s: s['rows'] == 8, 4)
-    check(len((c.server.searched or [''])[-1]) == 2, f'Circle types in the keyboard, as everywhere on that console ({c.server.searched})')
+    check(len((c.server.searched or [''])[-1]) == 2, f'and types in the keyboard ({c.server.searched})')
     c.stop()
 
 
@@ -582,9 +598,9 @@ def full_stick():
     from check_ui import go
     c = Console().start()
     c.playing()
-    look(c)                                     # day, saved
+    look()                                     # day, saved
     c.event('stick-full')
-    s = look(c)                                 # night, which has no room
+    s = look()                                 # night, which has no room
     said = c.soon(lambda s: 'memory stick' in s['words'], 2)
     c.capture('full')
     check(said, 'a setting that could not be saved says so where it is changed')
@@ -627,7 +643,7 @@ def stick_out():
     c.event('stick-in')
     s = c.wait(lambda s: s['blocks'] > blocks + 80, 8, 'no sound after the stick')
     check(s['underruns'] == 0, 'and so did the sound')
-    look(c)
+    look()
     check((c.game / 'browser-settings.json').exists(), 'put back, it is written to again')
     c.home('HOME closes it after the stick')
 
@@ -642,11 +658,12 @@ PART = ''
 
 
 def alone():
-    """In a network of its own, with nothing but its loopback, or not at all."""
-    if len(list(Path('/sys/class/net').iterdir())) > 1 or os.environ.get('CONSOLE_ALONE') != '1':
+    """In a network of its own, or not at all. It has an address and a way out, for a program that looks for them,
+    and both end in the loopback."""
+    if {name for _, name in socket.if_nameindex()} != {'lo'}:
         raise SystemExit('a part starts through check_consoles.py, without a network')
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        fcntl.ioctl(s, 0x8914, struct.pack('16sH14x', b'lo', 0x41))         # SIOCSIFFLAGS: up, running
+    for line in 'link set lo up', 'addr add 192.168.1.30/24 dev lo', 'route add default via 192.168.1.1 dev lo':
+        subprocess.run(['ip', *line.split()], check=True)
 
 
 def part(name):
@@ -673,7 +690,7 @@ def main():
         shutil.rmtree(stick.parent / f'{name}-ef0', ignore_errors=True)
         stick.mkdir(parents=True)
         ef0 = name.startswith('go-')
-        env = {**os.environ, 'CONSOLE_STICK': str(stick), 'UI_STICK': f'{stick}-ef0' if ef0 else str(stick), 'CONSOLE_ALONE': '1'}
+        env = {**os.environ, 'CONSOLE_STICK': str(stick), 'UI_STICK': f'{stick}-ef0' if ef0 else str(stick)}
         began = time.monotonic()
         done = subprocess.run(['unshare', '-rn', sys.executable, __file__, '--part', name], env=env, capture_output=True, text=True)
         return done, time.monotonic() - began

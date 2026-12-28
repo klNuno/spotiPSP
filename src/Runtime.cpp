@@ -56,6 +56,10 @@ public:
     void info(const char *,int,const char *,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("I",fmt,ap);va_end(ap);}
     void error(const char *,int,const char *,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("E",fmt,ap);va_end(ap);}
 };
+// From 512 KB of decoded sound to 256, and from 2 MB of the song ahead to 256 KB.
+void playerMemory(bool small){
+    PspAudio::Capacity=(small?256:512)*1024;PspAudio::Restart=(small?128:256)*1024;ChunkedByteStream::chunksAhead=small?2:4;ChunkedByteStream::chunksMost=small?2:16;
+}
 #ifdef SPOTIPSP_DEVKIT
 // An account nobody has, on a link that opens and never says a word: all of the
 // player but Spotify, for tools/check_consoles.py.
@@ -66,10 +70,6 @@ static std::unique_ptr<Session> rehearse(const std::string &accessPoint,std::sha
     session->shanConn->wrapConnection(link,key,key);return session;
 }
 #endif
-// From 512 KB of decoded sound to 256, and from 2 MB of the song ahead to 256 KB.
-void playerMemory(bool small){
-    PspAudio::Capacity=(small?256:512)*1024;PspAudio::Restart=(small?128:256)*1024;ChunkedByteStream::chunksAhead=small?2:4;ChunkedByteStream::chunksMost=small?2:16;
-}
 void Runtime::start(){
     bell::bellGlobalLogger=std::make_shared<FileLogger>();
     if(!start_pthread(run,this,512*1024))status=-4;
