@@ -357,7 +357,7 @@ def likes():
         press('cross', lambda s: s['page'] == 'List one')
         wait_for(lambda s: s['titled'] == 6, 10)
         press('down')
-        menu('Add to Liked Songs')
+        menu('Like this song')
         check(sent(1) == [(1001, True)], f'a heart from the menu of a song ({sent(1)})')
         kind, body = spotify.written[0][2:]
         fields = pb((1, 'demo'), (2, 'collection'))
@@ -371,7 +371,7 @@ def likes():
         s = wait_for(lambda s: s['rows'] == 251 and not s['busy'], 20)
         check(uris(s)[0] == song(1001), 'it is the first of Liked Songs')
         # Out again, from the list itself: the row under the thumb leaves.
-        menu('Remove from Liked Songs')
+        menu('Unlike this song')
         s = wait_for(lambda s: s['rows'] == 250, 10)
         check(sent(2)[-1] == (1001, False) and s['liked'] == 250 and uris(s)[0] == song(0), 'and out of it again')
         # Up in the player, twice, faster than the answers.

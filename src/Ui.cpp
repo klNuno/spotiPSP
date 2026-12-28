@@ -119,7 +119,7 @@ void Ui::openSong(const CatalogItem &r){
     bool queue=at==Queue&&!nested();
     if(queue&&!now.elsewhere&&browser.canMove(browser.selected)){add("Move",Move,Draw::Order);add("Remove from queue",Remove,Draw::Minus);}
     else if(!queue&&!now.elsewhere)add("Add to queue",AddToQueue,Draw::Add);
-    if(browser.likes.known()){SongId id;bool on=songId(r.uri,id)&&browser.likes.has(id);add(on?"Remove from Liked Songs":"Add to Liked Songs",Like,on?Draw::Heart:Draw::HeartLine);}
+    if(browser.likes.known()){SongId id;bool on=songId(r.uri,id)&&browser.likes.has(id);add(on?"Unlike this song":"Like this song",Like,on?Draw::Heart:Draw::HeartLine);}
     if(!browser.isArtist)add("Go to artist",ToArtist,Draw::Person);
     if(browser.about.kind!=CatalogItem::ALBUM||!nested())add("Go to album",ToAlbum,Draw::Disc);
     add("Search",NewSearch,Draw::Search);
