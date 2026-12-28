@@ -60,6 +60,8 @@ int main() {
     std::atomic<bool> queueEnded{false};
     player.flushAudio = [] { flushes++; };
     player.queueEnded = [&] { queueEnded = true; };
+    std::vector<int> moves;
+    player.queueMoves = [&](int by) { moves.push_back(by); };
 
     // Every button and every frame of a phone before a song was ever chosen.
     int plays = 0;
@@ -416,6 +418,20 @@ int main() {
     until([&] { return queueEnded.load(); }, "the app is asked for the next part");
     player.playTracks({song(3), song(4)}, "", 0, false, true);
     check(hear(3)->isPaused, "and the next part of the list");
+    // A part from the middle of a list: only the app has the songs before it.
+    player.playTracks({song(1), song(2)}, "", 0, true, false, true);
+    hear(1);
+    player.nextSong(); player.prevSong();
+    hear(1);
+    check(moves.empty(), "R then L at once stay on the song");
+    player.nextSong(); player.prevSong(); player.prevSong();
+    check(moves == std::vector<int>({-1}), "R, L and L ask the app for the song before");
+    player.nextSong(); player.prevSong(); player.prevSong();
+    check(moves == std::vector<int>({-1, 1, -1, -1}), "so do the skips that follow, until its queue comes");
+    moves.clear();
+    player.updateQueue({song(1), song(2)}, "", false); controller->update();
+    player.prevSong();
+    check(moves.empty(), "a list that begins there asks for nothing");
     // Withdrawn songs do not count as silent ones.
     player.playTracks({song(0), song(1), song(2), song(3), song(4)}, "", 0);
     hear(0)->ended = true;

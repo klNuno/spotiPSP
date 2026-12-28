@@ -263,8 +263,9 @@ bool chooseWifi(const std::function<bool()> &window){
     choosing=true;std::unique_lock<std::mutex> alone(joining,std::defer_lock);
     for(int i=0;i<60&&!alone.try_lock();i++)sceKernelDelayThread(50000);
     choosing=false;if(!alone)return false;
-    if(network_up())sceNetApctlDisconnect();
-    for(int i=0;i<20&&network_up();i++)sceKernelDelayThread(100000);
+    // Also an attempt that just gave up: the window wants the Wi-Fi at rest.
+    int state;sceNetApctlDisconnect();
+    for(int i=0;i<20&&sceNetApctlGetState(&state)>=0&&state!=PSP_NET_APCTL_STATE_DISCONNECTED;i++)sceKernelDelayThread(100000);
     bool shown=window();logWifi();
     if(!network_up())return shown;
     wifiFault=WifiProblem::None;networkJoined++;logJoined(nowMicros());
@@ -290,8 +291,9 @@ bool init_network(bool again) {
     sceNetInetInit(); sceNetResolverInit(); r=sceNetApctlInit(32*1024,priority);if(r<0)logLine("apctl init=%08x",r);sceNetApctlAddHandler(onWifi,nullptr);
     initialized=true;
     }
-    std::lock_guard<std::mutex> alone(joining);
-    if(network_up()&&!again){wifiFault=WifiProblem::None;return true;}
+    // Whoever waited here while the console's window joined one keeps it.
+    unsigned joins=networkJoined;std::lock_guard<std::mutex> alone(joining);
+    if(network_up()&&(!again||networkJoined!=joins)){wifiFault=WifiProblem::None;return true;}
     sceNetApctlDisconnect();
     for(int i=0;i<20&&network_up();i++)sceKernelDelayThread(100000);
     struct Firmware {

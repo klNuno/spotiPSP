@@ -154,11 +154,13 @@ void Ui::seek(int by){
 void Ui::transportKeys(unsigned pressed){
     if(now.nothing())return;
     if(pressed&PSP_CTRL_START){pushed=1;if(runtime.ended&&!now.elsewhere)browser.restartQueue();else runtime.transport("toggle");}
-    if(pressed&PSP_CTRL_RTRIGGER){seekTo=-1;runtime.transport("skip_next");}
+    if(pressed&PSP_CTRL_RTRIGGER){seekTo=-1;left=now.song.uri;leftAt=nowMicros();runtime.transport("skip_next");}
     if(pressed&PSP_CTRL_LTRIGGER){
         // Back to its start first, as everywhere on Spotify. Another device does it by itself.
-        bool again=!now.elsewhere&&(seekTo>=0?seekTo:now.song.positionMs)>3000;seekTo=-1;
-        if(again){runtime.transport("seek_to",0);runtime.model.setPosition(0);}else browser.previous();
+        // The song R or L just called is at its start, whatever is still shown.
+        bool called=now.song.uri==left&&nowMicros()-leftAt<5000000;
+        bool again=!now.elsewhere&&!called&&(seekTo>=0?seekTo:now.song.positionMs)>3000;seekTo=-1;
+        if(again){runtime.transport("seek_to",0);runtime.model.setPosition(0);}else{left=now.song.uri;leftAt=nowMicros();runtime.transport("skip_prev");}
     }
 }
 void Ui::playerKeys(const Pad&,unsigned pressed){
@@ -310,7 +312,7 @@ bool Ui::step(const Pad &pad,float dt){
     // One message at a time, over the list.
     alert=true;char counted[64];
     const char *text=status==3&&!browser.rows.empty()?browser.error.c_str():"";
-    if(int trouble=status==3?runtime.trouble.load():0){alert=false;text=trouble==Runtime::NoWifi?"Wi-Fi lost. Joining it again.":trouble==Runtime::Refused?"Signed out. Hold Square as spotiPSP starts.":"The server does not answer. Trying again.";}
+    if(int trouble=status==3?runtime.trouble.load():0){alert=false;text=trouble==Runtime::NoWifi?(sceWlanGetSwitchState()?"Wi-Fi lost. Joining it again.":"The WLAN switch is off."):trouble==Runtime::Refused?"Signed out. Hold Square as spotiPSP starts.":"The server does not answer. Trying again.";}
     if(!*text&&browser.sorting()){
         alert=false;snprintf(counted,sizeof(counted),"Reading titles: %u of %u",unsigned(browser.titled),unsigned(browser.rows.size()));text=counted;
     }

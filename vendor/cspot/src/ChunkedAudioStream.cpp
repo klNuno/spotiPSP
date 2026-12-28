@@ -182,11 +182,14 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
         {
             CSPOT_LOG(info, "--- Loaded file");
             // The output is 44.1 kHz stereo. Nobody met another rate yet: better
-            // an error than a song at the wrong speed.
+            // the next song than one at the wrong speed.
             const vorbis_info *format = ov_info(&vorbisFile, -1);
             mono = format->channels == 1;
             if (format->rate != 44100 || format->channels > 2)
-                throw std::runtime_error("a song of " + std::to_string(format->rate) + " Hz, " + std::to_string(format->channels) + " channels");
+            {
+                CSPOT_LOG(error, "a song of %ld Hz, %d channels", long(format->rate), format->channels);
+                eof = true;
+            }
         }
         int errors = 0;
 

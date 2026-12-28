@@ -314,6 +314,14 @@ def queue():
         time.sleep(1)
         heard = c.sound.hear()
         check(heard and heard[0] == 1002 % 12, 'L goes to the third')
+        # Faster than the titles: the player counts from the song it is on.
+        time.sleep(3)
+        for keys, song in (('rl', 1002), ('rll', 1001), ('lr', 1001), ('lrr', 1002), ('ll', 1000)):
+            for key in keys:
+                c.press(key)
+            time.sleep(1.5)
+            heard = c.sound.hear()
+            check(heard and heard[0] == song % 12 and c.state()['queue_at'] == song - 1000, f'{" ".join(keys.upper())} at once: song {song}')
         check(c.state()['underruns'] == 0, 'no gap was counted')
 
 

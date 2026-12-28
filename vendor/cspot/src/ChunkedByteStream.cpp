@@ -229,10 +229,8 @@ size_t ChunkedByteStream::attemptRead(uint8_t *buffer, size_t bytes, std::shared
 
     // Calculate how many bytes we can read from chunk
     auto offset = pos - chunk->startPosition;
-    auto toRead = bytes;
-    if (toRead > chunk->decryptedData.size() - offset) {
-        toRead = chunk->decryptedData.size() - offset;
-    }
+    if (offset >= chunk->decryptedData.size()) return 0;
+    auto toRead = std::min<size_t>(bytes, chunk->decryptedData.size() - offset);
 
     chunk->readData(buffer, offset, toRead);
     return toRead;

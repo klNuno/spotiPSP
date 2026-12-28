@@ -57,6 +57,7 @@ static TrackOrder keep(const std::string &file,const std::vector<Song> &songs){
 struct LikedPages { std::vector<Song> songs;std::string next;uint64_t began=0;bool shown=false; };
 
 Browser::Browser(Runtime &r):runtime(r){
+    r.queueMoves=[this](int by){moveQueue(by);};
     r.queueTaken=[this](std::vector<std::string> uris,int index){
         std::vector<SongId> ids;int at=0;
         for(int i=0;i<int(uris.size());i++){SongId id;if(!songId(uris[i],id))continue;if(i<=index)at=int(ids.size());ids.push_back(id);}
@@ -219,19 +220,21 @@ void Browser::nameHome(){
     if(wanted.empty())return;
     auto lists=std::stable_partition(wanted.begin(),wanted.end(),[](const CatalogItem &r){return r.kind!=CatalogItem::PLAYLIST;});
     wanted.erase(lists==wanted.begin()?lists+1:lists,wanted.end());homeBusy=true;
+    std::vector<std::string> asked;for(auto &r:wanted)asked.push_back(r.uri);
     runtime.net.post([this,wanted=std::move(wanted)]()mutable{
         bool answered=true;
         for(auto kind:{CatalogItem::ALBUM,CatalogItem::ARTIST}){
             std::vector<std::string> uris;for(auto &r:wanted)if(r.kind==kind)uris.push_back(r.uri);
             if(uris.empty())continue;
-            auto entities=parseExtendedEntities(runtime.api.get_extended(uris,kind==CatalogItem::ALBUM?EXT_ALBUM_V4:EXT_ARTIST_V4).body);
+            auto res=runtime.api.get_extended(uris,kind==CatalogItem::ALBUM?EXT_ALBUM_V4:EXT_ARTIST_V4);answered&=res.ok();
+            auto entities=parseExtendedEntities(res.body);
             for(auto &r:wanted){
                 AlbumMeta m;if(r.kind!=kind||!parseAlbumMeta(entities[r.uri],&m))continue;
                 r.name=m.name;r.imageUrl=m.coverUrl;r.subtitle=kind==CatalogItem::ARTIST?"Artist":m.artists.empty()?"":m.artists[0].name;
             }
         }
         if(auto &r=wanted[0];r.kind==CatalogItem::PLAYLIST){
-            auto res=runtime.api.get_playlist(r.uri.substr(17));answered=res.status>=200&&res.status<500;
+            auto res=runtime.api.get_playlist(r.uri.substr(17));answered&=res.ok()||res.status==403||res.status==404;
             pbForEach(field(res.body),[&](int f,int wt,uint64_t v,PbField b){
                 if(f==2&&wt==0)r.size=int(v);
                 if(f==3&&wt==2)::describe(b,r);
@@ -246,6 +249,9 @@ void Browser::nameHome(){
             }
             if(any){libraryVersion++;saveHome();}
         });
+    },false,[this,asked=std::move(asked)]{
+        // One too large for this console must not hold back the others.
+        homeBusy=false;unnamed=true;nameless.insert(nameless.end(),asked.begin(),asked.end());
     });
 }
 void Browser::saveHome(){
@@ -586,9 +592,9 @@ int Browser::playingIndex() const {
 void Browser::sendQueue(Send how){
     int size=int(playingQueue.size()),end=std::min(queueOffset+100,size);if(queueOffset>=end)return;
     std::vector<std::string> part;for(int i=queueOffset;i<end;i++)part.push_back(songUri(playingQueue[i]));
-    bool more=end<size||repeat==RepeatAll;
+    bool more=end<size||repeat==RepeatAll,before=queueOffset>0;
     if(how==Send::Now){asked=true;heardBefore=runtime.model.currentUri();}
-    if(how==Send::Around)runtime.requeue(std::move(part),playingContext,more);else runtime.play(std::move(part),playingContext,more,how==Send::After);
+    if(how==Send::Around)runtime.requeue(std::move(part),playingContext,more,before);else runtime.play(std::move(part),playingContext,more,how==Send::After,before);
 }
 void Browser::setShuffle(bool on){
     shuffled=on;saveSettings();
@@ -689,11 +695,10 @@ void Browser::continueQueue(){
     if(queueOffset>=int(playingQueue.size())){if(repeat!=RepeatAll)return;queueOffset=0;}
     lastIndex=queueOffset;sendQueue(Send::After);
 }
-// The player holds the songs from queueOffset on: the one before the song he
-// chose is not among them.
-void Browser::previous(){
-    int at=playingIndex();
-    if(at>0&&at<=queueOffset&&!runtime.playing().elsewhere){queueOffset=lastIndex=at-1;sendQueue(Send::Now);}
-    else runtime.transport("skip_prev");
+// The player holds the songs from queueOffset on: only it knows that the song
+// left is the first of them, after skips whose titles are not shown yet.
+void Browser::moveQueue(int by){
+    if(playingQueue.empty())return;
+    queueOffset=lastIndex=std::clamp(queueOffset+by,0,int(playingQueue.size())-1);sendQueue(Send::Now);
 }
 void Browser::restartQueue(){queueOffset=lastIndex=0;sendQueue(Send::Now);}
