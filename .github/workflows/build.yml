@@ -23,6 +23,7 @@ jobs:
       - name: Check lost connections, names and waits
         run: |
           sh tests/sockets.sh
+          sh tests/dns.sh
           sh tests/wifi.sh
       - name: Check what the buttons do to another device
         run: sh tests/remote.sh

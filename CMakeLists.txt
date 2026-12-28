@@ -51,13 +51,13 @@ endif()
 target_link_options(spotipsp PRIVATE -Wl,--gc-sections)
 target_link_libraries(spotipsp cspot ${SPOTIPSP_NET_LIBS} m
   pspgu pspge pspdisplay pspctrl pspaudio psppower pspnet_apctl
-  pspnet pspdebug psprtc)
+  pspnet pspwlan pspdebug psprtc)
 create_pbp_file(TARGET spotipsp TITLE spotiPSP MEMSIZE 1 BUILD_PRX
   ICON_PATH ${CMAKE_SOURCE_DIR}/xmb/ICON0.PNG BACKGROUND_PATH ${CMAKE_SOURCE_DIR}/xmb/PIC1.PNG)
 add_custom_command(TARGET spotipsp POST_BUILD
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CMAKE_BINARY_DIR}/assets)
-add_executable(probe tests/probe.cpp src/Utils.cpp src/Sockets.cpp src/Waits.cpp src/PspClock.cpp src/Random.cpp)
+add_executable(probe tests/probe.cpp src/Utils.cpp src/Dns.cpp src/Sockets.cpp src/Waits.cpp src/PspClock.cpp src/Random.cpp)
 target_link_options(probe PRIVATE -Wl,--gc-sections)
 target_link_libraries(probe ${SPOTIPSP_NET_LIBS} m pspdebug pspge pspdisplay
-  pspctrl psppower pspnet_apctl pspnet psprtc)
+  pspctrl psppower pspnet_apctl pspnet pspwlan psprtc)
 create_pbp_file(TARGET probe TITLE "spotiPSP network probe" MEMSIZE 1 OUTPUT_DIR ${CMAKE_BINARY_DIR}/probe-package BUILD_PRX)
