@@ -11,9 +11,10 @@
 #endif
 #define CHUNK_WAIT_SLICES 40
 #define CHUNK_SILENCE_MS (CHUNK_WAIT_SLICE_MS * CHUNK_WAIT_SLICES)
-// 128 KB is 3.3 s at 320 kbit/s, so the four chunks ahead ride out a 13 s Wi-Fi
-// stall. Two requests at most are on the way, which keeps the link busy without
-// delaying a skip.
+// 128 KB is 3.3 s at 320 kbit/s: four chunks ahead ride out a 13 s Wi-Fi stall,
+// and one of 18 s was heard on a PSP-3000 (2026-12-28), hence chunksMost. Two
+// requests at most are on the way, which keeps the link busy without delaying a
+// skip, then one, which leaves the processor to the screen.
 #define CHUNKS_IN_FLIGHT 2
 
 ChunkedByteStream::ChunkedByteStream(std::shared_ptr<MercuryManager> manager) {
@@ -133,7 +134,7 @@ size_t ChunkedByteStream::read(uint8_t *buf, size_t nbytes) {
 
     if (loadAheadEnabled) {
         for (auto it = chunks.begin(); it != chunks.end();) {
-            if (((*it)->endPosition<pos || (*it)->startPosition>(pos + (chunksAhead + 1) * AUDIO_CHUNK_SIZE)) && !(*it)->keepInMemory) {
+            if (((*it)->endPosition<pos || (*it)->startPosition>(pos + (chunksMost + 1) * AUDIO_CHUNK_SIZE)) && !(*it)->keepInMemory) {
                 it = chunks.erase(it);
             } else {
                 it++;
@@ -201,16 +202,26 @@ void ChunkedByteStream::requestAhead(size_t chunkIndex) {
             gone.push_back(chunk);
     for (auto &chunk : gone) chunks.erase(std::remove(chunks.begin(), chunks.end(), chunk), chunks.end());
 
+    // A request waits for the link, and what is already here must play meanwhile.
+    settled = false;
+    if (!mercuryManager->isConnected()) return;
+
     size_t inFlight = std::count_if(chunks.begin(), chunks.end(), [](const std::shared_ptr<AudioChunk> &chunk) {
         return !chunk->isLoaded && !chunk->isFailed;
     });
-    for (size_t ahead = chunkIndex + 1; ahead <= chunkIndex + chunksAhead && inFlight < CHUNKS_IN_FLIGHT; ahead++) {
-        if (ahead * AUDIO_CHUNK_SIZE + 1 >= fileSize) break;
-        if (getChunkForPosition(ahead * AUDIO_CHUNK_SIZE + 1) != nullptr) continue;
-        requestChunk(ahead);
+    bool ready = true;
+    for (int ahead = 1; ahead <= chunksMost; ahead++) {
+        const bool soon = ahead <= chunksAhead;
+        const size_t start = (chunkIndex + ahead) * AUDIO_CHUNK_SIZE;
+        if (start + 1 >= fileSize) break;
+        auto chunk = getChunkForPosition(start + 1);
+        if (soon) ready &= chunk != nullptr && chunk->isLoaded;
+        if (chunk != nullptr) continue;
+        if (inFlight >= (soon ? CHUNKS_IN_FLIGHT : 1)) break;
+        requestChunk(chunkIndex + ahead);
         inFlight++;
     }
-    settled = inFlight == 0;
+    settled = ready;
 }
 
 size_t ChunkedByteStream::attemptRead(uint8_t *buffer, size_t bytes, std::shared_ptr<AudioChunk> chunk) {

@@ -88,5 +88,40 @@ int main() {
         for (int at = 9; at > 0; at--) skipped.seek(at * AUDIO_CHUNK_SIZE);
         for (int at = 9; at > 0; at--) check(!left->requests(at * AUDIO_CHUNK_SIZE), "a skipped song asks for nothing more");
     }
-    std::puts("PASS read-ahead: early requests, lost chunk, seek near the start, slow link");
+    // A Wi-Fi that goes away for half a minute: what is ahead plays on.
+    {
+        auto weak = std::make_shared<MercuryManager>(MercuryManager::noise(30 * AUDIO_CHUNK_SIZE), key);
+        ChunkedByteStream song(weak);
+        song.setFileInfo(id, key);
+        song.fetchFileInformation(false);
+        song.setEnableLoadAhead(true);
+        song.seek(0);
+        size_t at = 0;
+        auto next = [&] {
+            size_t n = song.read(block, sizeof(block));
+            check(n > 0 && std::equal(block, block + n, weak->plain.begin() + at), "the audio of a song far ahead");
+            at += n;
+        };
+        auto limit = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        bool early = false;
+        while (weak->mostAhead < ChunkedByteStream::chunksMost) {
+            check(std::chrono::steady_clock::now() < limit, "half a minute must be ready ahead");
+            next();
+            int waiting = weak->inFlight();
+            check(waiting <= 2 && (weak->mostAhead < ChunkedByteStream::chunksAhead + 1 || waiting <= 1), "one request at a time once the next ones are there");
+            early |= song.settled && waiting;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        check(early, "the next song is prepared without waiting for all of it");
+        weak->connected = false;
+        std::atomic<bool> played{false};
+        std::thread decoder([&] { for (size_t end = at + (ChunkedByteStream::chunksMost - 1) * AUDIO_CHUNK_SIZE; at < end;) next(); played = true; });
+        for (auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3); !played && std::chrono::steady_clock::now() < end;) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        check(played, "a link that is down must not hold what is already there");
+        decoder.join();
+        check(!song.settled, "nor let the next song be asked for");
+        weak->connected = true;
+        while (at < weak->plain.size()) next();
+    }
+    std::puts("PASS read-ahead: early requests, lost chunk, seek near the start, slow link, link down");
 }

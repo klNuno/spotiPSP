@@ -73,9 +73,11 @@ private:
      */
     size_t attemptRead(uint8_t *buffer, size_t bytes, std::shared_ptr<AudioChunk> chunk);
 public:
-    /** Chunks kept ready past the one being read. */
+    /** Chunks fetched at once past the one being read. */
     static inline int chunksAhead = 4;
-    /** All of them are there and nothing is on its way: the network is free. */
+    /** And those kept in the end, one request at a time: a weak Wi-Fi stops for 18 s. */
+    static inline int chunksMost = 16;
+    /** The first ones are there: the next song may use the network. */
     std::atomic<bool> settled = false;
 
     ChunkedByteStream(std::shared_ptr<MercuryManager> manager);
