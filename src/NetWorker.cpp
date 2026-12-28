@@ -43,7 +43,13 @@ bool NetWorker::drainResults() {
         ready.swap(results_);
     }
     for (auto &r : ready) {
-        r();
+        // Here too memory can run out, and the interface must go on.
+        try {
+            r();
+        } catch (const std::exception &e) {
+            CSPOT_LOG(error, "result dropped: %s", e.what());
+            if (failed) failed();
+        }
     }
     return !ready.empty();
 }
@@ -59,14 +65,20 @@ void NetWorker::loop() {
             job = std::move(queue.front());
             queue.pop_front();
         }
-        // A job that throws must not take the process down with it: the UI
-        // just keeps its previous state and the user can retry.
+        // A job that throws must not take the process down with it, nor leave
+        // the interface waiting for its answer.
+        bool done = false;
         try {
             job();
+            done = true;
         } catch (const std::exception &e) {
             CSPOT_LOG(error, "net job failed: %s", e.what());
         } catch (...) {
             CSPOT_LOG(error, "net job failed (unknown exception)");
+        }
+        if (!done && failed) {
+            job = nullptr;   // and its memory with it
+            try { deliver(failed); } catch (const std::exception &) {}
         }
         pending_--;
     }

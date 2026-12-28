@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "Login5.h"
 #include "Pairing.h"
+#include "WebSocket.h"
 #include <TaskPriority.h>
 #include <SpircController.h>
 #include <Session.h>
@@ -13,9 +14,11 @@
 #include <cJSON.h>
 #include <cstdio>
 #include <cstdarg>
+#include <cstring>
+#include <algorithm>
 
 std::shared_ptr<ConfigJSON> configMan;
-char deviceId[]=DEVICE_ID;
+char deviceId[]=FIRST_DEVICE_ID;
 std::string spotivita_ap_override(){return "";}
 std::string spotipsp_resolve(const char *type){
     uint8_t *body=nullptr;long status=0;int n=download((std::string("https://apresolve.spotify.com/?type=")+type).c_str(),&body,"GET","",{},&status);
@@ -56,6 +59,16 @@ public:
     void info(const char *,int,const char *,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("I",fmt,ap);va_end(ap);}
     void error(const char *,int,const char *,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("E",fmt,ap);va_end(ap);}
 };
+// Two consoles on one account took each other's music for their own, and every
+// copy of the program was the same device to Spotify.
+static void ownIdentity(FileHelper &files,bool saved){
+    std::string id;constexpr size_t Size=sizeof(FIRST_DEVICE_ID)-1;
+    auto whole=[&]{return id.size()==Size&&std::all_of(id.begin(),id.end(),[](unsigned char c){return isxdigit(c);});};
+    if((files.readFile("device.id",id)||files.readFile("device.id.bak",id))&&whole()){memcpy(deviceId,id.data(),Size);return;}
+    unsigned char bytes[Size/2];if(saved||!randomBytes(bytes,sizeof(bytes)))return;
+    id.clear();for(auto b:bytes){char two[3];snprintf(two,sizeof(two),"%02x",b);id+=two;}
+    if(files.writeFile("device.id",id))memcpy(deviceId,id.data(),Size);
+}
 // From 512 KB of decoded sound to 256, and from 2 MB of the song ahead to 256 KB.
 void playerMemory(bool small){
     PspAudio::Capacity=(small?256:512)*1024;PspAudio::Restart=(small?128:256)*1024;ChunkedByteStream::chunksAhead=small?2:4;ChunkedByteStream::chunksMost=small?2:16;
@@ -116,13 +129,13 @@ bool Runtime::tail(uint32_t &end){
     end=later.front().mark;return true;
 }
 void Runtime::next(){
-    uint32_t end;if(tail(end))audio->dropUntil(end);else command([](SpircController &p){p.nextSong();});
+    uint32_t end;if(tail(end)){skipping=true;audio->dropUntil(end);}else command([](SpircController &p){p.nextSong();});
 }
 Playing Runtime::playing(){
     Playing p;auto s=connect.snapshot();p.version=s.version;
     p.song=model.snapshot();
     // Paused there while music plays here: it is here.
-    p.elsewhere=s.valid&&!s.activeId.empty()&&s.activeId!=DEVICE_ID&&(s.playing||p.song.paused);
+    p.elsewhere=s.valid&&!s.activeId.empty()&&s.activeId!=deviceId&&(s.playing||p.song.paused);
     if(!p.elsewhere)return p;
     p.song={};
     p.device=s.deviceName;p.deviceId=s.activeId;p.song.name=s.title;p.song.artist=s.artist;p.song.imageUrl=s.imageUrl;p.song.uri=s.trackUri;
@@ -184,14 +197,18 @@ void *Runtime::run(void *arg){
     std::string raw;
     std::shared_ptr<LoginBlob> saved;
     if(files->readFile("authBlob.json",raw)||files->readFile("authBlob.json.bak",raw))saved=PairingProtocol::stored(raw);
-    raw.clear();
+    raw.clear();ownIdentity(*files,bool(saved));
     {std::lock_guard<std::mutex> g(r.loginMutex);r.loginState.saved=bool(saved);}
     r.status=saved?SavedAccount:0;
-    while(!init_network()){
-        r.status=-1;
-        while(r.loginRequest.exchange(LoginAction::None)!=LoginAction::Retry)sceKernelDelayThread(50000);
-        r.status=saved?SavedAccount:0;
-    }
+    auto join=[&](int during){
+        r.status=during;
+        while(!init_network()){
+            r.status=-1;
+            while(r.loginRequest.exchange(LoginAction::None)!=LoginAction::Retry)sceKernelDelayThread(50000);
+            r.status=during;
+        }
+    };
+    join(saved?SavedAccount:0);
     r.wifiSaving=::wifiSaving();
     curl_global_init(CURL_GLOBAL_DEFAULT);
     // Another account can be asked for while the Wi-Fi connects, which takes
@@ -205,10 +222,12 @@ void *Runtime::run(void *arg){
     if(!r.rehearsal.empty())session=rehearse(r.rehearsal,blob);
 #endif
     while(!session){
+        // Lost since, or by a sleep: until there is a player nobody else joins it again.
+        if(!network_up())join(0);
         if(!blob){
             bool restart=false;
             try{
-                PairingServer pairing(DEVICE_ID,DEVICE_NAME);
+                PairingServer pairing(deviceId,DEVICE_NAME);
                 if(!pairing.start())throw std::runtime_error("pairing listener unavailable");
                 {std::lock_guard<std::mutex> g(r.loginMutex);r.loginState.address=pairing.address();r.loginState.discoverable=pairing.discoverable();}
                 r.status=Pairing;
@@ -217,7 +236,7 @@ void *Runtime::run(void *arg){
                 while(!blob&&nowMicros()<until){
                     auto action=r.loginRequest.exchange(LoginAction::None);
                     if(action==LoginAction::Saved&&saved){blob=saved;break;}
-                    if(action==LoginAction::Retry){restart=true;break;}
+                    if(action==LoginAction::Retry||!network_up()){restart=true;break;}
                     blob=pairing.poll();
                 }
                 if(!blob)r.status=PairingExpired;
@@ -226,12 +245,13 @@ void *Runtime::run(void *arg){
             if(restart)continue;
         }
         if(blob){
-            r.status=1;
-            for(int attempt=0;attempt<3;attempt++){
-                try{session=std::make_unique<Session>();session->connectWithRandomAp();auto token=session->authenticate(blob);if(token.empty())throw std::runtime_error("credentials rejected");break;}
+            r.status=1;bool refused=false;
+            for(int attempt=0;attempt<3&&network_up();attempt++){
+                try{session=std::make_unique<Session>();session->connectWithRandomAp();auto token=session->authenticate(blob);refused=token.empty();if(refused)throw std::runtime_error("credentials rejected");break;}
                 catch(const std::exception &e){logLine("login attempt failed: %s",e.what());session.reset();sceKernelDelayThread(2000000);}
             }
-            if(!session)r.status=LoginFailed;
+            if(!session&&!network_up())continue;
+            if(!session)r.status=refused?LoginFailed:NoServer;
         }
         if(!session){
             LoginAction action=LoginAction::None;
@@ -252,7 +272,7 @@ void *Runtime::run(void *arg){
     };
     r.status=2;
     r.api.set_user(blob->username);
-    r.api.set_refresher([blob](int *expires){return login5_get_access_token(CLIENT_ID_ANDROID,DEVICE_ID,USER_AGENT,blob->username,blob->authData,expires);});
+    r.api.set_refresher([blob](int *expires){return login5_get_access_token(CLIENT_ID_ANDROID,deviceId,USER_AGENT,blob->username,blob->authData,expires);});
     // Do not advertise a playback receiver until the account API works.
     // A TLS failure must not take over another device and leave an empty library.
     while(!r.api.has_token()){
@@ -291,15 +311,17 @@ void *Runtime::run(void *arg){
             if(auto t=std::get_if<TrackInfo>(&e.data)){logLine("track loaded duration=%d",t->duration);r.whenHeard([&r,t=*t]{r.model.setTrack(t.name,t.album,t.artist,t.imageUrl,t.duration,"spotify:track:"+spotify_hex_to_base62(t.gid));});}break;
         case CSpotEventType::PLAY_PAUSE:if(auto p=std::get_if<bool>(&e.data)){if(!*p)r.connect.claim();r.audio->setPaused(*p);r.model.setPaused(*p);logLine("paused=%d",*p);}break;
         case CSpotEventType::SEEK:if(auto p=std::get_if<int>(&e.data))r.whenHeard([&r,p=*p]{r.model.setPosition(p);});break;
-        case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.ending=false;r.whenHeard([&r,p=*p]{r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
+        case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.ending=false;r.whenHeard([&r,p=*p,followed=r.audio->buffered()>0]{
+                if(followed&&!r.skipping)r.finished++;
+                r.skipping=r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
         case CSpotEventType::PLAYBACK_START:logLine("playback started");r.whenHeard([&r,p=r.loadPosition.load()]{r.model.setPosition(p);r.model.setLoading(false);r.model.setError("");});break;
-        case CSpotEventType::QUEUE_END:r.audio->finish();r.ending=true;r.whenHeard([&r]{if(!r.ending.exchange(false))return;r.ended=true;r.audio->setPaused(true);r.model.setPaused(true);r.model.setLoading(false);});break;
+        case CSpotEventType::QUEUE_END:r.audio->finish();r.ending=true;r.whenHeard([&r]{if(!r.ending.exchange(false))return;r.ended=true;r.finished++;r.audio->setPaused(true);r.model.setPaused(true);r.model.setLoading(false);});break;
         case CSpotEventType::LOAD_WAITS:logLine("waiting for an audio key");r.whenHeard([&r]{r.model.setError("Too many songs in a row. This one starts in a moment.");});break;
         case CSpotEventType::LOAD_FAILED:
             if(auto code=std::get_if<int>(&e.data)){
                 logLine("playback load failed code=%d",*code);
                 r.whenHeard([&r,text=*code==SpotifyTrack::Unavailable?std::string("This song is not available. Press R for the next."):
-                    *code==SpotifyTrack::Refused?"Spotify refuses to play on this account. It needs Premium.":*code<0?"Audio stream failed. Press Start to retry.":"Audio key refused ("+std::to_string(*code)+"). Press Start to retry."]{r.model.setLoading(false);r.model.setError(text);});
+                    *code==SpotifyTrack::Refused?"No songs for this account: it is not Premium, or too new for this player.":*code<0?"Audio stream failed. Press Start to retry.":"Audio key refused ("+std::to_string(*code)+"). Press Start to retry."]{r.model.setLoading(false);r.model.setError(text);});
             }break;
         default:break;
         }
@@ -307,12 +329,12 @@ void *Runtime::run(void *arg){
     mercury->reconnectedCallback=[&r,player]{player->subscribe();r.command([](SpircController &p){p.reloadAfterReconnect();});};
     {std::lock_guard<std::mutex> g(r.commandsMutex);r.link=mercury;}
     logLine("cspot ready");
-    r.net.start();r.connect.start();r.status=3;
+    r.net.start();r.connect.start(deviceId);r.status=3;
     setTaskPriority(TaskPriority::Control);
     uint64_t looked=0,well=nowMicros();
     for(;;){
         if(uint64_t now=nowMicros();now-looked>500000){
-            looked=now;int trouble=!network_up()?NoWifi:!mercury->isConnected()?NoSpotify:None;
+            looked=now;int trouble=!network_up()?NoWifi:mercury->isConnected()?None:mercury->refused()?Refused:NoSpotify;
             if(!trouble)well=now;
             r.trouble=now-well>2000000?trouble:None;
         }

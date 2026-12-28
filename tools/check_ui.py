@@ -273,12 +273,73 @@ def thousands():
     return used
 
 
+def setting(index):
+    s = state()
+    while s['setting'] != index:
+        s = press('down' if s['setting'] < index else 'up', lambda n, at=s['setting']: n['setting'] != at)
+    return s
+
+
+def comfort():
+    """The equalizer, the two sleeps, and all of it at the next start."""
+    child = start()
+    try:
+        go('settings')
+        setting(2)
+        s = press('cross', lambda s: s['tuning'])
+        assert s['tones'] == [0] * 5 and s['band'] == 0, 'flat at first'
+        s = press('square')
+        assert s['tones'] == [6, 3, 0, 0, 0], 'Square: the first curve ready made'
+        for _ in range(4):
+            s = press('square')
+        capture('equalizer')
+        assert s['tones'] == [4, 2, -1, 2, 4], 'Rock'
+        for _ in range(9):
+            s = press('up')
+        assert s['tones'][0] == 12, 'twelve at most'
+        press('right')
+        s = press('right')
+        assert s['band'] == 2 and s['section'] == 4 and not s['menu_open'], 'Left and Right choose a band'
+        s = press('down')
+        assert s['tones'] == [12, 2, -2, 2, 4], 'Down turns it down'
+        capture('equalizer-own')
+        press('circle', lambda s: not s['tuning'])
+        setting(3)
+        s = press('cross', lambda s: s['choices'])
+        assert s['choices'] == ['Off', '15 minutes', '30 minutes', '45 minutes', '1 hour', 'End of song'] and s['choice'] == 0
+        press('down')
+        press('down')
+        capture('timer')
+        s = press('cross', lambda s: not s['choices'])
+        assert s['sleep_timer'] == 30 and '30 minutes' in s['said'], 'half an hour'
+        capture('settings')
+        press('cross', lambda s: s['choice'] == 2)
+        for _ in range(3):
+            press('down')
+        assert press('cross', lambda s: not s['choices'])['sleep_timer'] == -1, 'the end of the song'
+        setting(4)
+        assert [press('cross')['sleep_after'] for _ in range(5)] == [30, 0, 5, 10, 30], 'when nothing plays'
+        setting(9)
+        capture('settings-end')
+        used = state()['heap_used']
+    finally:
+        stop(child)
+    child = start()
+    try:
+        s = state()
+        assert s['tones'] == [12, 2, -2, 2, 4] and s['sleep_after'] == 30, 'both survive a restart'
+        assert s['sleep_timer'] == 0, 'the timer does not'
+    finally:
+        stop(child)
+    return used
+
+
 def stop(child):
     child.terminate()
     child.wait()
 
 
-PARTS = {f.__name__: f for f in (lists, player, thousands)}
+PARTS = {f.__name__: f for f in (lists, player, thousands, comfort)}
 
 
 def main():
@@ -291,7 +352,7 @@ def main():
     failed = [name for name, run in runs.items() if run.wait()]
     assert not failed, f'failed: {failed}'
     print(f'captures: {CAPTURES}')
-    print('PASS interface: menu, pages, orders, lyrics, player, queue, shuffle, repeat, saved choices, 3,764 songs in 24 MB')
+    print('PASS interface: menu, pages, orders, lyrics, player, queue, shuffle, repeat, equalizer, sleep timer, saved choices, 3,764 songs in 24 MB')
 
 
 if __name__ == '__main__':

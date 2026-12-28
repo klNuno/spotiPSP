@@ -267,6 +267,12 @@ ApiResult API::get_liked_page(const std::string &pageToken, int limit) {
     return spclient(SPCLIENT_BASE "/collection/v2/paging", type, &body, type);
 }
 
+ApiResult API::get_recently_played() {
+    std::string u = user();
+    return u.empty() ? ApiResult() : spclient(SPCLIENT_BASE "/recently-played/v3/user/" + u +
+        "/recently-played?format=json&offset=0&limit=20&filter=default", "application/json");
+}
+
 // collection2v2 WriteRequest { username=1, set=2, items=3 { uri=1, added_at=2,
 // is_removed=3 } }.
 ApiResult API::set_liked(const std::string &uri, bool liked, uint32_t addedAt) {

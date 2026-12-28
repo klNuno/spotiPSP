@@ -11,6 +11,7 @@
 
 #include <pthread.h>
 #include <string>
+#include "Floats.h"
 
 namespace bell
 {
@@ -100,6 +101,7 @@ namespace bell
         static void *taskEntryFunc(void *This)
         {
 			Task* self = (Task*) This;
+			bell::calmFloats();
 			self->runTask();
             return NULL;
         }

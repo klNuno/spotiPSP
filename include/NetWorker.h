@@ -27,6 +27,10 @@ class NetWorker {
     // Called FROM a job: run `done` on the GUI thread at the next drain.
     void deliver(Job done);
 
+    // What the interface does when a job ended without an answer, for lack of
+    // memory: delivered like one.
+    Job failed;
+
     // GUI thread, before drawing. Returns true if a result was delivered.
     bool drainResults();
 

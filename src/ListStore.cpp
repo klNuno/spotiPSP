@@ -69,8 +69,8 @@ void ListStore::setOrder(const std::string &file,TrackOrder order){
     ListHead h;if(readHead(f,h)){h.by=uint8_t(order.by);h.reversed=order.reversed;rewind(f);fwrite(&h,1,sizeof(h),f);}
     fclose(f);
 }
-bool ListStore::readLibrary(const std::string &user,std::vector<CatalogItem> &rows){
-    FILE *f=fopen(hashed("library",user).c_str(),"rb");if(!f)return false;
+bool ListStore::readLibrary(const std::string &user,std::vector<CatalogItem> &rows,const char *which){
+    FILE *f=fopen(hashed(which,user).c_str(),"rb");if(!f)return false;
     std::string all;char part[4096];size_t n;while((n=fread(part,1,sizeof(part),f))>0&&all.size()<2*1024*1024)all.append(part,n);
     fclose(f);
     uint32_t head[2];if(all.size()<sizeof(head))return false;
@@ -79,16 +79,17 @@ bool ListStore::readLibrary(const std::string &user,std::vector<CatalogItem> &ro
     while(p<end){
         CatalogItem r;r.kind=CatalogItem::PLAYLIST;std::string size;
         if(!take(p,end,r.uri)||!take(p,end,r.name)||!take(p,end,r.subtitle)||!take(p,end,r.imageUrl)||!take(p,end,r.largeUrl)||!take(p,end,size))return false;
+        if(r.uri.find("spotify:album:")==0)r.kind=CatalogItem::ALBUM;else if(r.uri.find("spotify:artist:")==0)r.kind=CatalogItem::ARTIST;
         r.size=atoi(size.c_str());rows.push_back(std::move(r));
     }
     return !rows.empty();
 }
-void ListStore::writeLibrary(const std::string &user,const std::vector<CatalogItem> &rows){
+void ListStore::writeLibrary(const std::string &user,const std::vector<CatalogItem> &rows,const char *which){
     std::string all(8,'\0');
     for(auto &r:rows){put(all,r.uri);put(all,r.name);put(all,r.subtitle);put(all,r.imageUrl);put(all,r.largeUrl);put(all,std::to_string(r.size));}
     uint32_t head[2]={LibraryMagic,uint32_t(all.size())};memcpy(&all[0],head,sizeof(head));
     // The size in the head tells a file cut short.
-    if(FILE *f=create(hashed("library",user).c_str())){fwrite(all.data(),1,all.size(),f);fclose(f);}
+    if(FILE *f=create(hashed(which,user).c_str())){fwrite(all.data(),1,all.size(),f);fclose(f);}
 }
 void ListStore::findTitles(std::vector<SongId> wanted,const std::function<void(std::string)> &found){
     FILE *f=fopen(TitlePath,"rb");if(!f){titleEnd=0;return;}

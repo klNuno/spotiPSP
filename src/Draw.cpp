@@ -287,7 +287,11 @@ void gradient(int x,int y,int w,int h,uint32_t top,uint32_t bottom){
     k[0]={u,v,top,float(x),float(y),0};k[1]={u,v,top,float(x+w),float(y),0};
     k[2]={u,v,bottom,float(x),float(y+h),0};k[3]={u,v,bottom,float(x+w),float(y+h),0};
 }
-void icon(Icon i,int cx,int cy,uint32_t color){auto &c=iconCells[i];put(&icons,cx-c.w/2,cy-c.h/2,c.w,c.h,c.u,c.v,c.w,c.h,color);}
+static bool circleFirst=false;
+void circleConfirms(bool yes){circleFirst=yes;}
+void icon(Icon i,int cx,int cy,uint32_t color){
+    if(circleFirst&&(i==Cross||i==Circle))i=i==Cross?Circle:Cross;
+    auto &c=iconCells[i];put(&icons,cx-c.w/2,cy-c.h/2,c.w,c.h,c.u,c.v,c.w,c.h,color);}
 void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque){put(&t,x,y,w,h,u,v,uw,vh,color,opaque);}
 
 namespace {

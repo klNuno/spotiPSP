@@ -31,6 +31,9 @@
 #ifndef RECONNECTION_RETRY_MS
 #define RECONNECTION_RETRY_MS (5 * 1000)
 #endif
+#ifndef RECONNECTION_REFUSED_MS
+#define RECONNECTION_REFUSED_MS (60 * 1000)   // once the account was refused three times in a row
+#endif
 #ifndef KEY_REST_MS
 #define KEY_REST_MS (10 * 1000)   // after a refusal, then twice and three times this
 #endif
@@ -122,6 +125,7 @@ public:
   MercuryManager(std::unique_ptr<Session> session);
   ~MercuryManager();
   std::atomic<bool> isRunning = false;
+  std::atomic<int> refusals = 0;
   voidCallback reconnectedCallback;
   uint16_t audioChunkSequence;
   std::shared_ptr<TimeProvider> timeProvider;
@@ -147,6 +151,8 @@ public:
   uint32_t keyRest();                // ms until the next one may be asked for
   void restKeys(uint32_t ms);
   bool isConnected();
+  // The server answers, and turns the account down each time.
+  bool refused() const { return refusals >= 3; }
   // These wait for the link: for the decoder's thread.
   std::shared_ptr<AudioChunk> fetchAudioChunk(std::vector<uint8_t> fileId, std::vector<uint8_t> &audioKey, uint16_t index);
   std::shared_ptr<AudioChunk> fetchAudioChunk(std::vector<uint8_t> fileId, std::vector<uint8_t> &audioKey, uint32_t startPos, uint32_t endPos);

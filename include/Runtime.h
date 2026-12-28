@@ -41,12 +41,13 @@ class Runtime {
     // The decoder runs up to three seconds ahead of the ear. What it announces
     // is shown when the sound buffered before it has been heard.
     struct Later { uint32_t mark; std::function<void()> run; };
+    bool skipping=false;                         // the end of this one was cut short
     std::mutex laterMutex;
     std::deque<Later> later;
     void whenHeard(std::function<void()>);
 public:
     static constexpr int Pairing = -2, LoginFailed = -3, WorkerFailed = -4,
-        PairingFailed = -5, SavedAccount = -6, PairingExpired = -7, ApiFailed = -8;
+        PairingFailed = -5, SavedAccount = -6, PairingExpired = -7, ApiFailed = -8, NoServer = -9;
     API api;
     ConnectWatch connect{&api};
     PlayerModel model;
@@ -60,8 +61,9 @@ public:
     std::atomic<int> loadPosition{0};
     std::atomic<bool> ending{false};             // the last song of the queue is decoded, its end still plays
     std::atomic<bool> ended{false};              // the queue played to its end
+    unsigned finished=0;                         // songs heard to their end. GUI thread
     std::atomic<bool> credentialsSaved{true};
-    enum Trouble { None, NoWifi, NoSpotify };
+    enum Trouble { None, NoWifi, NoSpotify, Refused };
     std::atomic<int> trouble{None};              // for more than two seconds
     std::atomic<bool> wifiSaving{false};         // the PSP's "WLAN Power Save" is on
     std::atomic<bool> browsingOnly{false};

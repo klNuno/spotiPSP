@@ -72,6 +72,8 @@ class API {
     ApiResult get_extended(const std::vector<std::string> &uris, int kind);
     // One page of Liked Songs (collection PageResponse protobuf), newest first.
     ApiResult get_liked_page(const std::string &pageToken, int limit);
+    // The playlists, albums and artists played last on any device, JSON.
+    ApiResult get_recently_played();
     // Puts a song in Liked Songs, or takes it out. Asked twice, it is done once.
     ApiResult set_liked(const std::string &uri, bool liked, uint32_t addedAt);
 
