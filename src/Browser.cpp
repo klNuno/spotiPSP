@@ -583,7 +583,7 @@ void Browser::showQueue(){
 int Browser::playingIndex() const {
     SongId now;int n=int(playingQueue.size());auto uri=runtime.model.currentUri();
     // Asked for, and not heard yet: the one before may be in this list too.
-    if(asked&&uri==heardBefore&&lastIndex<n)return lastIndex;
+    if(asked&&runtime.model.tracks()==heardBefore&&lastIndex<n)return lastIndex;
     asked=false;if(!songId(uri,now))return -1;
     for(int k=0;k<n;k++)if(playingQueue[(lastIndex+k)%n]==now)return lastIndex=(lastIndex+k)%n;
     return -1;
@@ -593,7 +593,7 @@ void Browser::sendQueue(Send how){
     int size=int(playingQueue.size()),end=std::min(queueOffset+100,size);if(queueOffset>=end)return;
     std::vector<std::string> part;for(int i=queueOffset;i<end;i++)part.push_back(songUri(playingQueue[i]));
     bool more=end<size||repeat==RepeatAll,before=queueOffset>0;
-    if(how==Send::Now){asked=true;heardBefore=runtime.model.currentUri();}
+    if(how==Send::Now){asked=true;heardBefore=runtime.model.tracks();}
     if(how==Send::Around)runtime.requeue(std::move(part),playingContext,more,before);else runtime.play(std::move(part),playingContext,more,how==Send::After,before);
 }
 void Browser::setShuffle(bool on){

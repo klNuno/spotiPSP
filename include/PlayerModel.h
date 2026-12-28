@@ -19,6 +19,7 @@ class PlayerModel {
                   int durationMs, const std::string& uri) {
         std::lock_guard<std::mutex> g(mutex_);
         uri_ = uri;
+        tracks_++;
         name_ = name;
         album_ = album;
         artist_ = artist;
@@ -77,6 +78,9 @@ class PlayerModel {
         return uri_;
     }
 
+    // Songs shown so far: the same one can come twice in a row.
+    unsigned tracks() const { return tracks_.load(std::memory_order_relaxed); }
+
     struct Snapshot {
         std::string name, album, artist, imageUrl;
         std::string uri;          // spotify:track:<id>, "" for an episode
@@ -133,5 +137,6 @@ class PlayerModel {
     bool stalled_ = false;
     std::atomic<bool> pausedAtomic_{true};
     std::atomic<bool> stalledAtomic_{false};
+    std::atomic<unsigned> tracks_{0};
     std::atomic<int> volume_{65535};   // Runtime.cpp starts at full digital volume.
 };
