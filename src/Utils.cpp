@@ -1,4 +1,5 @@
 #include "Utils.h"
+#include "Dns.h"
 #include "Sockets.h"
 #include "WifiJoin.h"
 #include "Config.h"
@@ -13,7 +14,9 @@
 #include <pspnet_apctl.h>
 #include <pspnet_resolver.h>
 #include <psputility.h>
+#include <psputility_netparam.h>
 #include <psputility_sysparam.h>
+#include <pspwlan.h>
 #include <pspthreadman.h>
 #include <algorithm>
 #include <cstdarg>
@@ -173,11 +176,11 @@ std::string wifiReport(){
     uint64_t idle=(uint64_t(system.idleClocks.hi)<<32)|system.idleClocks.low,now=nowMicros(),span=now-before;
     unsigned busy=before&&span?100-unsigned(std::min<uint64_t>(100,(idle-idleBefore)*100/span)):0;
     idleBefore=idle;before=now;
-    char text[160];
-    snprintf(text,sizeof(text),"wifi=%d signal=%u channel=%u lost_starts=%u net_free=%u net_least=%u kernel_free=%u cpu=%u",network_up(),
+    char text[180];
+    snprintf(text,sizeof(text),"wifi=%d signal=%u channel=%u lost_starts=%u net_free=%u net_least=%u kernel_free=%u cpu=%u top_socket=%d",network_up(),
         unsigned(wifiInfo(PSP_NET_APCTL_INFO_STRENGTH,&SceNetApctlInfo::strength,(unsigned char)0)),
         unsigned(wifiInfo(PSP_NET_APCTL_INFO_CHANNEL,&SceNetApctlInfo::channel,(unsigned char)0)),
-        takeRetries(),unsigned(memory.free),unsigned(memory.pool-memory.maximum),unsigned(sceKernelTotalFreeMemSize()),busy);
+        takeRetries(),unsigned(memory.free),unsigned(memory.pool-memory.maximum),unsigned(sceKernelTotalFreeMemSize()),busy,highestSocket());
     return text;
 }
 std::string threadReport(){
@@ -209,6 +212,22 @@ static void logJoined(uint64_t began){
     logLine("network connected in %u ms, access point %02x:%02x, router %s, names %s %s, power save %d, %s",unsigned((nowMicros()-began)/1000),
         access.bssid[4],access.bssid[5],router.gateway,first.primaryDns,second.secondaryDns,wifiSaving(),wifiReport().c_str());
 }
+std::string wifiName(){
+    SceNetApctlInfo name{};if(!network_up()||sceNetApctlGetInfo(PSP_NET_APCTL_INFO_SSID,&name)<0)return "";
+    auto text=reinterpret_cast<const char*>(name.ssid);return std::string(text,strnlen(text,sizeof(name.ssid)));
+}
+static std::atomic<WifiProblem> wifiFault{WifiProblem::None};
+WifiProblem wifiProblem(){return wifiFault;}
+// The saved connections of the console, the last one that worked first. Its
+// number is the only byte of this file.
+static const char *const LastWifi="wifi.last";
+static int savedWifi(int (&ids)[10],int &last){
+    int count=0;last=0;if(FILE *f=fopen(LastWifi,"rb")){last=fgetc(f);fclose(f);}
+    for(int id=1;id<=10;id++)if(!sceUtilityCheckNetParam(id)){
+        ids[count++]=id;if(id==last)std::rotate(ids,ids+count-1,ids+count);
+    }
+    return count;
+}
 bool init_network(bool again) {
     static bool initialized=false;
     if(!initialized){
@@ -222,21 +241,36 @@ bool init_network(bool again) {
     sceNetInetInit(); sceNetResolverInit(); r=sceNetApctlInit(32*1024,priority);if(r<0)logLine("apctl init=%08x",r);sceNetApctlAddHandler(onWifi,nullptr);
     initialized=true;
     }
-    if(network_up()&&!again)return true;
+    if(network_up()&&!again){wifiFault=WifiProblem::None;return true;}
     sceNetApctlDisconnect();
     for(int i=0;i<20&&network_up();i++)sceKernelDelayThread(100000);
     struct Firmware {
+        int ids[10],count,last,used;
         uint64_t now(){return nowMicros();}
         bool up(){return network_up();}
+        bool off(){return !sceWlanGetSwitchState();}
+        int state(){int s=0;sceNetApctlGetState(&s);return s;}
         unsigned errors(){return wifiErrors;}
-        void leave(){logWifi();sceNetApctlDisconnect();}
-        int join(){int r=sceNetApctlConnect(1);logLine("network profile 1 connect=%08x",r);return r;}
+        void leave(){logWifi();logLine("wifi attempt ends in state %d",state());sceNetApctlDisconnect();}
+        // The first one twice: a failure is often a matter of a moment.
+        int join(unsigned n){used=ids[n?(n-1)%count:0];int r=sceNetApctlConnect(used);logLine("network profile %d of %d connect=%08x",used,count,r);return r;}
         void wait(unsigned us){sceKernelDelayThread(us);}
     } firmware;
-    uint64_t begin=nowMicros();bool joined=joinWifi(firmware,30000000);
+    firmware.count=savedWifi(firmware.ids,firmware.last);uint64_t begin=nowMicros();
+    bool joined=firmware.count&&joinWifi(firmware,firmware.count>1?45000000:30000000);
     logWifi();
-    if(!joined){logLine("network connection timed out");return false;}
-    networkJoined++;logJoined(begin);return true;
+    if(!joined){
+        wifiFault=firmware.off()?WifiProblem::SwitchOff:firmware.count?WifiProblem::NotJoined:WifiProblem::NoProfile;
+        logLine("no network after %u ms, problem %d",unsigned((nowMicros()-begin)/1000),int(wifiFault.load()));return false;
+    }
+    wifiFault=WifiProblem::None;networkJoined++;
+    if(firmware.used!=firmware.last)if(FILE *f=fopen(LastWifi,"wb")){fputc(firmware.used,f);fclose(f);}
+    // Its address comes first, the name servers a moment later: a name asked for
+    // in between can wait for many seconds.
+    in_addr servers[2];uint64_t at=nowMicros();int known;
+    while(!(known=nameServers(servers))&&nowMicros()-at<2000000)sceKernelDelayThread(50000);
+    logLine("%d name servers after %u ms",known,unsigned((nowMicros()-at)/1000));
+    logJoined(begin);return true;
 }
 // The root certificates, read once. curl read the file and decoded every root
 // again for each connection, and each connection kept its own copy.

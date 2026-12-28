@@ -15,9 +15,15 @@ int spclient_get(const char *url, const std::string &bearer, uint8_t **out,
     long *status = nullptr, const char *accept = nullptr,
     const std::string *body = nullptr, const char *contentType = nullptr);
 int image_get(const char *url, uint8_t **out);
-// Joins the Wi-Fi of the first saved connection unless it already has it.
+// Joins the Wi-Fi unless it already has it: the saved connection that worked
+// last, then the others, within 45 s (30 with only one).
 // `again`: leaves it first, for a connection through which nothing comes.
 bool init_network(bool again = false);
+// Why the last init_network() failed.
+enum class WifiProblem { None, SwitchOff, NoProfile, NotJoined };
+WifiProblem wifiProblem();
+// The name of the network it is on, "" when none.
+std::string wifiName();
 // What the firmware said of the Wi-Fi since the last call, in the log.
 void logWifi();
 // Signal, memory of the stack and processor time, for the log.
