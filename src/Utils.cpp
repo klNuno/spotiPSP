@@ -76,12 +76,12 @@ void curl_record_result(void *handle, int result, const char *operation) {
 }
 std::string httpFailureMessage() {
     switch (lastHttpFailure) {
-    case CURLE_PEER_FAILED_VERIFICATION: return "HTTPS certificate rejected. Press X to retry.";
-    case CURLE_SSL_CACERT_BADFILE: return "CA file unavailable. Reinstall app assets.";
-    case CURLE_COULDNT_CONNECT: return "Spotify does not answer. Check Wi-Fi.";
-    case CURLE_COULDNT_RESOLVE_HOST: return "Spotify lookup failed. Check Wi-Fi.";
-    case CURLE_OPERATION_TIMEDOUT: return "Spotify request timed out. Press X to retry.";
-    default: return "Could not get an account token. Press X to retry.";
+    case CURLE_PEER_FAILED_VERIFICATION: return "The server's certificate was refused.";
+    case CURLE_SSL_CACERT_BADFILE: return "The assets folder is not complete. Install spotiPSP again.";
+    case CURLE_COULDNT_CONNECT: return "The server does not answer. Check the Wi-Fi.";
+    case CURLE_COULDNT_RESOLVE_HOST: return "The server was not found. Check the Wi-Fi.";
+    case CURLE_OPERATION_TIMEDOUT: return "The server took too long to answer.";
+    default: return "Your account could not be opened.";
     }
 }
 

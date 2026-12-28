@@ -202,7 +202,7 @@ const CatalogItem &Rows::operator[](size_t row) const {
         r.metadataReady=true;r.metadataUnavailable=t->flags&TitleHead::Gone;
         r.name.assign(t->text(),t->name);r.subtitle.assign(t->text()+t->name,t->artist);r.album.name.assign(t->text()+t->name+t->artist,t->album);
         r.imageUrl=coverOf(*t);r.durationMs=t->ms;
-        if(r.metadataUnavailable)r.name="No longer on Spotify";
+        if(r.metadataUnavailable)r.name="No longer available";
     }
     return r;
 }

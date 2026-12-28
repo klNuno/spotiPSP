@@ -87,13 +87,13 @@ void Ui::signIn(){
     Draw::rect(0,0,480,272,Base);
     Draw::icon(Draw::LogoBig,240,48,Ink);
     auto wifi=state==-1?wifiProblem():WifiProblem::None;bool date=state==Runtime::ApiFailed&&clockWrong();
-    const char *title=state==0?"Connecting to Wi-Fi":state==1?"Logging in":state==2?"Loading your account":state==Runtime::Pairing?"Log in to Spotify":
+    const char *title=state==0?"Connecting to Wi-Fi":state==1?"Logging in":state==2?"Loading your account":state==Runtime::Pairing?"Log in with your phone":
         state==Runtime::SavedAccount?"Welcome back":wifi==WifiProblem::SwitchOff?"The WLAN switch is off":wifi==WifiProblem::NoProfile?"No Wi-Fi is set up":state==-1?"You're offline":
-        state==Runtime::PairingExpired?"Nobody logged in":date?"The date is wrong":state==Runtime::ApiFailed?"Spotify did not answer":
-        state==Runtime::LoginFailed?"Spotify refused the account":"Something went wrong";
+        state==Runtime::PairingExpired?"Nobody logged in":date?"The date is wrong":state==Runtime::ApiFailed?"The server did not answer":
+        state==Runtime::LoginFailed?"The account was refused":"Something went wrong";
     Draw::textCenter(Font::Title,240,108,title,Ink,440);
     if(state==Runtime::Pairing){
-        const char *steps[]={"Connect your phone to the same Wi-Fi.","Play a song in the Spotify app.","Open its list of devices and choose spotiPSP."};
+        const char *steps[]={"Connect your phone to the same Wi-Fi.","Play a song in your music app.","Open its list of devices and choose spotiPSP."};
         int left=240-(24+Draw::width(Font::Body,steps[2]))/2;
         for(int i=0,y=138;i<3;i++,y+=24){
             Draw::circle(left+8,y-5,8,High);Draw::textCenter(Font::Small,left+8,y-1,std::to_string(i+1),Ink);
@@ -115,7 +115,7 @@ void Ui::signIn(){
     if(state==Runtime::Pairing){keys[n++]={Draw::Cross,"Start again"};if(login.saved)keys[n++]={Draw::Circle,"Use the saved account"};}
     else if(state==Runtime::SavedAccount)keys[n++]={Draw::Square,"Use another account"};
     else if(state<0&&state!=Runtime::WorkerFailed){keys[n++]={Draw::Cross,"Try again"};if(state==Runtime::LoginFailed)keys[n++]={Draw::Square,"Log in with the phone"};}
-    if(!n){Draw::textCenter(Font::Small,240,250,"spotiPSP needs Spotify Premium.",Faint);return;}
+    if(!n){Draw::textCenter(Font::Small,240,250,"spotiPSP needs a Premium account.",Faint);return;}
     int total=-12;for(int i=0;i<n;i++)total+=hintWidth(keys[i].label)+24+12;
     for(int i=0,x=240-total/2;i<n;i++){
         int w=hintWidth(keys[i].label)+24;bool first=i==0&&keys[i].key==Draw::Cross&&state!=Runtime::Pairing;
@@ -328,7 +328,7 @@ void Ui::settings(){
         {"Streaming quality",speed+", from the next song on",runtime.bitrate==320?"Very high":runtime.bitrate==160?"High":"Normal"},
         {"Appearance","The full player keeps the colours of the cover",day?"Light":"Dark"},
         {"Play on this PSP",now.elsewhere?"Listening on "+now.device:"Brings the music here from another device",now.elsewhere?"Connect":"Connected"},
-        {"Reload your library","Reads your playlists from Spotify again","Reload"},
+        {"Reload your library","Reads your playlists again","Reload"},
         {"spotiPSP " SPOTIPSP_VERSION,known==Update::Newer?"Version "+update.version()+" is out: github.com/klNuno/spotiPSP":known==Update::Latest?"This is the latest version":
             known==Update::Failed?"GitHub did not answer":known==Update::Asking?"Asking GitHub":"Is there a newer version?",known==Update::Newer?"New":"Check"},
         {"Hardware test","Measures sound and display, one minute","Start"}};

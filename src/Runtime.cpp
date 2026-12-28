@@ -281,7 +281,7 @@ void *Runtime::run(void *arg){
         case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.ending=false;r.whenHeard([&r,p=*p]{r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
         case CSpotEventType::PLAYBACK_START:logLine("playback started");r.whenHeard([&r,p=r.loadPosition.load()]{r.model.setPosition(p);r.model.setLoading(false);r.model.setError("");});break;
         case CSpotEventType::QUEUE_END:r.audio->finish();r.ending=true;r.whenHeard([&r]{if(!r.ending.exchange(false))return;r.ended=true;r.audio->setPaused(true);r.model.setPaused(true);r.model.setLoading(false);});break;
-        case CSpotEventType::LOAD_WAITS:logLine("waiting for an audio key");r.whenHeard([&r]{r.model.setError("Too many songs in a row for Spotify. This one starts in a moment.");});break;
+        case CSpotEventType::LOAD_WAITS:logLine("waiting for an audio key");r.whenHeard([&r]{r.model.setError("Too many songs in a row. This one starts in a moment.");});break;
         case CSpotEventType::LOAD_FAILED:
             if(auto code=std::get_if<int>(&e.data)){
                 logLine("playback load failed code=%d",*code);

@@ -175,7 +175,7 @@ void Browser::library(bool force){
                 int before=selected;busy=false;showLibrary();moved+=chosen?selected-before:0;if(!chosen)selected=0;
             }else if(isLibrary){
                 if(busy){busy=false;rows.show(std::move(list));}
-                error="Spotify did not send your library. Reload it in Settings.";
+                error="Your library did not arrive. Reload it in Settings.";
             }
         });
     });
@@ -228,8 +228,8 @@ void Browser::sortBy(TrackSort by){
     for(auto &k:kept_)if(k.uri==context)k.order=order;
 }
 void Browser::failed(){
-    if(rows.empty()){busy=false;error="Spotify did not send this list. Go back and open it again.";}
-    else error="Spotify did not answer. This is the list as you last saw it.";
+    if(rows.empty()){busy=false;error="This list did not arrive. Go back and open it again.";}
+    else error="No answer. This is the list as you last saw it.";
 }
 // One page of Liked Songs. loadLikes() asks for the next one: whoever left the
 // list meanwhile does not wait behind it.
@@ -382,7 +382,7 @@ void Browser::openFrom(const std::string &uri,CatalogItem::Kind kind){
         else if(!m.artists.empty()){to.uri=m.artists[0].uri;to.name=m.artists[0].name;to.subtitle="Artist";}
         runtime.net.deliver([this,gen,to=std::move(to)]{
             if(gen!=generation.load())return;
-            if(to.uri.empty())error="Spotify did not answer. Try it again.";else open(to);
+            if(to.uri.empty())error="No answer. Try it again.";else open(to);
         });
     },true);
 }
@@ -410,7 +410,7 @@ void Browser::askTitles(std::vector<SongId> ids){
             titlesBusy=false;
             if(!ok){
                 cursor=0;nextTitles=nowMicros()+std::max<uint64_t>(rest,1000000ULL<<std::min(titleFailures,5u));
-                if(++titleFailures==2)error="Spotify did not send some of the titles. Trying again.";
+                if(++titleFailures==2)error="Some of the titles did not arrive. Trying again.";
                 return;
             }
             if(titleFailures>1)error.clear();
@@ -465,7 +465,7 @@ void Browser::search(std::string q,int kind){
         logLine("search HTTP=%ld kind=%d rows=%u",res.status,kind,unsigned(list.items.size()));
         runtime.net.deliver([this,gen,list=std::move(list),ok]()mutable{
             if(gen!=generation.load())return;
-            rows.show(std::move(list.items));total=list.total;busy=false;if(!ok)error="Spotify did not answer the search. Try it again.";
+            rows.show(std::move(list.items));total=list.total;busy=false;if(!ok)error="No answer to this search. Try it again.";
         });
     });
 }

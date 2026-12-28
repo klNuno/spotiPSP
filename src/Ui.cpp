@@ -252,7 +252,7 @@ bool Ui::step(const Pad &pad,float dt){
     // One message at a time, over the list.
     alert=true;char counted[64];
     const char *text=status==3&&!browser.rows.empty()?browser.error.c_str():"";
-    if(int trouble=status==3?runtime.trouble.load():0){alert=false;text=trouble==Runtime::NoWifi?"Wi-Fi lost. Joining it again.":"Spotify does not answer. Trying again.";}
+    if(int trouble=status==3?runtime.trouble.load():0){alert=false;text=trouble==Runtime::NoWifi?"Wi-Fi lost. Joining it again.":"The server does not answer. Trying again.";}
     if(!*text&&browser.sorting()){
         alert=false;snprintf(counted,sizeof(counted),"Reading titles: %u of %u",unsigned(browser.titled),unsigned(browser.rows.size()));text=counted;
     }

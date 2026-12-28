@@ -12,10 +12,8 @@ from pathlib import Path
 
 import numpy as np
 import uharfbuzz as hb
-from fontTools.pens.recordingPen import DecomposingRecordingPen
-from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = Path(__file__).parent
 OUT = HERE.parents[1] / 'assets/ui'
@@ -153,36 +151,19 @@ def shrink(im, size):
     return im.resize((size, size), Image.LANCZOS)
 
 
-# The mark Spotify asks for beside its content, from its own published shape.
-LOGO = ('M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101'
-        '-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44'
-        '-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 '
-        '10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18'
-        '-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z')
-
-
 def logo(size, scale=8):
-    pen = DecomposingRecordingPen({})
-    parse_path(LOGO, pen)
-    k, shapes, points = size * scale / 24, [], []
-    for name, args in pen.value:
-        if name == 'moveTo':
-            points = [args[0]]
-        elif name == 'lineTo':
-            points.append(args[0])
-        elif name == 'curveTo':
-            p0, (p1, p2, p3) = points[-1], args
-            for t in np.linspace(0, 1, 25)[1:]:
-                points.append(tuple((1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d
-                                    for a, b, c, d in zip(p0, p1, p2, p3)))
-        elif name in ('closePath', 'endPath'):
-            shapes.append(points)
-    out = Image.new('L', (size * scale, size * scale))
-    for shape in shapes:                                  # the waves are holes in the circle
-        one = Image.new('L', out.size)
-        ImageDraw.Draw(one).polygon([(x * k, y * k) for x, y in shape], 255)
-        out = ImageChops.difference(out, one)
-    return shrink(out, size)
+    """The mark: a note whose head is the console, on a grid of 24 units."""
+    im, d, p, k = canvas(size, 24, scale)
+
+    def box(x0, y0, x1, y1, r, ink=255):
+        d.rounded_rectangle(p(x0, y0, x1, y1), r * k, ink)
+    d.polygon([tuple(p(*xy)) for xy in ((15.6, 1.2), (23.6, 3.8), (23.6, 8.8), (15.6, 6.2))], 255)
+    box(15.6, 1.2, 18.2, 18, .3)
+    box(.4, 13.6, 18.2, 22.8, 4.6)                         # the console, its screen, a button on each side
+    box(4.9, 15.4, 13.7, 21, .6, 0)
+    for x in (2.75, 15.85):
+        d.ellipse(p(x - .85, 17.35, x + .85, 19.05), 0)
+    return shrink(im, size)
 
 
 def icons():
@@ -408,16 +389,16 @@ def menu():
         return Image.fromarray(a.clip(0, 255).round().astype(np.uint8))
 
     XMB.mkdir(parents=True, exist_ok=True)
-    green, white = (30, 215, 96), (255, 255, 255)
-    icon0 = ground(144, 80, (31, 31, 31), (18, 18, 18))
-    icon0.paste(green, (12, 20), logo(40))
+    yellow, ink = (255, 205, 60), (18, 18, 18)
+    icon0 = ground(144, 80, (255, 212, 84), (250, 194, 40))
+    icon0.paste(ink, (12, 18), logo(44))
     d = ImageDraw.Draw(icon0)
-    for y, text, file, size, ink in ((40, 'spoti', 'Bold', 19, white), (60, 'PSP', 'ExtraBold', 19, green)):
-        d.text((61, y), text, ink, ImageFont.truetype(str(HERE / f'Figtree-{file}.ttf'), size), anchor='ls')
+    for y, text, file in ((40, 'spoti', 'Bold'), (60, 'PSP', 'ExtraBold')):
+        d.text((64, y), text, ink, ImageFont.truetype(str(HERE / f'Figtree-{file}.ttf'), 21), anchor='ls')
     icon0.save(XMB / 'ICON0.PNG', optimize=True)
-    picture = ground(480, 272, (24, 74, 44), (18, 18, 18))
-    mark = logo(300)
-    picture.paste((30, 96, 56), (270, -6), mark.point(lambda v: v * 150 // 255))
+    picture = ground(480, 272, (58, 45, 10), (18, 18, 18))
+    mark = logo(248)
+    picture.paste(yellow, (216, 10), mark.point(lambda v: v * 34 // 255))
     picture.save(XMB / 'PIC1.PNG', optimize=True)
 
 
