@@ -4,6 +4,7 @@
 #include "Config.h"
 #include <SpircController.h>
 #include <pspctrl.h>
+#include <pspwlan.h>
 #include <algorithm>
 #include <cstdlib>
 
