@@ -74,8 +74,8 @@ void NetWorker::loop() {
         }
         if (!done) {
             work.job = nullptr;   // and its memory with it
-            for (auto &tell : {work.lost, failed}) {
-                try { if (tell) deliver(tell); } catch (const std::exception &) {}
+            for (auto *tell : {&work.lost, &failed}) {
+                try { if (*tell) deliver(*tell); } catch (const std::exception &) {}   // no memory to copy it
             }
         }
         pending_--;

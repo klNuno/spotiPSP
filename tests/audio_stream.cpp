@@ -176,14 +176,13 @@ int main(int, char **argv) {
         std::printf("mono: %zu frames, %d periods\n", heard.size() / 2, rises);
         check(heard.size() == 2 * 2 * 44100 && same && std::abs(rises - 882) <= 1 && finished == 1, "a mono song plays on both sides, at its speed");
     }
-    // Another rate is refused, as a stream that fails, rather than played slower.
+    // Another rate ends without a sound, rather than played slower: the next song comes.
     {
         auto manager = std::make_shared<MercuryManager>(load("tests/48000.ogg"), key);
         ChunkedAudioStream stream(id, key, 2000, manager, 0, false);
         Heard heard; listen(stream, heard);
-        bool refused = false;
-        try { stream.startPlaybackLoop(pcm.data(), pcm.size()); } catch (const std::exception &) { refused = true; }
-        check(refused && !heard.bytes && !heard.finished, "a song at 48 kHz is refused");
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        check(!heard.bytes && heard.finished == 1 && !stream.sounded, "a song at 48 kHz is passed over");
     }
     // A skip throws the sound ahead away, then the next song comes. The block
     // being decoded meanwhile followed it: a scrap of the old song before the new

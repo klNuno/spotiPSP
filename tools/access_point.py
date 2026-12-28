@@ -555,7 +555,7 @@ def start(app, ap, web, seconds, fat=False, extra=()):
     config = Path(app) / 'network.ini'
     config.write_text(settings(fat))
     with open(Path(app) / 'emulator.log', 'w') as log:
-        return subprocess.Popen([*psp.arguments(app, seconds, seconds + 30), '--realtime', f'--appendconfig={config}', *extra, str(game / 'EBOOT.PBP')],
+        return subprocess.Popen([*psp.arguments(app, seconds, 5 * seconds), '--realtime', f'--appendconfig={config}', *extra, str(game / 'EBOOT.PBP')],
                                 stdout=log, stderr=subprocess.STDOUT), game
 
 

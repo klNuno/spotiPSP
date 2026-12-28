@@ -57,6 +57,8 @@ public:
     std::atomic<bool> queueEnded{false};
     // Another device sent its queue. Called on the GUI thread.
     std::function<void(std::vector<std::string>,int)> queueTaken;
+    // Skips to a song before those the player holds. The same.
+    std::function<void(int)> queueMoves;
     std::atomic<int> bitrate{320};
     std::atomic<int> loadPosition{0};
     std::atomic<bool> ending{false};             // the last song of the queue is decoded, its end still plays
@@ -70,9 +72,9 @@ public:
     void start();
     void command(std::function<void(SpircController&)>);
     // `more`: the list goes on after these. `follows`: they go on from the last ones.
-    void play(std::vector<std::string>,std::string,bool more,bool follows);
+    void play(std::vector<std::string>,std::string,bool more,bool follows,bool before=false);
     // Changes what follows the playing track.
-    void requeue(std::vector<std::string>,std::string,bool);
+    void requeue(std::vector<std::string>,std::string,bool more,bool before);
     // GUI thread, every frame. True if the shown track changed.
     bool followSound();
     // The end of a track is still playing while the decoder is on the next one.

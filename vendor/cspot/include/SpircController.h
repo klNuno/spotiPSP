@@ -45,6 +45,8 @@ private:
     bool firstFrame = true;
     bool repeatQueue = false;
     bool queueContinues = false;   // the app has more of the list after this queue
+    bool queueFollows = false;     // and songs before it
+    bool queueMoving = false;      // it was asked for them
     std::atomic<int> previousIndex{-1};   // last song heard to its end, or left at the end of the queue; -1 once the queue is replaced
     // PlayerState reports "paused" for every loading track, so a toggle during a
     // load reads these instead. What was asked last also holds for the songs that
@@ -79,8 +81,9 @@ private:
     void songEnded();
     void goOn();
     void backToShown();
+    void moveQueue(int by);
     void loadFailed(int code);
-    void queueReplaced(bool continues);
+    void queueReplaced(bool continues, bool before);
     bool queueTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index);
     void reportQueue();
 public:
@@ -103,6 +106,13 @@ public:
      * next part of its list. Repeat-all does not wrap such a queue.
      */
     std::function<void()> queueEnded = []() {};
+
+    /**
+     * @brief The other way: back (-1) from the first track of a queue that has
+     * songs before it. The app then sends the queue from the one before. A skip
+     * that comes sooner than this queue is told too, forward (+1) or back.
+     */
+    std::function<void(int)> queueMoves = [](int) {};
 
     /**
      * @brief Another device sent its own queue: the tracks' gids, and the one
@@ -185,16 +195,18 @@ public:
      * @param continues more of the list comes after these tracks
      * @param follows these come after the ones just played: the sound still
      * buffered is heard to its end
+     * @param before the list has songs before these tracks
      */
     void playTracks(const std::vector<std::string> &uris, const std::string &contextUri, uint32_t index,
-                    bool continues = false, bool follows = false);
+                    bool continues = false, bool follows = false, bool before = false);
 
     /**
      * @brief Replaces the queue around the playing track, which goes on
      *
      * For shuffle, repeat and edits. The playing track is looked up in `uris`.
      */
-    void updateQueue(const std::vector<std::string> &uris, const std::string &contextUri, bool continues);
+    void updateQueue(const std::vector<std::string> &uris, const std::string &contextUri, bool continues,
+                     bool before = false);
 
     /**
      * @brief Seeks the current track and notifies spotify SPIRC

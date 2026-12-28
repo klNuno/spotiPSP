@@ -7,7 +7,8 @@ in it, how loud, and whether a sample is missing.
     python3 tools/make_audio.py build/radio --radio       (once: numpy, ffmpeg)
     PPSSPP_HEADLESS=... uv run --with numpy --with cryptography tools/check_play.py      (needs a dev build and build/demo)
 
-[parts] picks some, --console 1000 or 3000 one of them, --long plays 15 minutes in one go.
+[parts] picks some, --console 1000 or 3000 one of them, --long plays 15 minutes in one go,
+or as many as it is told (at least 12: the heap is compared with 12 rounds before).
 """
 import argparse
 import functools
@@ -141,12 +142,27 @@ class Console:
             assert self.child.poll() is None, 'the program stopped'
             return {}
 
+    def clock(self):
+        """Seconds of the console, which runs slower than ours on a busy machine."""
+        return self.sound.now() / RATE
+
+    def patience(self, seconds):
+        """Tells whether that much of the console's time is over (five times that of ours if it stands still)."""
+        end, limit = self.clock() + seconds, time.monotonic() + 5 * seconds
+        return lambda: self.clock() > end or time.monotonic() > limit
+
+    def wait(self, seconds):
+        over = self.patience(seconds)
+        while not over():
+            assert self.child.poll() is None, 'the program stopped'
+            time.sleep(.02)
+
     def until(self, wanted, seconds):
         """The state once it is as wanted, or the last one."""
-        end = time.monotonic() + seconds
+        over = self.patience(seconds)
         while True:
             s = self.state()
-            if (s and wanted(s)) or time.monotonic() > end:
+            if (s and wanted(s)) or over():
                 return s
             assert self.child.poll() is None, 'the program stopped'
             time.sleep(.03)
@@ -166,8 +182,8 @@ class Console:
 
     def hears(self, n, what, within=5, at=None, by=1.5):
         """Waits for song n in the sound, at about a second of it. Returns the sample where it was heard."""
-        k, start, end, heard = self.ap.song(n).audio, self.sound.now(), time.monotonic() + within, None
-        while time.monotonic() < end:
+        k, start, over, heard = self.ap.song(n).audio, self.sound.now(), self.patience(within), None
+        while not over():
             now = self.sound.now() - WINDOW // 2
             heard = self.sound.hear(now)
             if heard and heard[0] == k and (at is None or -.3 < heard[1] - at < by + (now - start) / RATE):
@@ -181,7 +197,7 @@ class Console:
 
     def quiet(self, seconds=.5):
         """Whether nothing is heard now."""
-        time.sleep(seconds)
+        self.wait(seconds)
         now = self.sound.now()
         return bool(np.abs(self.sound.read(now - RATE // 5, RATE // 5)).max() < 8)
 
@@ -193,16 +209,17 @@ class Console:
     def exact(self, what, start, *songs, seconds=1):
         """The samples heard since `start` are those of these songs, one after the other, none missing and none added."""
         # Clear of the block that fades in, where a jump lands.
-        start, end = start + WINDOW, time.monotonic() + seconds + 5
-        while self.sound.now() < start + seconds * RATE and time.monotonic() < end:
+        start, over = start + WINDOW, self.patience(seconds + 5)
+        while self.sound.now() < start + seconds * RATE and not over():
             time.sleep(.05)
         from access_point import level
         got = self.sound.read(start, seconds * RATE)
-        rates = dict(self.ap.keys)
+        # Of the chunks: the player keeps the keys it was given, and may ask for none.
+        rates = {n: rate for n, rate, *_ in list(self.ap.chunks)}
         files = [(self.ap.song(n).audio, rates.get(self.ap.song(n).instead or n)) for n in songs]
         heard = self.sound.hear(start + WINDOW)
         if not heard or None in [r for _, r in files]:
-            return check(False, f'{what}: heard {heard}, keys asked {rates}')
+            return check(False, f'{what}: heard {heard}, files asked {rates}')
         at = place(got[:RATE // 4], reference(*files[0]), int(heard[1] * RATE) - WINDOW)
         want = np.concatenate([reference(k, rate)[at * (i == 0):][:len(got)] * level(k) for i, (k, rate) in enumerate(files)])[:len(got)]
         blocks = min(len(got), len(want)) // 1024
@@ -211,7 +228,7 @@ class Console:
         wrong = np.flatnonzero(ratio < 40)
         check(not len(wrong), f'{what}: {blocks * 1024 / RATE:.1f} s, ' + (
             f'sample for sample ({ratio.min():.0f} dB above what differs)' if not len(wrong) else
-            f'{len(wrong)} blocks of {blocks} differ, from {wrong[0] * 1024 / RATE:.2f} s ({ratio[wrong[0]]:.0f} dB)'))
+            f'{len(wrong)} blocks of {blocks} differ from {files}, from {wrong[0] * 1024 / RATE:.2f} s ({ratio[wrong[0]]:.0f} dB)'))
 
     def goes_on(self, what, start, seconds, allowed=0):
         """The song plays on, and only silence came between: nothing of it is lost."""
@@ -254,7 +271,7 @@ def start():
         c.press('start')
         check(c.quiet(), 'a pause is silent')
         before = c.do('row', 0)['position_ms']
-        time.sleep(1.5)
+        c.wait(1.5)
         c.press('start')
         c.hears(1000, 'it goes on from there', at=before / 1000 - .2, by=.6)
         for to in 90, 10, 170:
@@ -287,7 +304,7 @@ def queue():
         c.hears(1002, 'R again', at=0)
         c.press('l')
         c.hears(1001, 'L: the one before', at=0)
-        time.sleep(4)
+        c.wait(4)
         c.press('l')
         c.hears(1001, 'L after four seconds: its start', at=0)
         keys = len(c.ap.keys)
@@ -311,9 +328,17 @@ def queue():
         c.hears(1000, 'Start plays it again from the first', at=0)
         c.play(3, 1003, 'the fourth song of the list')
         c.press('l')
-        time.sleep(1)
+        c.wait(1)
         heard = c.sound.hear()
         check(heard and heard[0] == 1002 % 12, 'L goes to the third')
+        # Faster than the titles: the player counts from the song it is on.
+        c.wait(3)
+        for keys, song in (('rl', 1002), ('rll', 1001), ('lr', 1001), ('lrr', 1002), ('ll', 1000)):
+            for key in keys:
+                c.press(key)
+            c.wait(1.5)
+            heard = c.sound.hear()
+            check(heard and heard[0] == song % 12 and c.state()['queue_at'] == song - 1000, f'{" ".join(keys.upper())} at once: song {song}')
         check(c.state()['underruns'] == 0, 'no gap was counted')
 
 
@@ -414,11 +439,11 @@ def sizes():
 def thousands():
     """A queue of three thousand songs, of which the player holds a hundred at a time."""
     with Console(liked=3000) as c:
-        began = time.monotonic()
+        began = c.clock()
         c.do('library')
         c.do('open', 0)
         s = c.until(lambda s: s['rows'] == 3000 and not s['list_busy'], 40)
-        check(s['rows'] == 3000, f"a list of {s['rows']} songs after {time.monotonic() - began:.0f} s")
+        check(s['rows'] == 3000, f"a list of {s['rows']} songs after {c.clock() - began:.0f} s")
         c.play(2950, 2950, 'a song far in it', 8)
         s = c.state()
         check(s['queue_size'] == 3000 and s['queue_at'] == 2950, f"the queue has {s['queue_size']} songs")
@@ -432,10 +457,10 @@ def thousands():
         s = c.until(lambda s: number(s['uri']) == 1600, 3)
         check(s['queue_at'] == 1600, f"at its place in the queue ({s['queue_at']})")
         c.press('l')
+        c.hears(1600, 'L: its start', at=0)
         c.press('l')
-        time.sleep(1.5)
-        heard = c.sound.hear()
-        check(heard and heard[0] == 1599 % 12, 'L goes back to the hundred before')
+        c.hears(1599, 'L goes back to the hundred before', at=0)
+        check(c.state()['queue_at'] == 1599, 'the queue too')
         c.press('select')
         s = c.press('square')
         s = c.until(lambda s: s['shuffle'], 2)
@@ -461,10 +486,10 @@ def keys():
         c.ap.refuse.append(1)
         c.do('play', 2)
         c.error('No songs for this account: it is not Premium, or too new for this player.')
-        time.sleep(1)
+        c.wait(1)
         check(len(c.ap.keys) == asked + 1, 'a refusal for good (1) is not asked again')
         c.ap.key_delay = 4
-        began = time.monotonic()
+        began = c.clock()
         c.play(3, 1003, 'a key that takes 4 s', 9)
         c.ap.key_delay = 0
         # Of the song prepared in advance: the one that plays must not suffer.
@@ -480,19 +505,19 @@ def rests():
     with Console() as c:
         c.list(1)
         c.ap.refuse.append(2)
-        began = time.monotonic()
+        began = c.clock()
         c.do('play', 0)
         c.error('Too many songs in a row. This one starts in a moment.')
         c.hears(1000, 'a key refused for a while (2)', 20, at=0)
         s = c.do('row', 0)
-        check(9 < time.monotonic() - began < 20 and not s['playback_error'], f'heard after {time.monotonic() - began:.0f} s, the message is gone')
+        check(9 < c.clock() - began < 14 and not s['playback_error'], f'heard after {c.clock() - began:.0f} s, the message is gone')
         # Not the next one, whose key comes in advance.
         c.until(lambda s: 1001 in dict(c.ap.keys), 10)
         c.ap.refuse.extend([2] * 4)
-        asked, began = len(c.ap.keys), time.monotonic()
+        asked, began = len(c.ap.keys), c.clock()
         c.do('play', 3)
-        c.error('Audio key refused (2). Press Start to retry.', 85)
-        check(len(c.ap.keys) == asked + 4 and 55 < time.monotonic() - began < 85, f'given up after 4 requests in {time.monotonic() - began:.0f} s')
+        c.error('Audio key refused (2). Press Start to retry.', 70)
+        check(len(c.ap.keys) == asked + 4 and 55 < c.clock() - began < 66, f'given up after 4 requests in {c.clock() - began:.0f} s')
 
 
 def cuts():
@@ -511,7 +536,7 @@ def cuts():
         check(c.ap.logins == 3, f'a new link was made ({c.ap.logins})')
         now, c.ap.closed = c.sound.now(), True
         c.ap.cut()
-        time.sleep(15)
+        c.wait(15)
         c.ap.closed = False
         c.goes_on('no link for 15 s', now, 34, allowed=20 if c.fat else 0)
 
@@ -522,28 +547,28 @@ def loads():
         c.list(1)
         c.ap.key_delay = 3
         c.do('play', 0)
-        time.sleep(1)
+        c.wait(1)
         c.ap.cut()
         c.ap.key_delay = 0
         c.hears(1000, 'the link cut before the key', 12, at=0)
         c.ap.key_delay = 3
         c.do('play', 1)
-        time.sleep(1)
+        c.wait(1)
         c.ap.silence()
         c.ap.key_delay = 0
         c.hears(1001, 'the link silent before the key', 16, at=0)
         c.ap.closed = True
         c.ap.cut()
-        time.sleep(1)
+        c.wait(1)
         c.press('r')
-        time.sleep(5)
+        c.wait(5)
         s = c.state()
         check(s['loading'] and not s['paused'], 'R without a link: the screen says it loads')
         c.ap.closed = False
         c.hears(1002, 'heard once the link is back', 12, at=0)
         c.ap.closed = True
         c.ap.cut()
-        time.sleep(1)
+        c.wait(1)
         c.press('start')
         check(c.quiet(), 'a pause does not need the link')
         c.ap.closed = False
@@ -556,7 +581,7 @@ def spoil(*faults):
     with Console() as c:
         c.list(1)
         now = c.play(0, 1000, 'a song starts')
-        time.sleep(2)
+        c.wait(2)
         for i, (fault, what, patience) in enumerate(faults):
             for nth, which, to in (1, 'where the jump lands', 60 + 50 * i), (2, 'the one after it', 85 + 50 * i):
                 c.ap.spoil(fault, nth)
@@ -634,7 +659,7 @@ def phone():
         c.ap.phone(SEEK, position=60000)
         now = c.hears(2102, 'a jump', at=60)
         c.ap.phone(VOLUME, volume=32768)
-        time.sleep(.6)
+        c.wait(.6)
         loud = c.sound.hear()
         check(loud and loud[2] < .8 * c.sound.hear(now + WINDOW)[2], f'the volume from there ({loud and loud[2]:.2f} of the loudest)')
         c.ap.phone(VOLUME)
@@ -677,40 +702,49 @@ def refused():
         c.play(0, 1000, 'a song is heard')
 
 
+def a_round(c, turn):
+    """What a listener does in 38 seconds. The list and the quality change each time: the same pair comes back after 12."""
+    began, first, row = c.sound.now(), (0, 1000, 2000)[turn % 3], turn * 7 % 3
+    c.list(turn % 3)
+    c.do('quality', (320, 160, 320, 96)[turn % 4])
+    now = c.play(row, first + row, f'round {turn}: a song', 8)
+    c.goes_on('it plays', now, 8)
+    for i in range(2):
+        c.press('r')
+        c.hears(first + row + i + 1, 'R', 8, at=0)
+    c.do('seek_to', 170000)
+    now = c.hears(first + row + 2, 'a jump', 8, at=170, by=2)
+    c.exact('the passage to the next song', now, first + row + 2, first + row + 3, seconds=14)
+    c.press('start')
+    check(c.quiet(), 'a pause')
+    if turn % 4 == 3:
+        c.ap.cut()
+    c.press('start')
+    now = c.hears(first + row + 3, 'and on')
+    # Everything the song may have ahead is there: the same moment each time.
+    c.goes_on('it plays', now, 12, allowed=2 if c.fat and turn % 4 == 3 else 0)
+    s = c.state()
+    used, free = s['heap_used'] / 1024, (s['heap_free'] + s['free']) / 1024
+    print(f"     {(c.sound.now() - began) / RATE:.0f} s, heap used {used:.0f} KB, free {free:.0f} KB, silent blocks {s['underruns']}", flush=True)
+    return used, free
+
+
+def growth(used):
+    """KB that the heap holds more than 12 rounds before, for each round that can tell. The first five
+    are left out: it still grows there, by the same 46, 56, 6 and 66 KB on both consoles, then no more."""
+    return [b - a for a, b in zip(used[5:], used[17:])]
+
+
 def long(minutes=15):
     """A quarter of an hour of everything a listener does, the heap looked at each time round."""
     with Console(seconds=minutes * 60 + 120, liked=1500) as c:
-        turn, seen, end = 0, [], time.monotonic() + minutes * 60
-        while time.monotonic() < end and not failures:
-            began = c.sound.now()
-            c.list(turn % 3)
-            first = (0, 1000, 2000)[turn % 3]
-            row = turn * 7 % 3
-            c.do('quality', (320, 160, 320, 96)[turn % 4])
-            now = c.play(row, first + row, f'round {turn}: a song', 8)
-            c.goes_on('it plays', now, 8)
-            for i in range(2):
-                c.press('r')
-                c.hears(first + row + i + 1, 'R', 8, at=0)
-            c.do('seek_to', 170000)
-            now = c.hears(first + row + 2, 'a jump', 8, at=170, by=2)
-            c.exact('the passage to the next song', now, first + row + 2, first + row + 3, seconds=14)
-            c.press('start')
-            check(c.quiet(), 'a pause')
-            if turn % 4 == 3:
-                c.ap.cut()
-            c.press('start')
-            now = c.hears(first + row + 3, 'and on')
-            # Everything the song may have ahead is there: the same moment each time.
-            c.goes_on('it plays', now, 12, allowed=2 if c.fat and turn % 4 == 3 else 0)
-            s = c.state()
-            seen.append((s['heap_used'], s['heap_free'] + s['free'], s['underruns']))
-            print(f"     {(c.sound.now() - began) / RATE:.0f} s, heap used {seen[-1][0] // 1024} KB, free {seen[-1][1] // 1024} KB, silent blocks {seen[-1][2]}", flush=True)
-            turn += 1
-        used = [u for u, _, _ in seen]
-        early, late = np.median(used[2:len(used) // 2]), np.median(used[len(used) // 2:])
-        check(late - early < 64 * 1024, f'{turn} rounds: heap used {early / 1024:.0f} KB in the first half, {late / 1024:.0f} KB in the second')
-        check(min(f for _, f, _ in seen) > 512 * 1024, f'{min(f for _, f, _ in seen) // 1024} KB free at the least')
+        seen, end = [], c.clock() + minutes * 60
+        while c.clock() < end:
+            seen.append(a_round(c, len(seen)))
+        more = growth([u for u, _ in seen])
+        # One chunk of a song, 128 KB, may be there or not: the median does not see it.
+        check(more and np.median(more) < 32, f'{len(seen)} rounds: the heap holds {[round(m) for m in more]} KB more than 12 rounds before')
+        check(min(f for _, f in seen) > 512, f'{min(f for _, f in seen):.0f} KB free at the least')
 
 
 PARTS = {f.__name__: f for f in (rests, modes, lost, torn, files, cuts, slow, queue, loads, thousands, start, keys, sizes, disorder, phone, mute, refused)}
@@ -725,7 +759,7 @@ def one(part, console):
     from access_point import alone
     alone()
     os.environ['PSP_APP'] = str(Path(os.environ['PLAY_STICK']) / 'PSP/GAME/spotiPSP')
-    (long if part == 'long' else PARTS[part])()
+    (functools.partial(long, int(os.environ['PLAY_MINUTES'])) if part == 'long' else PARTS[part])()
     raise SystemExit(bool(failures))
 
 
@@ -734,7 +768,8 @@ def main():
     p.add_argument('parts', nargs='*', default=[])
     p.add_argument('--console', choices=['1000', '3000'])
     p.add_argument('--one', action='store_true', help=argparse.SUPPRESS)
-    p.add_argument('--long', action='store_true', help='15 minutes of play, both consoles at the same time')
+    p.add_argument('--long', nargs='?', type=int, const=15, metavar='MINUTES', help='that much play in one go (15), both consoles at the same time')
+    p.add_argument('--jobs', type=int, default=8, help='consoles at the same time, fewer on a busy machine')
     a = p.parse_args()
     if a.one:
         return one(a.parts[0], a.console)
@@ -745,12 +780,12 @@ def main():
         shutil.rmtree(stick, ignore_errors=True)
         began = time.monotonic()
         r = subprocess.run([sys.executable, __file__, which, '--one', '--console', console], capture_output=True, text=True,
-                           env={**os.environ, 'PLAY_STICK': str(stick), 'PLAY_CONSOLE': console,
+                           env={**os.environ, 'PLAY_STICK': str(stick), 'PLAY_CONSOLE': console, 'PLAY_MINUTES': str(a.long),
                                 'OPENBLAS_NUM_THREADS': '1'})     # alone() wants no thread before it
         print(f'== {which}, PSP-{console}, {time.monotonic() - began:.0f} s\n{r.stdout}{r.stderr[-3000:]}', end='', flush=True)
         return r.returncode
     jobs = [(which, console) for which in (['long'] if a.long else a.parts or PARTS) for console in ([a.console] if a.console else ['1000', '3000'])]
-    with ThreadPoolExecutor(8) as pool:
+    with ThreadPoolExecutor(a.jobs) as pool:
         bad = [job for job, code in zip(jobs, pool.map(part, jobs)) if code]
     if bad:
         raise SystemExit(f'FAIL play: {bad}')

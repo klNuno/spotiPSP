@@ -52,7 +52,7 @@ private:
     float open=0,wide=0,verse=0,enter=1;            // 0 to 1: the player, the menu, the lyrics, a new page
     float scroll=0,cursor=0;int target=0,setting=0,tile=0;unsigned page=~0u;Section pageAt=Sections;
     float angle=0,rested=0,stickRows=0,leaned=0,pushed=0,flight=0,beat=0;bool waited=false;bool slides=false;   // a title is too long and slides
-    uint64_t repeatAt=0,seekAt=0;int repeats=0,seekTo=-1;std::string seekFor;     // the song the jump is for
+    uint64_t repeatAt=0,seekAt=0,leftAt=0;int repeats=0,seekTo=-1;std::string seekFor,left;     // the song the jump is for, the one R or L leaves
     uint32_t washFrom=0,washTo=0;float washed=1;    // the panel's colour, from one page to the next
     std::string notice,slid,said;float noticeAge=0,saidAge=0;bool alert=false,told=false;   // `said`: what a press just did
     std::vector<CatalogItem> tiles;unsigned tilesOf=~0u;std::string tileUri;    // tileUri: the chosen one

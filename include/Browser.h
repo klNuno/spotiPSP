@@ -72,7 +72,6 @@ struct Browser {
     void showQueue();
     bool back();
     void play(int);
-    void previous();
     // After the playing song, and after what was added before.
     void enqueue(const std::string &uri);
     // The songs still to come can change places, or leave.
@@ -96,6 +95,7 @@ struct Browser {
     void setShuffle(bool);
     void cycleRepeat();
     void continueQueue();
+    void moveQueue(int by);
     void restartQueue();
     // A list as if Spotify had just sent it.
     void remember(const std::string &uri,std::vector<Song>,TrackOrder);
@@ -123,7 +123,7 @@ private:
     enum class Send { Now, After, Around };     // instead of the playing song, after it, around it
     void sendQueue(Send);
     mutable int lastIndex=0;
-    mutable bool asked=false;std::string heardBefore;       // the song at lastIndex, while this one is still heard
+    mutable bool asked=false;unsigned heardBefore=0;       // the song at lastIndex, while the one before is still heard
     int addedFrom=0,addedEnd=0;                 // places of the songs added by hand
     // Lists read less than two minutes ago are not asked for again.
     struct Kept { std::string uri;std::vector<Song> songs;TrackOrder order;uint64_t at; };

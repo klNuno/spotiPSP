@@ -103,7 +103,7 @@ void Ui::signIn(){
     }else{
         auto name=wifiName();
         std::string text=state==0||state==1||state==2?"":state==Runtime::SavedAccount?"Connecting to Wi-Fi.":
-            wifi==WifiProblem::SwitchOff?"Slide it towards the ON mark on the side of the PSP.":wifi==WifiProblem::NoProfile?"Add your network in the PSP's own Network Settings, in Infrastructure Mode.":
+            wifi==WifiProblem::SwitchOff?"Slide it towards the ON mark on the side of the PSP. A PSP Street has no Wi-Fi.":wifi==WifiProblem::NoProfile?"Add your network in the PSP's own Network Settings, in Infrastructure Mode.":
             state==-1?"None of your saved networks answered. The PSP needs 2.4 GHz Wi-Fi with WPA2 or older: it cannot use WPA3.":state==Runtime::PairingExpired?"The PSP waited ten minutes for a phone.":
             date?"Set the date and time in the PSP's settings: secure connections depend on it.":state==Runtime::ApiFailed?login.error:state==Runtime::LoginFailed?"Try again, or log in again with your phone.":state==Runtime::NoServer?"Your account is not to blame. Check the Wi-Fi, then try again.":
             state==Runtime::PairingFailed?"The PSP could not open its login service. Check Wi-Fi.":"Close spotiPSP with the HOME button and start it again.";

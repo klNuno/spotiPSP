@@ -106,12 +106,12 @@ void Runtime::command(std::function<void(SpircController&)> fn){
     std::lock_guard<std::mutex> g(commandsMutex);if(commands.size()<32)commands.push_back({nowMicros(),std::move(fn)});
     if(link)link->wake();
 }
-void Runtime::play(std::vector<std::string> tracks,std::string context,bool more,bool follows){
+void Runtime::play(std::vector<std::string> tracks,std::string context,bool more,bool follows,bool before){
     if(!follows)connect.claim();
-    command([tracks=std::move(tracks),context,more,follows](SpircController &p){p.playTracks(tracks,context,0,more,follows);});
+    command([tracks=std::move(tracks),context,more,follows,before](SpircController &p){p.playTracks(tracks,context,0,more,follows,before);});
 }
-void Runtime::requeue(std::vector<std::string> tracks,std::string context,bool more){
-    command([tracks=std::move(tracks),context,more](SpircController &p){p.updateQueue(tracks,context,more);});
+void Runtime::requeue(std::vector<std::string> tracks,std::string context,bool more,bool before){
+    command([tracks=std::move(tracks),context,more,before](SpircController &p){p.updateQueue(tracks,context,more,before);});
 }
 void Runtime::whenHeard(std::function<void()> fn){
     std::lock_guard<std::mutex> g(laterMutex);later.push_back({audio->mark(),std::move(fn)});
@@ -302,6 +302,7 @@ void *Runtime::run(void *arg){
     player->flushAudio=[&r]{r.audio->flush();};
     player->heard=[&r]{return r.audio->sounded();};
     player->queueEnded=[&r]{r.queueEnded=true;};
+    player->queueMoves=[&r](int by){r.net.deliver([&r,by]{r.queueMoves(by);});};
     player->queueTaken=[&r](std::vector<std::vector<uint8_t>> gids,uint32_t index){
         std::vector<std::string> uris;
         for(auto &gid:gids){

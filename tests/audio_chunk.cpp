@@ -35,5 +35,12 @@ int main() {
     torn.finalize();
     assert(torn.isLoaded && torn.isFailed && torn.startPosition == 64 && "a chunk cut short is one to ask for again");
     assert(!chunk.isFailed);
+    // The size of a file comes in words: its last chunk may miss up to three bytes.
+    for (int missing = 1; missing <= 4; missing++) {
+        AudioChunk last(3, key, 0, encrypted.size());
+        last.appendData(encrypted.data(), encrypted.size() - missing);
+        last.finalize();
+        assert(last.isFailed == (missing == 4));
+    }
     puts("PASS audio chunk: partial AES block, split reads, bounds rejection, chunk cut short");
 }
