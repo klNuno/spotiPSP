@@ -194,6 +194,9 @@ void listening(bool ask){
 }
 }
 
+void HardwareTest::feed(std::shared_ptr<PspAudio> audio){
+    static Playing p;p.data=read("assets/test/320.ogg");p.audio=std::move(audio);start_pthread(play,&p,128*1024);
+}
 void HardwareTest::run(bool ask){
     lines.clear();json.clear();angle=0;
     result("battery_percent","Battery",fmt("%.0f %%",scePowerGetBatteryLifePercent()),scePowerGetBatteryLifePercent());

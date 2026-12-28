@@ -1,0 +1,1453 @@
+Makes PPSSPPHeadless 2.0.2 resemble each PSP: --console, --setup and --events.
+Applied by tools/build_emulator.sh, used through tools/psp.py. The flags are
+described in Core/HLE/ConsoleSim.h and ConsoleSim.cpp below; without them the
+emulator does what it did.
+
+This file changes and adds to PPSSPP, so it is under PPSSPP's own licence,
+GPL-2.0-or-later, unlike the rest of this repository.
+
+diff --git a/Core/CMakeLists.txt b/Core/CMakeLists.txt
+index 55e2b70..d5545e5 100644
+--- a/Core/CMakeLists.txt
++++ b/Core/CMakeLists.txt
+@@ -445,6 +445,8 @@ add_library(Core STATIC
+ 	HLE/sceFont.h
+ 	HLE/sceHeap.cpp
+ 	HLE/sceHeap.h
++	HLE/ConsoleSim.cpp
++	HLE/ConsoleSim.h
+ 	HLE/sceHprm.cpp
+ 	HLE/sceHprm.h
+ 	HLE/sceHttp.cpp
+diff --git a/Core/CmdLine.cpp b/Core/CmdLine.cpp
+index 197e93d..91c482e 100644
+--- a/Core/CmdLine.cpp
++++ b/Core/CmdLine.cpp
+@@ -254,6 +254,9 @@ static const CommandLineParam g_autoParams[] = {
+ 	{POFF(screenshotFilenameDiff), CmdParamType::String, "screenshot-diff", '\0', "Save a visual comparison image to FILE when comparing screenshots", CmdLineMode::Headless},
+ 	{POFF(screenshotSaveKeepAlpha), CmdParamType::Bool, "screenshot-keep-alpha", '\0', "Preserve the alpha channel when saving PNG screenshots (default: alpha is forced to 255)", CmdLineMode::Headless},
+ 	{POFF(dumpAudioFilename), CmdParamType::String, "dump-audio", '\0', "Record the mixed audio output to a WAV file", CmdLineMode::Headless},
++	{POFF(console), CmdParamType::String, "console", '\0', "Pretend to be a console: 1000, 2000, 3000, go or street", CmdLineMode::Headless},
++	{POFF(consoleSetup), CmdParamType::String, "setup", '\0', "How that console is set up: KEY=VALUE,... (keys in Core/HLE/ConsoleSim.cpp)", CmdLineMode::Headless},
++	{POFF(consoleEvents), CmdParamType::String, "events", '\0', "What happens to it, at emulated times: SECONDS:EVENT[=VALUE],... or @FILE, whose added lines happen at once", CmdLineMode::Headless},
+ 	{POFF(pressScript), CmdParamType::String, "press", '\0', "Hold buttons at emulated times: SECONDS:MASK[:DURATION],...", CmdLineMode::Headless},
+ 	{POFF(screenshotAt), CmdParamType::String, "screenshot-at", '\0', "Save screenshots at emulated times: SECONDS:FILE,...", CmdLineMode::Headless},
+ 	{POFF(recordDumpAt), CmdParamType::String, "record-dump-at", '\0', "Record a GE frame dump of the next frame after emulated times: SECONDS:FILE,...", CmdLineMode::Headless},
+diff --git a/Core/CmdLine.h b/Core/CmdLine.h
+index 4bc4879..c7fe1d3 100644
+--- a/Core/CmdLine.h
++++ b/Core/CmdLine.h
+@@ -248,6 +248,9 @@ struct CommandLineOptions {
+ 	std::optional<std::string> stencilFilenameSave;
+ 	std::optional<std::string> dumpAudioFilename;
+ 	std::optional<std::string> pressScript;
++	std::optional<std::string> console;
++	std::optional<std::string> consoleSetup;
++	std::optional<std::string> consoleEvents;
+ 	std::optional<std::string> screenshotAt;
+ 	std::optional<std::string> recordDumpAt;
+ 	std::optional<int> replayEnd;
+diff --git a/Core/Dialog/PSPDialog.cpp b/Core/Dialog/PSPDialog.cpp
+index 930a839..286f50e 100644
+--- a/Core/Dialog/PSPDialog.cpp
++++ b/Core/Dialog/PSPDialog.cpp
+@@ -26,6 +26,7 @@
+ #include "Core/System.h"
+ #include "Core/CoreTiming.h"
+ #include "Core/Dialog/PSPDialog.h"
++#include "Core/HLE/ConsoleSim.h"
+ #include "Core/HLE/PopsBoot.h"
+ #include "Core/HLE/sceCtrl.h"
+ #include "Core/HLE/sceKernelThread.h"
+@@ -95,6 +96,7 @@ void PSPDialog::UpdateCommon() {
+ 		okButtonFlag = CTRL_CROSS;
+ 		cancelButtonFlag = CTRL_CIRCLE;
+ 	}
++	g_consoleSim.crossConfirms = okButtonFlag == CTRL_CROSS;
+ }
+ 
+ void PSPDialog::UpdatePendingStatus() {
+@@ -443,6 +445,9 @@ int PSPDialog::GetConfirmButton() {
+ 	if (PSP_CoreParameter().compat.flags().ForceCircleButtonConfirm) {
+ 		return CTRL_CIRCLE;
+ 	}
++	if (g_consoleSim.on) {
++		return g_consoleSim.crossConfirms ? CTRL_CROSS : CTRL_CIRCLE;
++	}
+ 	return g_Config.iButtonPreference == PSP_SYSTEMPARAM_BUTTON_CROSS ? CTRL_CROSS : CTRL_CIRCLE;
+ }
+ 
+@@ -450,6 +455,9 @@ int PSPDialog::GetCancelButton() {
+ 	if (PSP_CoreParameter().compat.flags().ForceCircleButtonConfirm) {
+ 		return CTRL_CROSS;
+ 	}
++	if (g_consoleSim.on) {
++		return g_consoleSim.crossConfirms ? CTRL_CIRCLE : CTRL_CROSS;
++	}
+ 	return g_Config.iButtonPreference == PSP_SYSTEMPARAM_BUTTON_CROSS ? CTRL_CIRCLE : CTRL_CROSS;
+ }
+ 
+diff --git a/Core/FileSystems/DirectoryFileSystem.cpp b/Core/FileSystems/DirectoryFileSystem.cpp
+index 3fccc53..0fd6283 100644
+--- a/Core/FileSystems/DirectoryFileSystem.cpp
++++ b/Core/FileSystems/DirectoryFileSystem.cpp
+@@ -61,6 +61,7 @@
+ #endif
+ #include <ctype.h>
+ #include <fcntl.h>
++#include "Core/HLE/ConsoleSim.h"
+ #endif
+ 
+ DirectoryFileSystem::DirectoryFileSystem(IHandleAllocator *_hAlloc, const Path & _basePath, FileSystemFlags _flags) : basePath(_basePath), flags(_flags) {
+@@ -378,6 +379,14 @@ bool DirectoryFileHandle::Open(const Path &basePath, std::string &fileName, File
+ 	}
+ #endif
+ 
++	// Emptying a file gives its clusters back.
++	if (success && needsTrunc_ == 0 && SimStick()) {
++		struct stat st;
++		if (fstat(hFile, &st) == 0) {
++			g_consoleSim.stickRoom += SimClusters(st.st_size);
++		}
++	}
++
+ 	// Try to detect reads/writes to PSP/GAME to avoid them in replays.
+ 	if (fullName.FilePathContainsNoCase("PSP/GAME/")) {
+ 		inGameDir_ = true;
+@@ -389,6 +398,11 @@ bool DirectoryFileHandle::Open(const Path &basePath, std::string &fileName, File
+ 	return success;
+ }
+ 
++// Whether this file lies on a stick of which the free room is counted.
++bool DirectoryFileHandle::SimStick() const {
++	return g_consoleSim.stickRoom >= 0 && (fileSystemFlags_ & FileSystemFlags::CARD);
++}
++
+ size_t DirectoryFileHandle::Read(u8* pointer, s64 size)
+ {
+ 	size_t bytesRead = 0;
+@@ -435,6 +449,23 @@ size_t DirectoryFileHandle::Write(const u8* pointer, s64 size)
+ 		diskFull = err == ERROR_DISK_FULL || err == ERROR_NOT_ENOUGH_QUOTA;
+ 	}
+ #else
++	// A simulated stick that fills up takes what fits, and answers with the console's error.
++	if (SimStick()) {
++		struct stat st;
++		const s64 start = (s64)Seek(0, FILEMOVE_CURRENT);
++		const s64 end = needsTrunc_ != -1 ? (s64)needsTrunc_ : fstat(hFile, &st) == 0 ? (s64)st.st_size : 0;
++		const s64 more = std::max((s64)0, SimClusters(start + size) - SimClusters(end));
++		const s64 room = g_consoleSim.stickRoom;
++		if (more > room) {
++			const s64 fits = (SimClusters(end) + room) * SIM_CLUSTER - start;
++			if (fits > 0 && write(hFile, pointer, fits) > 0 && needsTrunc_ != -1) {
++				needsTrunc_ = std::max((s64)needsTrunc_, start + fits);
++			}
++			g_consoleSim.stickRoom = 0;
++			return (size_t)(s64)(s32)SCE_KERNEL_ERROR_ERRNO_DEVICE_NO_FREE_SPACE;
++		}
++		g_consoleSim.stickRoom -= more;
++	}
+ 	bytesWritten = write(hFile, pointer, size);
+ 	if (bytesWritten == (size_t)-1) {
+ 		diskFull = errno == ENOSPC;
+@@ -669,6 +700,13 @@ bool DirectoryFileSystem::RemoveFile(const std::string &filename) {
+ 	ResolveShortNames(resolved);
+ 	Path localPath = GetLocalPath(resolved);
+ 
++	if (g_consoleSim.stickRoom >= 0 && (flags & FileSystemFlags::CARD)) {
++		File::FileInfo info;
++		if (File::GetFileInfo(localPath, &info)) {
++			g_consoleSim.stickRoom += SimClusters(info.size);
++		}
++	}
++
+ 	// Quiet when a miss only means the case is off.
+ 	bool retValue = File::Delete(localPath, (bool)(flags & FileSystemFlags::CASE_SENSITIVE));
+ 
+diff --git a/Core/FileSystems/DirectoryFileSystem.h b/Core/FileSystems/DirectoryFileSystem.h
+index da4f5cc..17f8cac 100644
+--- a/Core/FileSystems/DirectoryFileSystem.h
++++ b/Core/FileSystems/DirectoryFileSystem.h
+@@ -54,6 +54,7 @@ struct DirectoryFileHandle {
+ 
+ 	Path GetLocalPath(const Path &basePath, std::string_view localPath) const;
+ 	bool Open(const Path &basePath, std::string &fileName, FileAccess access, u32 &err);
++	bool SimStick() const;
+ 	size_t Read(u8* pointer, s64 size);
+ 	size_t Write(const u8* pointer, s64 size);
+ 	size_t Seek(s64 position, FileMove type);
+diff --git a/Core/HLE/ConsoleSim.cpp b/Core/HLE/ConsoleSim.cpp
+new file mode 100644
+index 0000000..658698b
+--- /dev/null
++++ b/Core/HLE/ConsoleSim.cpp
+@@ -0,0 +1,376 @@
++// The console a headless run pretends to be, and what happens to it.
++// Under PPSSPP's own licence, GPL-2.0-or-later.
++
++#include <cstdio>
++#include <cstdlib>
++#include <ctime>
++
++#include "Common/StringUtils.h"
++#include "Core/Config.h"
++#include "Core/CoreTiming.h"
++#include "Core/HLE/ConsoleSim.h"
++#include "Core/HLE/ErrorCodes.h"
++#include "Core/HLE/sceCtrl.h"
++#include "Core/HLE/sceKernel.h"
++#include "Core/HLE/sceKernelThread.h"
++#include "Core/HLE/sceRtc.h"
++#include "Core/HLE/sceUtility.h"
++
++ConsoleSim g_consoleSim;
++
++namespace {
++
++struct Event {
++	s64 atUs;
++	std::string name;
++	std::string value;
++};
++std::vector<Event> g_events;
++int g_tickEvent = -1;
++long g_fileOffset = 0;
++
++// The remote's keys, as in the SDK's psphprm.h.
++const struct { const char *name; u32 mask; } g_remoteKeys[] = {
++	{ "remote-play", 0x01 }, { "remote-next", 0x04 }, { "remote-previous", 0x08 },
++	{ "remote-volup", 0x10 }, { "remote-voldown", 0x20 }, { "remote-hold", 0x80 },
++};
++// The console's own buttons, for a dialog that keeps the program from reading anything else.
++const struct { const char *name; u32 mask; } g_padKeys[] = {
++	{ "pad-select", CTRL_SELECT }, { "pad-start", CTRL_START }, { "pad-up", CTRL_UP }, { "pad-right", CTRL_RIGHT },
++	{ "pad-down", CTRL_DOWN }, { "pad-left", CTRL_LEFT }, { "pad-l", CTRL_LTRIGGER }, { "pad-r", CTRL_RTRIGGER },
++	{ "pad-triangle", CTRL_TRIANGLE }, { "pad-circle", CTRL_CIRCLE }, { "pad-cross", CTRL_CROSS }, { "pad-square", CTRL_SQUARE },
++};
++const char *const g_names[] = {
++	"headphones-in", "headphones-out", "hold-on", "hold-off", "wifi-off", "wifi-on", "wifi-lost", "wifi-silent",
++	"sleep", "battery", "charger-in", "charger-out", "stick-full", "stick-room", "stick-out", "stick-in",
++	"stick-slow", "quit",
++};
++
++// The SDK's psppower.h.
++constexpr u32 POWER_SWITCH = 0x80000000, HOLD_SWITCH = 0x40000000;
++constexpr u32 RESUME_COMPLETE = 0x00040000, RESUMING = 0x00020000, SUSPENDING = 0x00010000;
++
++u32 RemoteKey(const std::string &name) {
++	for (const auto &key : g_remoteKeys) {
++		if (name == key.name) {
++			return key.mask;
++		}
++	}
++	return 0;
++}
++
++u32 PadKey(const std::string &name) {
++	for (const auto &key : g_padKeys) {
++		if (name == key.name) {
++			return key.mask;
++		}
++	}
++	return 0;
++}
++
++bool Known(const std::string &name) {
++	for (const char *known : g_names) {
++		if (name == known) {
++			return true;
++		}
++	}
++	return RemoteKey(name) != 0 || PadKey(name) != 0;
++}
++
++void SetRemoteKeys(u32 keys) {
++	ConsoleSim &sim = g_consoleSim;
++	sim.remoteLatch[0] |= keys & ~sim.remoteKeys;
++	sim.remoteLatch[1] |= sim.remoteKeys & ~keys;
++	sim.remoteLatch[2] |= keys;
++	sim.remoteLatch[3] |= ~keys & 0xBD;
++	sim.remoteKeys = keys;
++}
++
++void Later(s64 afterUs, const char *name, const std::string &value = "") {
++	g_events.push_back({ (s64)CoreTiming::GetGlobalTimeUs() + afterUs, name, value });
++}
++
++void Happen(const std::string &name, const std::string &value) {
++	ConsoleSim &sim = g_consoleSim;
++	const int number = atoi(value.c_str());
++	if (name[0] != '.') {
++		fprintf(stderr, "EVENT %.3f %s%s%s\n", CoreTiming::GetGlobalTimeUs() / 1000000.0, name.c_str(), value.empty() ? "" : "=", value.c_str());
++		fflush(stderr);
++	}
++	if (const u32 key = RemoteKey(name)) {
++		sim.headphones = sim.remote = true;
++		SetRemoteKeys(sim.remoteKeys | key);
++		Later(value.empty() ? 150000 : (s64)(atof(value.c_str()) * 1000000.0), ".remote-up", std::to_string(key));
++	} else if (const u32 pad = PadKey(name)) {
++		__CtrlUpdateButtons(pad, 0);
++		Later(value.empty() ? 100000 : (s64)(atof(value.c_str()) * 1000000.0), ".pad-up", std::to_string(pad));
++	} else if (name == ".pad-up") {
++		__CtrlUpdateButtons(0, (u32)number);
++	} else if (name == ".remote-up") {
++		SetRemoteKeys(sim.remoteKeys & ~(u32)number);
++	} else if (name == "headphones-in") {
++		sim.headphones = true;
++	} else if (name == "headphones-out") {
++		sim.headphones = sim.remote = false;
++		SetRemoteKeys(0);
++	} else if (name == "hold-on" || name == "hold-off") {
++		sim.hold = name == "hold-on";
++		__PowerNotify(HOLD_SWITCH);
++	} else if (name == "wifi-off") {
++		g_Config.bEnableWlan = false;
++		__NetInetLinkDrop(sim.silentSockets);
++		__NetApctlLinkDrop(SCE_NET_APCTL_ERROR_WLAN_SWITCH_OFF);
++	} else if (name == "wifi-on") {
++		g_Config.bEnableWlan = sim.hasWlan;
++	} else if (name == "wifi-lost") {
++		__NetInetLinkDrop(sim.silentSockets);
++		__NetApctlLinkDrop(SCE_NET_APCTL_ERROR_WLAN_BEACON_LOST);
++	} else if (name == "wifi-silent") {
++		// The access point went out of reach and the console has not noticed.
++		__NetInetLinkDrop(true);
++	} else if (name == "sleep") {
++		// The kernel tells of the switch, then of the suspend, and goes down shortly after.
++		__PowerNotify(POWER_SWITCH);
++		Later(20000, ".suspending", value);
++	} else if (name == ".suspending") {
++		__PowerNotify(SUSPENDING);
++		Later(150000, ".asleep", value);
++	} else if (name == ".asleep") {
++		// Nothing runs meanwhile, so all there is to emulate is what the program finds on waking:
++		// the calendar has moved, the kernel's own clock has not, and the Wi-Fi is gone.
++		int32_t micro;
++		const int32_t seconds = RtcBaseTime(&micro);
++		RtcSetBaseTime(seconds + (value.empty() ? 3600 : number), micro);
++		__NetInetLinkDrop(sim.silentSockets);
++		__NetApctlLinkDrop(SCE_NET_APCTL_ERROR_WLAN_SUSPENDED);
++		__PowerNotify(RESUMING);
++		Later(500000, ".awake");
++	} else if (name == ".awake") {
++		__PowerNotify(RESUME_COMPLETE);
++	} else if (name == "battery") {
++		sim.battery = number;
++		sim.charger = false;
++		__PowerNotify(0);
++	} else if (name == "charger-in" || name == "charger-out") {
++		sim.charger = name == "charger-in";
++		__PowerNotify(0);
++	} else if (name == "stick-full") {
++		sim.stickRoom = 0;
++	} else if (name == "stick-room") {
++		sim.stickRoom = number < 0 ? -1 : number * 1024 / SIM_CLUSTER;
++	} else if (name == "stick-slow") {
++		sim.writeDelayUs = sim.openDelayUs = number * 1000;
++	} else if (name == "stick-out") {
++		g_Config.bMemStickInserted = false;
++		__IoStickOut();
++	} else if (name == "stick-in") {
++		g_Config.bMemStickInserted = true;
++	} else if (name == "quit") {
++		// HOME, then Yes: the kernel notifies the program's exit callback, which only runs if its
++		// thread waits with callbacks allowed.
++		if (registeredExitCbId) {
++			__KernelNotifyCallback(registeredExitCbId, 0);
++		} else {
++			fprintf(stderr, "EVENT quit: no exit callback registered\n");
++		}
++	}
++}
++
++bool ParseEvent(const std::string &text, Event *event) {
++	const size_t equal = text.find('=');
++	event->name = text.substr(0, equal);
++	event->value = equal == std::string::npos ? "" : text.substr(equal + 1);
++	return Known(event->name);
++}
++
++void ReadEventsFile() {
++	FILE *f = fopen(g_consoleSim.eventsFile.c_str(), "rb");
++	if (!f) {
++		return;
++	}
++	fseek(f, g_fileOffset, SEEK_SET);
++	char line[256];
++	while (fgets(line, sizeof(line), f)) {
++		std::string text = line;
++		if (text.empty() || text.back() != '\n') {
++			break;  // Still being written.
++		}
++		g_fileOffset += (long)text.size();
++		text.pop_back();
++		Event event{};
++		if (ParseEvent(text, &event)) {
++			Happen(event.name, event.value);
++		} else if (!text.empty()) {
++			fprintf(stderr, "EVENT unknown: %s\n", text.c_str());
++		}
++	}
++	fclose(f);
++}
++
++void Tick(u64 userdata, int cyclesLate) {
++	const s64 now = CoreTiming::GetGlobalTimeUs();
++	// An event may add others, so the list is searched again after each.
++	for (;;) {
++		size_t next = g_events.size();
++		for (size_t i = 0; i < g_events.size(); i++) {
++			if (g_events[i].atUs <= now && (next == g_events.size() || g_events[i].atUs < g_events[next].atUs)) {
++				next = i;
++			}
++		}
++		if (next == g_events.size()) {
++			break;
++		}
++		const Event event = g_events[next];
++		g_events.erase(g_events.begin() + next);
++		Happen(event.name, event.value);
++	}
++	if (!g_consoleSim.eventsFile.empty()) {
++		ReadEventsFile();
++	}
++	if (!g_events.empty() || !g_consoleSim.eventsFile.empty()) {
++		CoreTiming::ScheduleEvent(usToCycles(5000), g_tickEvent, 0);
++	}
++}
++
++bool SetOne(const std::string &key, const std::string &value, std::string *error) {
++	ConsoleSim &sim = g_consoleSim;
++	const int number = atoi(value.c_str());
++	if (key == "memory") {
++		sim.smallMemory = number == 24;
++		return number == 24 || number == 52;
++	} else if (key == "ef0") {
++		sim.ef0Dir = value;
++	} else if (key == "firmware") {
++		g_Config.iFirmwareVersion = number;
++		return number >= 100 && number <= 661;
++	} else if (key == "clock") {
++		struct tm date{};
++		if (sscanf(value.c_str(), "%d-%d-%d", &date.tm_year, &date.tm_mon, &date.tm_mday) != 3) {
++			return false;
++		}
++		date.tm_year -= 1900;
++		date.tm_mon -= 1;
++		sim.clock = (s64)timegm(&date);
++	} else if (key == "connections") {
++		sim.connectionsSet = true;
++		std::vector<std::string> items;
++		SplitString(value, '+', items);
++		for (const std::string &item : items) {
++			if (item == "ok") sim.connections.push_back(SimConnection::Ok);
++			else if (item == "wpa") sim.connections.push_back(SimConnection::Wpa);
++			else if (item == "fail") sim.connections.push_back(SimConnection::Fail);
++			else if (item == "drop") sim.connections.push_back(SimConnection::Drop);
++			else if (item != "none" || items.size() > 1) return false;
++		}
++	} else if (key == "dead-sockets") {
++		sim.silentSockets = value == "silent";
++		return value == "silent" || value == "error";
++	} else if (key == "headphones") {
++		sim.headphones = value != "out";
++		sim.remote = value == "remote";
++		return value == "in" || value == "out" || value == "remote";
++	} else if (key == "battery") {
++		sim.battery = number;
++		sim.charger = false;
++	} else if (key == "stick") {
++		g_Config.bMemStickInserted = value == "in";
++		return value == "in" || value == "out";
++	} else if (key == "stick-room") {
++		sim.stickRoom = number * 1024 / SIM_CLUSTER;
++	} else if (key == "stick-write-ms") {
++		sim.writeDelayUs = number * 1000;
++	} else if (key == "stick-open-ms") {
++		sim.openDelayUs = number * 1000;
++	} else if (key == "wifi") {
++		g_Config.bEnableWlan = value == "on" && sim.hasWlan;
++		return value == "on" || value == "off";
++	} else if (key == "confirm") {
++		g_Config.iButtonPreference = value == "circle" ? PSP_SYSTEMPARAM_BUTTON_CIRCLE : PSP_SYSTEMPARAM_BUTTON_CROSS;
++		return value == "circle" || value == "cross";
++	} else if (key == "language") {
++		g_Config.iLanguage = number;
++	} else if (key == "wlan-power-save") {
++		g_Config.bWlanPowerSave = number != 0;
++	} else {
++		*error = "unknown setting " + key;
++		return false;
++	}
++	return true;
++}
++
++}  // namespace
++
++bool ConsoleSimSetup(const std::string &console, const std::string &setup, const std::string &events, std::string *error) {
++	ConsoleSim &sim = g_consoleSim;
++	sim.on = !console.empty() || !setup.empty() || !events.empty();
++	if (!console.empty()) {
++		static const struct { const char *name; int generation; } consoles[] = {
++			{ "1000", 0 }, { "2000", 1 }, { "3000", 2 }, { "go", 4 }, { "street", 10 },
++		};
++		for (const auto &known : consoles) {
++			if (console == known.name) {
++				sim.generation = known.generation;
++			}
++		}
++		if (sim.generation < 0) {
++			*error = "unknown console " + console + ": 1000, 2000, 3000, go or street";
++			return false;
++		}
++		g_Config.iPSPModel = sim.generation == 0 ? PSP_MODEL_FAT : PSP_MODEL_SLIM;
++		if (sim.generation == 10) {
++			sim.hasWlan = false;
++			g_Config.bEnableWlan = false;
++		}
++	}
++	std::vector<std::string> items;
++	SplitString(setup, ',', items);
++	for (const std::string &item : items) {
++		if (item.empty()) {
++			continue;
++		}
++		const size_t equal = item.find('=');
++		if (equal == std::string::npos || !SetOne(item.substr(0, equal), item.substr(equal + 1), error)) {
++			if (error->empty()) {
++				*error = "bad setting " + item;
++			}
++			return false;
++		}
++	}
++	if (!events.empty() && events[0] == '@') {
++		sim.eventsFile = events.substr(1);
++		return true;
++	}
++	items.clear();
++	SplitString(events, ',', items);
++	for (const std::string &item : items) {
++		if (item.empty()) {
++			continue;
++		}
++		const size_t colon = item.find(':');
++		Event event{ (s64)(atof(item.c_str()) * 1000000.0) };
++		if (colon == std::string::npos || !ParseEvent(item.substr(colon + 1), &event)) {
++			*error = "bad event " + item;
++			return false;
++		}
++		g_events.push_back(event);
++	}
++	return true;
++}
++
++void __ConsoleSimInit() {
++	// Registered only when used, so that the identifiers of the others stay the same otherwise.
++	if (!g_consoleSim.on) {
++		return;
++	}
++	g_tickEvent = CoreTiming::RegisterEvent("ConsoleSim", Tick);
++	CoreTiming::ScheduleEvent(usToCycles(5000), g_tickEvent, 0);
++}
++
++int SimModel(int fallback) {
++	return g_consoleSim.generation >= 0 ? g_consoleSim.generation : fallback;
++}
++
++SimConnection SimSavedConnection(int id) {
++	const auto &list = g_consoleSim.connections;
++	return id >= 1 && id <= (int)list.size() ? list[id - 1] : SimConnection::None;
++}
+diff --git a/Core/HLE/ConsoleSim.h b/Core/HLE/ConsoleSim.h
+new file mode 100644
+index 0000000..f40cbcd
+--- /dev/null
++++ b/Core/HLE/ConsoleSim.h
+@@ -0,0 +1,55 @@
++// The console a headless run pretends to be: --console, --setup and --events.
++// Without one of the three flags nothing here changes what PPSSPP does.
++// Under PPSSPP's own licence, GPL-2.0-or-later.
++#pragma once
++
++#include <atomic>
++#include <string>
++#include <vector>
++
++#include "Common/CommonTypes.h"
++
++enum class SimConnection { None, Ok, Wpa, Fail, Drop };
++
++struct ConsoleSim {
++	bool on = false;
++	int generation = -1;        // What kuKernelGetModel answers: 0 1000, 1 2000, 2 3000, 4 Go, 10 Street.
++	bool hasWlan = true;
++	bool smallMemory = false;   // A custom firmware that leaves MEMSIZE=1 without effect.
++	std::string ef0Dir;         // Host folder behind ef0:. Empty: the console has none.
++	s64 clock = -1;             // Unix time at start.
++	bool connectionsSet = false;
++	std::vector<SimConnection> connections;
++	bool silentSockets = false; // A dead socket says nothing for ever, where it answers ENETDOWN otherwise.
++
++	std::atomic<s64> stickRoom{-1};  // Clusters of 32 KB left, -1 for no limit.
++	std::atomic<int> writeDelayUs{0};
++	std::atomic<int> openDelayUs{0};
++
++	bool headphones = false;
++	bool remote = false;
++	u32 remoteKeys = 0;
++	u32 remoteLatch[4]{};       // make, break, press, release.
++	bool hold = false;
++	bool crossConfirms = false; // What the program asked of the dialog on screen. The console does as told.
++	int battery = 100;
++	bool charger = true;
++
++	std::string eventsFile;     // Lines added to it are events that happen at once.
++};
++extern ConsoleSim g_consoleSim;
++
++constexpr s64 SIM_CLUSTER = 32 * 1024;
++inline s64 SimClusters(s64 bytes) { return (bytes + SIM_CLUSTER - 1) / SIM_CLUSTER; }
++
++// Any of the three may be empty. Also sets what g_Config already knows how to do.
++bool ConsoleSimSetup(const std::string &console, const std::string &setup, const std::string &events, std::string *error);
++void __ConsoleSimInit();
++int SimModel(int fallback);
++SimConnection SimSavedConnection(int id);
++
++// Implemented where the state is.
++void __PowerNotify(u32 flags);              // scePower.cpp
++void __NetApctlLinkDrop(u32 error);         // sceNet.cpp
++void __NetInetLinkDrop(bool silent);        // sceNetInet.cpp
++void __IoStickOut();                        // sceIo.cpp
+diff --git a/Core/HLE/KUBridge.cpp b/Core/HLE/KUBridge.cpp
+index 9763e9c..000bbcf 100644
+--- a/Core/HLE/KUBridge.cpp
++++ b/Core/HLE/KUBridge.cpp
+@@ -30,6 +30,7 @@
+ #include "Core/MemMapHelpers.h"
+ #include "Core/MIPS/MIPS.h"
+ #include "Core/Config.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ // kuKernelCall's arguments and results: struct KernelCallArg { u32 arg1..arg12, ret1, ret2; }.
+ static const u32 KERNEL_CALL_ARGS = 12;
+@@ -78,7 +79,7 @@ static int kuKernelLoadModule(MIPSState *mips, const char *path, uint32_t flags,
+ 
+ static int kuKernelGetModel() {
+ 	INFO_LOG(Log::sceKernel, "kuKernelGetModel()");
+-	return g_Config.iPSPModel;
++	return SimModel(g_Config.iPSPModel);
+ }
+ 
+ // Runs a function of the caller in kernel mode, which for us is any mode. The first eight arguments
+diff --git a/Core/HLE/SocketManager.h b/Core/HLE/SocketManager.h
+index 88019c9..93fca58 100644
+--- a/Core/HLE/SocketManager.h
++++ b/Core/HLE/SocketManager.h
+@@ -50,6 +50,8 @@ struct InetSocket {
+ 	// of the record being received is left, and the end of a sent one the host hasn't taken yet.
+ 	u32 recordLeft;
+ 	std::vector<u8> recordSendPending;
++	// Opened before the simulated link dropped (--events): 1 hears nothing more, 2 answers with errors.
++	u8 linkGone;
+ 	// Metadata for debug use only.
+ 	std::string addr;
+ 	int port;
+diff --git a/Core/HLE/SystemCtrl.cpp b/Core/HLE/SystemCtrl.cpp
+index 46697e4..8eb5785 100644
+--- a/Core/HLE/SystemCtrl.cpp
++++ b/Core/HLE/SystemCtrl.cpp
+@@ -50,6 +50,7 @@
+ #include "Core/System.h"
+ #include "Core/MIPS/MIPS.h"
+ #include "Core/MIPS/MIPSCodeUtils.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ // ARK-4's ARKConfig (common/include/ark.h).
+ struct ArkConfig {
+@@ -699,10 +700,20 @@ static const char *const HARDWARE_MODULE = "SystemCtrlHardware";
+ // a PSP-2000). XMB Control only reads the battery's EEPROM (by syscon command) when they could be
+ // a model that takes a Pandora battery.
+ static u32 HardwareTachyonVersion() {
++	switch (SimModel(-1)) {
++	case 2: return 0x00600000;
++	case 4: return 0x00720000;
++	case 10: return 0x00820000;
++	}
+ 	return g_Config.iPSPModel == PSP_MODEL_FAT ? 0x00140000 : 0x00500000;
+ }
+ 
+ static u32 HardwareBaryonVersion() {
++	switch (SimModel(-1)) {
++	case 2: return 0x00234000;
++	case 4: return 0x00304000;
++	case 10: return 0x00403000;
++	}
+ 	return g_Config.iPSPModel == PSP_MODEL_FAT ? 0x00030600 : 0x0022B200;
+ }
+ 
+diff --git a/Core/HLE/sceCtrl.cpp b/Core/HLE/sceCtrl.cpp
+index 9b634f5..f2e35d9 100644
+--- a/Core/HLE/sceCtrl.cpp
++++ b/Core/HLE/sceCtrl.cpp
+@@ -24,6 +24,7 @@
+ #include "Common/Serialize/Serializer.h"
+ #include "Common/Serialize/SerializeFuncs.h"
+ #include "Common/Math/math_util.h"
++#include "Core/Config.h"
+ #include "Core/CoreTiming.h"
+ #include "Core/HLE/HLE.h"
+ #include "Core/HLE/ErrorCodes.h"
+@@ -38,6 +39,7 @@
+ #include "Core/MIPS/MIPS.h"
+ #include "Core/Replay.h"
+ #include "Core/Util/AudioFormat.h"  // for clamp_u8
++#include "Core/HLE/ConsoleSim.h"
+ 
+ /* Index for the two analog directions */
+ #define CTRL_ANALOG_X   0
+@@ -149,7 +151,7 @@ static void __CtrlUpdateLatch()
+ 		ctrlBufs[ctrlBuf].analog[0][1] = (u8)Clamp(rY + 128, 0.0f, 255.0f);
+ 	}
+ 
+-	if (gameInputBlocked) {
++	if (gameInputBlocked || g_consoleSim.hold) {
+ 		buttons = 0;
+ 		memset(ctrlBufs[ctrlBuf].analog, CTRL_ANALOG_CENTER, sizeof(ctrlBufs[ctrlBuf].analog));
+ 	}
+@@ -336,6 +338,9 @@ static int __CtrlReadSingleBuffer(PSPPointer<CtrlData> data, bool negative)
+ 
+ 		// Mask out buttons games aren't allowed to see.
+ 		data->buttons &= CTRL_MASK_USER;
++		if (g_consoleSim.on) {
++			data->buttons |= (g_consoleSim.hold ? CTRL_HOLD : 0) | (g_Config.bEnableWlan ? CTRL_WLAN : 0) | (g_Config.bMemStickInserted ? CTRL_MEMSTICK : 0);
++		}
+ 		if (negative)
+ 			data->buttons = ~data->buttons;
+ 
+diff --git a/Core/HLE/sceHprm.cpp b/Core/HLE/sceHprm.cpp
+index 62a7b7a..dd9faf7 100644
+--- a/Core/HLE/sceHprm.cpp
++++ b/Core/HLE/sceHprm.cpp
+@@ -18,18 +18,19 @@
+ #include "Core/HLE/HLE.h"
+ #include "Core/HLE/FunctionWrappers.h"
+ #include "Core/HLE/sceHprm.h"
++#include "Core/HLE/ConsoleSim.h"
+ #include "Core/MemMap.h"
+ #include "Core/MIPS/MIPS.h"
+ 
+ static u32 sceHprmPeekCurrentKey(u32 keyAddress) {
+-	Memory::WriteOrException_U32(0, keyAddress);
++	Memory::WriteOrException_U32(g_consoleSim.remoteKeys, keyAddress);
+ 	return hleLogDebug(Log::HLE, 0);
+ }
+ 
+ // TODO: Might make sense to reflect the headphone status of the host here,
+ // if the games adjust their sound.
+ static u32 sceHprmIsHeadphoneExist() {
+-	return hleLogDebug(Log::HLE, 0);
++	return hleLogDebug(Log::HLE, g_consoleSim.headphones ? 1 : 0);
+ }
+ 
+ static u32 sceHprmIsMicrophoneExist() {
+@@ -37,7 +38,7 @@ static u32 sceHprmIsMicrophoneExist() {
+ }
+ 
+ static u32 sceHprmIsRemoteExist() {
+-	return hleLogDebug(Log::HLE, 0);
++	return hleLogDebug(Log::HLE, g_consoleSim.remote ? 1 : 0);
+ }
+ 
+ static u32 sceHprmRegisterCallback() {
+@@ -48,24 +49,28 @@ static u32 sceHprmUnregisterCallback() {
+ 	return hleLogError(Log::HLE, 0, "UNIMPL");
+ }
+ 
+-// The latch is 4 x u32 (make, break, press, release). We don't support the headphone remote
+-// buttons, so it's all zeroes.
+-static void WriteEmptyLatch(u32 latchAddr) {
++// The latch is 4 x u32 (make, break, press, release). All zeroes unless --events presses the
++// headphone remote's buttons.
++static void WriteLatch(u32 latchAddr) {
+ 	if (!Memory::IsValid4AlignedRange(latchAddr, 16)) {
+ 		return;
+ 	}
+ 	for (int i = 0; i < 4; i++) {
+-		Memory::WriteUnchecked_U32(0, latchAddr + i * 4);
++		Memory::WriteUnchecked_U32(g_consoleSim.remoteLatch[i], latchAddr + i * 4);
+ 	}
+ }
+ 
+ static u32 sceHprmPeekLatch(u32 latchAddr) {
+-	WriteEmptyLatch(latchAddr);
++	WriteLatch(latchAddr);
+ 	return hleLogDebug(Log::HLE, 0, "latchAddr %08x", latchAddr);
+ }
+ 
+ static u32 sceHprmReadLatch(u32 latchAddr) {
+-	WriteEmptyLatch(latchAddr);
++	WriteLatch(latchAddr);
++	// Reading starts it afresh, with what is held now.
++	for (int i = 0; i < 4; i++) {
++		g_consoleSim.remoteLatch[i] = i == 2 ? g_consoleSim.remoteKeys : 0;
++	}
+ 	return hleLogDebug(Log::HLE, 0, "latchAddr %08x", latchAddr);
+ }
+ 
+diff --git a/Core/HLE/sceIo.cpp b/Core/HLE/sceIo.cpp
+index a7defb5..ac789c2 100644
+--- a/Core/HLE/sceIo.cpp
++++ b/Core/HLE/sceIo.cpp
+@@ -75,6 +75,7 @@
+ // For EMULATOR_DEVCTL__GET_AXIS/VKEY
+ #include "Core/HLE/Plugins.h"
+ #include "Input/KeyCodes.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ // TODO: Should actually report the real free space like we do in the savedata code.
+ static constexpr int FAKE_FREE_SPACE = (1024 + 512) * 1024 * 1024;
+@@ -242,6 +243,7 @@ public:
+ 	bool asyncBusy() {
+ 		return pendingAsyncResult || hasAsyncResult;
+ 	}
++	bool stickGone = false;
+ 
+ 	const PSPFileInfo &FileInfo() {
+ 		if (!infoReady) {
+@@ -1040,7 +1042,30 @@ static bool IsRemovedMemstickPath(const char *path) {
+ 	if (MemoryStick_State() == PSP_MEMORYSTICK_STATE_INSERTED) {
+ 		return false;
+ 	}
+-	return startsWithNoCase(path, "ms0:") || startsWithNoCase(path, "fatms0:") || startsWithNoCase(path, "msoem0:");
++	if (startsWithNoCase(path, "ms0:") || startsWithNoCase(path, "fatms0:") || startsWithNoCase(path, "msoem0:")) {
++		return true;
++	}
++	// A path without a device is on that of the current directory.
++	std::string outPath;
++	IFileSystem *system = nullptr;
++	return !strchr(path, ':') && pspFileSystem.MapFilePath(path, &outPath, &system) == 0 && system == pspFileSystem.GetSystem("ms0:");
++}
++
++// What was open when the stick left stays unusable, even once it is back.
++void __IoStickOut() {
++	for (int i = PSP_MIN_FD; i < PSP_COUNT_FDS; ++i) {
++		u32 error;
++		FileNode *f = fds[i] ? __IoGetFd(i, error) : nullptr;
++		std::string outPath;
++		IFileSystem *system = nullptr;
++		if (f && !f->isTTY && pspFileSystem.MapFilePath(f->fullpath, &outPath, &system) == 0 && system == pspFileSystem.GetSystem("ms0:")) {
++			f->stickGone = true;
++		}
++	}
++}
++
++static int StickDelayUs(const std::string &filename, int us) {
++	return us > 0 && (pspFileSystem.FlagsFromFilename(filename) & FileSystemFlags::CARD) ? us : 0;
+ }
+ 
+ static u32 sceIoGetstat(const char *filename, u32 addr) {
+@@ -1187,7 +1212,7 @@ static u32 IoDispatchDisabledError(const std::string &filename) {
+ int __IoOpenDelayUs(const char *filename) {
+ 	// UMD: Speed varies from 1-6ms.
+ 	// Card: Path depth matters, but typically between 10-13ms on a standard Pro Duo.
+-	return pspFileSystem.FlagsFromFilename(filename) & FileSystemFlags::UMD ? 4000 : 10000;
++	return (pspFileSystem.FlagsFromFilename(filename) & FileSystemFlags::UMD ? 4000 : 10000) + StickDelayUs(filename, g_consoleSim.openDelayUs);
+ }
+ 
+ int __IoReadDelayUs(int size) {
+@@ -1218,7 +1243,10 @@ static bool __IoRead(int &result, int id, u32 data_addr, int size, int &us) {
+ 			result = SCE_KERNEL_ERROR_ASYNC_BUSY;
+ 			return true;
+ 		}
+-		if (!(f->openMode & FILEACCESS_READ)) {
++		if (f->stickGone) {
++			result = SCE_KERNEL_ERROR_ERRNO_DEVICE_NOT_FOUND;
++			return true;
++		} else if (!(f->openMode & FILEACCESS_READ)) {
+ 			result = SCE_KERNEL_ERROR_BADF;
+ 			return true;
+ 		} else if (size < 0) {
+@@ -1391,10 +1419,15 @@ static bool __IoWrite(int &result, int id, u32 data_addr, int size, int &us) {
+ 			result = SCE_KERNEL_ERROR_ASYNC_BUSY;
+ 			return true;
+ 		}
++		if (f->stickGone) {
++			result = SCE_KERNEL_ERROR_ERRNO_DEVICE_NOT_FOUND;
++			return true;
++		}
+ 		if (!(f->openMode & FILEACCESS_WRITE)) {
+ 			result = SCE_KERNEL_ERROR_BADF;
+ 			return true;
+ 		}
++		us += StickDelayUs(f->fullpath, g_consoleSim.writeDelayUs);
+ 		// Checked in this order on ms0: (pspautotests io/file/file).
+ 		if (size < 0 || (data_addr & 0x80000000) != 0) {
+ 			result = SCE_KERNEL_ERROR_ILLEGAL_ADDR;
+@@ -1892,6 +1925,9 @@ static bool IoIsRootPath(const std::string &path) {
+ static u32 sceIoRemove(const char *filename) {
+ 	IFileSystem *sys;
+ 	std::string path;
++	if (IsRemovedMemstickPath(filename)) {
++		return hleLogError(Log::sceIo, SCE_KERNEL_ERROR_NODEV, "memory stick removed");
++	}
+ 	if (!IoMapPath(filename, &sys, &path)) {
+ 		return hleLogError(Log::sceIo, SCE_KERNEL_ERROR_NODEV, "no such device");
+ 	}
+@@ -1914,6 +1950,9 @@ static u32 sceIoRemove(const char *filename) {
+ static u32 sceIoMkdir(const char *dirname, int mode) {
+ 	IFileSystem *sys;
+ 	std::string path;
++	if (IsRemovedMemstickPath(dirname)) {
++		return hleLogError(Log::sceIo, SCE_KERNEL_ERROR_NODEV, "memory stick removed");
++	}
+ 	if (!IoMapPath(dirname, &sys, &path)) {
+ 		return hleLogError(Log::sceIo, SCE_KERNEL_ERROR_NODEV, "no such device");
+ 	}
+@@ -1931,6 +1970,11 @@ static u32 sceIoMkdir(const char *dirname, int mode) {
+ 		}
+ 	}
+ 
++	// A directory takes a cluster of its own.
++	if (g_consoleSim.stickRoom == 0 && (sys->Flags() & FileSystemFlags::CARD)) {
++		return hleDelayResult(hleLogError(Log::sceIo, SCE_KERNEL_ERROR_ERRNO_DEVICE_NO_FREE_SPACE), "mkdir", 1000);
++	}
++
+ 	// TODO: Improve timing.
+ 	if (pspFileSystem.MkDir(dirname))
+ 		return hleDelayResult(hleLogDebug(Log::sceIo, 0), "mkdir", 1000);
+@@ -2043,6 +2087,13 @@ static u32 sceIoDevctl(const char *name, int cmd, u32 argAddr, int argLen, u32 o
+ 		DEBUG_LOG(Log::sceIo,"sceIoDevctl(\"%s\", %08x, %08x, %i, %08x, %i)", name, cmd, argAddr, argLen, outPtr, outLen);
+ 	}
+ 
++	// The internal storage answers what the stick does.
++	if (!g_consoleSim.ef0Dir.empty() && !strcmp(name, "ef0:")) {
++		name = "ms0:";
++	} else if (!g_consoleSim.ef0Dir.empty() && !strcmp(name, "fatef0:")) {
++		name = "fatms0:";
++	}
++
+ 	// The memory stick's raw device (see sceIoIoctl). 0x02125802 is the stick's type code, from
+ 	// msstor.prx's devctl handler (6.61, 08002988): a PSP with its stick answers 0x40 (pspautotests
+ 	// io/msstor/msstor), which the VSH's Saved Data Utility checks against 0x11 and 0x41.
+@@ -2661,6 +2712,8 @@ static u32 IoRename(const char *from, const char *to, bool move) {
+ 		return hleDelayResult(hleLogError(Log::sceIo, SCE_KERNEL_ERROR_ERRNO_INVALID_ARGUMENT, "wildcard in path"), "file renamed", 1000);
+ 	}
+ 
++	if (IsRemovedMemstickPath(from))
++		return hleLogError(Log::sceIo, SCE_KERNEL_ERROR_NODEV, "memory stick removed");
+ 	if (!pspFileSystem.GetFileInfo(from).exists)
+ 		return hleDelayResult(hleLogError(Log::sceIo, SCE_KERNEL_ERROR_ERRNO_FILE_NOT_FOUND), "file renamed", 1000);
+ 
+diff --git a/Core/HLE/sceKernel.cpp b/Core/HLE/sceKernel.cpp
+index 42d852d..05ceb83 100644
+--- a/Core/HLE/sceKernel.cpp
++++ b/Core/HLE/sceKernel.cpp
+@@ -31,6 +31,7 @@
+ #include "Core/HLE/FunctionWrappers.h"
+ #include "Core/HLE/ErrorCodes.h"
+ #include "Core/HLE/KUBridge.h"
++#include "Core/HLE/ConsoleSim.h"
+ #include "Core/HLE/SystemCtrl.h"
+ #include "Core/MIPS/MeCore.h"
+ #include "Core/MIPS/MIPS.h"
+@@ -182,6 +183,7 @@ void __KernelInit()
+ 	__NpInit();
+ 	__RegInit();
+ 	__NpDrmInit();
++	__ConsoleSimInit();
+ 	
+ 	SaveState::Init();  // Must be after IO, as it may create a directory
+ 	Reporting::Init();
+diff --git a/Core/HLE/sceKernelHeap.cpp b/Core/HLE/sceKernelHeap.cpp
+index d00f992..38329ba 100644
+--- a/Core/HLE/sceKernelHeap.cpp
++++ b/Core/HLE/sceKernelHeap.cpp
+@@ -14,6 +14,7 @@
+ #include "Core/Reporting.h"
+ #include "Core/Util/BlockAllocator.h"
+ #include "Core/HLE/SystemCtrl.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ static const u32 KERNEL_HEAP_BLOCK_HEADER_SIZE = 8;
+ static const bool g_fromBottom = false;
+@@ -205,7 +206,7 @@ static int sceKernelAllocHeapMemoryWithOption(int heapId, u32 memSize, u32 param
+ // answering Slim made 3.71 offer the Slim's extra theme colors with no images (13-27.bmp) and 6.61
+ // stop at its red error screen (#22909).
+ static int sceKernelGetModel() {
+-	return hleLogDebug(Log::sceKernel, Memory::g_PSPModel);
++	return hleLogDebug(Log::sceKernel, SimModel(Memory::g_PSPModel));
+ }
+ 
+ // The VSH's sceVshBridge_Driver hands the kernel the PARAM.SFO details of the game it's about to
+diff --git a/Core/HLE/sceNet.cpp b/Core/HLE/sceNet.cpp
+index 25ac29f..5fd4a5b 100644
+--- a/Core/HLE/sceNet.cpp
++++ b/Core/HLE/sceNet.cpp
+@@ -61,6 +61,7 @@
+ #include "Core/HLE/NetAdhocCommon.h"
+ 
+ #include "Core/MIPS/MIPSCodeUtils.h" // for macros to implement __CreateHLELoop
++#include "Core/HLE/ConsoleSim.h"
+ 
+ // These are all public. Should probably add accessors around these.
+ bool g_netInited;
+@@ -874,13 +875,32 @@ void __NetApctlCallbacks()
+ 		switch (event) {
+ 		case PSP_NET_APCTL_EVENT_CONNECT_REQUEST:
+ 			newState = PSP_NET_APCTL_STATE_JOINING; // Should we set the State to PSP_NET_APCTL_STATE_DISCONNECTED if there was error?
+-			if (error != 0)
++			// The timing and the errors are those of a PSP-3000 on 6.61, from the program's own logs.
++			if (error == 0 && SimSavedConnection(netApctlInfoId) == SimConnection::Fail) {
++				apctlEvents.push_front({ newState, PSP_NET_APCTL_STATE_DISCONNECTED, PSP_NET_APCTL_EVENT_ERROR, 0x80410106 });
++				apctlEvents.push_front({ 0, 0, APCTL_EVENT_INTERNAL_WAIT, 2850000 });
++			} else if (error == 0 && (SimSavedConnection(netApctlInfoId) == SimConnection::Wpa || SimSavedConnection(netApctlInfoId) == SimConnection::Drop)) {
++				apctlEvents.push_front({ newState, PSP_NET_APCTL_STATE_KEY_EXCHANGE, PSP_NET_APCTL_EVENT_ESTABLISHED, 0 });
++				apctlEvents.push_front({ 0, 0, APCTL_EVENT_INTERNAL_WAIT, 2900000 });
++			} else if (error != 0)
+ 				apctlEvents.push_front({ newState, PSP_NET_APCTL_STATE_DISCONNECTED, PSP_NET_APCTL_EVENT_ERROR, error });
+ 			else
+ 				apctlEvents.push_front({ newState, newState, PSP_NET_APCTL_EVENT_ESTABLISHED, 0 }); // Should we use PSP_NET_APCTL_EVENT_EAP_AUTH if securityType is not NONE?
+ 			break;
+ 
+ 		case PSP_NET_APCTL_EVENT_ESTABLISHED:
++			if (error == 0 && newState == PSP_NET_APCTL_STATE_KEY_EXCHANGE) {
++				delayus = 10000;
++				if (SimSavedConnection(netApctlInfoId) == SimConnection::Drop) {
++					apctlEvents.push_front({ PSP_NET_APCTL_STATE_JOINING, PSP_NET_APCTL_STATE_DISCONNECTED, PSP_NET_APCTL_EVENT_ERROR, SCE_NET_APCTL_ERROR_WLAN_BEACON_LOST });
++					apctlEvents.push_front({ 0, 0, APCTL_EVENT_INTERNAL_WAIT, 7600000 });
++				} else {
++					apctlEvents.push_front({ PSP_NET_APCTL_STATE_GETTING_IP, PSP_NET_APCTL_STATE_GOT_IP, PSP_NET_APCTL_EVENT_GET_IP, 0 });
++					apctlEvents.push_front({ 0, 0, APCTL_EVENT_INTERNAL_WAIT, 3100000 });
++					apctlEvents.push_front({ PSP_NET_APCTL_STATE_KEY_EXCHANGE, PSP_NET_APCTL_STATE_GETTING_IP, PSP_NET_APCTL_EVENT_KEY_EXCHANGE, 0 });
++				}
++				break;
++			}
+ 			newState = PSP_NET_APCTL_STATE_GETTING_IP;
+ 			// FIXME: Official prx seems to return ERROR 0x80410280 on the next event when using invalid connection profile to Connect?
+ 			if (error != 0)
+@@ -930,6 +950,10 @@ void __NetApctlCallbacks()
+ 			break;
+ 
+ 		case PSP_NET_APCTL_EVENT_KEY_EXCHANGE: // Is this suppose to happen between JOINING and ESTABLISHED ?
++			if (error == 0 && newState == PSP_NET_APCTL_STATE_GETTING_IP) {
++				delayus = 10000;
++				break;
++			}
+ 			newState = PSP_NET_APCTL_STATE_KEY_EXCHANGE;
+ 			if (error != 0)
+ 				apctlEvents.push_front({ newState, PSP_NET_APCTL_STATE_DISCONNECTED, PSP_NET_APCTL_EVENT_ERROR, error });
+@@ -1620,6 +1644,10 @@ int sceNetApctlConnect(MIPSState *mips, int confId) {
+ 	if (netApctlState != PSP_NET_APCTL_STATE_DISCONNECTED)
+ 		return hleLogError(Log::sceNet, SCE_NET_APCTL_ERROR_NOT_DISCONNECTED);
+ 
++	// Not measured on a console: the program is meant to have asked sceUtilityCheckNetParam first.
++	if (g_consoleSim.connectionsSet && SimSavedConnection(confId) == SimConnection::None)
++		return hleLogError(Log::sceNet, SCE_NET_APCTL_ERROR_INVALID_ID, "no such connection");
++
+ 	// Is this confId is the index to the scanning's result data or sceNetApctlGetBSSDescIDListUser result?
+ 	netApctlInfoId = confId;
+ 
+@@ -1653,6 +1681,15 @@ int sceNetApctlDisconnect() {
+ 	return hleLogInfo(Log::sceNet, 0);
+ }
+ 
++void __NetApctlLinkDrop(u32 error) {
++	std::lock_guard<std::recursive_mutex> apctlGuard(apctlEvtMtx);
++	if (!g_netApctlInited || (netApctlState == PSP_NET_APCTL_STATE_DISCONNECTED && apctlEvents.empty())) {
++		return;
++	}
++	apctlEvents.clear();
++	apctlEvents.push_back({ netApctlState, PSP_NET_APCTL_STATE_DISCONNECTED, PSP_NET_APCTL_EVENT_ERROR, error });
++}
++
+ int NetApctl_GetState() {
+ 	return netApctlState;
+ }
+diff --git a/Core/HLE/sceNetInet.cpp b/Core/HLE/sceNetInet.cpp
+index 3add57a..e12ad7e 100644
+--- a/Core/HLE/sceNetInet.cpp
++++ b/Core/HLE/sceNetInet.cpp
+@@ -33,6 +33,7 @@
+ #include <poll.h>
+ #endif
+ #include <vector>
++#include "Core/HLE/ConsoleSim.h"
+ 
+ // This is the PSP networking errno.
+ // It has a separate value per-thread, hence the map.
+@@ -550,6 +551,32 @@ static int sceNetInetGetsockname(int socket, u32 namePtr, u32 namelenPtr) {
+ 	return hleLogInfo(Log::sceNet, 0);
+ }
+ 
++// 1 when a socket's link says nothing more, 2 when it answers with errors, 0 when it works.
++static int LinkState(const InetSocket *inetSock) {
++	if (inetSock->linkGone) {
++		return inetSock->linkGone;
++	}
++	return g_consoleSim.on && !__NetApctlConnected() ? 2 : 0;
++}
++
++static bool LinkGone(const InetSocket *inetSock, SceUID threadID, InetTry *attempt) {
++	const int state = LinkState(inetSock);
++	if (state == 2) {
++		SetInetErrno(ERROR_INET_ENETDOWN, "no link", threadID);
++	}
++	*attempt = { -1, state == 1, state == 1 ? EAGAIN : 0 };
++	return state != 0;
++}
++
++void __NetInetLinkDrop(bool silent) {
++	for (int i = SocketManager::MIN_VALID_INET_SOCKET; i < SocketManager::VALID_INET_SOCKET_COUNT; i++) {
++		InetSocket *inetSock;
++		if (g_socketManager.GetInetSocket(i, &inetSock)) {
++			inetSock->linkGone = silent ? 1 : 2;
++		}
++	}
++}
++
+ static InetTry TryRecvFrom(SceUID threadID, const u32 *args);
+ static InetTry TrySendTo(SceUID threadID, const u32 *args);
+ static InetTry TryAccept(SceUID threadID, const u32 *args);
+@@ -666,6 +693,7 @@ struct HostSocketReady {
+ 	bool read;
+ 	bool write;
+ 	bool except;
++	int link = 0;  // LinkState().
+ };
+ 
+ // Returns how many of the checks came back ready, like select(), or -1 with socket_errno set.
+@@ -726,6 +754,13 @@ static int CheckHostSockets(HostSocketReady *checks, int count) {
+ 		checks[i].write = checks[i].write && (revents & (POLLOUT | POLLERR | POLLHUP));
+ 		// macOS adds POLLPRI to POLLHUP when the peer closes, with nothing for select() to report.
+ 		checks[i].except = checks[i].except && (revents & POLLPRI) && !(revents & POLLHUP);
++		// Without its link a socket is ready to fail, or never ready.
++		if (checks[i].link) {
++			checks[i].read = checks[i].write = checks[i].link == 2 && (fds[i].events & (POLLIN | POLLOUT));
++			checks[i].read = checks[i].read && (fds[i].events & POLLIN);
++			checks[i].write = checks[i].write && (fds[i].events & POLLOUT);
++			checks[i].except = false;
++		}
+ 		ready += checks[i].read + checks[i].write + checks[i].except;
+ 	}
+ #endif
+@@ -761,6 +796,10 @@ static InetTry TrySelect(SceUID threadID, const u32 *args, bool firstTry) {
+ 			return { -1, false, 0 };
+ 		}
+ 		checks[count] = { sock, want[0], want[1], want[2] };
++		InetSocket *inetSock;
++		if (g_socketManager.GetInetSocket(i, &inetSock)) {
++			checks[count].link = LinkState(inetSock);
++		}
+ 		guestFds[count] = i;
+ 		count++;
+ 	}
+@@ -812,6 +851,10 @@ static InetTry TryPoll(SceUID threadID, const u32 *args) {
+ 		if (open[i]) {
+ 			const int events = fdarray[i].events;
+ 			checks[hostCount++] = { hostSocket, (events & (INET_POLLRDNORM | INET_POLLIN)) != 0, (events & (INET_POLLWRNORM | INET_POLLOUT)) != 0, (events & (INET_POLLRDBAND | INET_POLLPRI)) != 0 };
++			InetSocket *inetSock;
++			if (g_socketManager.GetInetSocket(fdarray[i].fd, &inetSock)) {
++				checks[hostCount - 1].link = LinkState(inetSock);
++			}
+ 		}
+ 	}
+ 
+@@ -935,6 +978,10 @@ static InetTry TryRecv(SceUID threadID, const u32 *args) {
+ 		UpdateErrnoFromHost(threadID, EBADF, "sceNetInetRecv");
+ 		return { -1, false, 0 };
+ 	}
++	InetTry gone;
++	if (LinkGone(inetSock, threadID, &gone)) {
++		return gone;
++	}
+ 	int flgs = args[3] & ~PSP_NET_INET_MSG_DONTWAIT; // removing non-POSIX flag, which is an alternative way to use non-blocking mode
+ 	flgs = convertMSGFlagsPSP2Host(flgs);
+ 	int retval;
+@@ -966,6 +1013,10 @@ static InetTry TrySend(SceUID threadID, const u32 *args) {
+ 		UpdateErrnoFromHost(threadID, EBADF, "sceNetInetSend");
+ 		return { -1, false, 0 };
+ 	}
++	InetTry gone;
++	if (LinkGone(inetSock, threadID, &gone)) {
++		return gone;
++	}
+ 	int flgs = args[3] & ~PSP_NET_INET_MSG_DONTWAIT; // removing non-POSIX flag, which is an alternative way to use non-blocking mode
+ 	flgs = convertMSGFlagsPSP2Host(flgs);
+ 	int retval;
+@@ -1676,6 +1727,10 @@ static InetTry TryConnectDone(SceUID threadID, const u32 *args) {
+ 		UpdateErrnoFromHost(threadID, EBADF, "sceNetInetConnect");
+ 		return { -1, false, 0 };
+ 	}
++	InetTry gone;
++	if (LinkGone(inetSock, threadID, &gone)) {
++		return gone;
++	}
+ 	HostSocketReady check = { inetSock->sock, false, true, true };
+ 	int ready = CheckHostSockets(&check, 1);
+ 	if (ready == 0) {
+@@ -1718,6 +1773,10 @@ static int sceNetInetConnect(int socket, u32 sockAddrPtr, int sockAddrLen) {
+ 		SetInetErrno(ERROR_INET_EOPNOTSUPP, __FUNCTION__);
+ 		return hleLogError(Log::sceNet, -1, "listening");
+ 	}
++	if (LinkState(inetSock)) {
++		SetInetErrno(ERROR_INET_ENETUNREACH, __FUNCTION__);
++		return hleLogError(Log::sceNet, -1, "no link");
++	}
+ 	SceNetInetSockaddr* dst = (SceNetInetSockaddr*)Memory::GetPointerOrException(sockAddrPtr);
+ 	SockAddrIN4 saddr{};
+ 	int dstlen = std::min(sockAddrLen > 0 ? sockAddrLen : 0, static_cast<int>(sizeof(saddr)));
+@@ -1954,6 +2013,10 @@ static InetTry TryRecvFrom(SceUID threadID, const u32 *args) {
+ 		UpdateErrnoFromHost(threadID, EBADF, "sceNetInetRecvfrom");
+ 		return { -1, false, 0 };
+ 	}
++	InetTry gone;
++	if (LinkGone(inetSock, threadID, &gone)) {
++		return gone;
++	}
+ 	if (inetSock->type == PSP_NET_INET_SOCK_PACKET) {
+ 		// Its records; the address goes unwritten.
+ 		return TryRecv(threadID, args);
+@@ -2024,6 +2087,10 @@ static InetTry TrySendTo(SceUID threadID, const u32 *args) {
+ 		UpdateErrnoFromHost(threadID, EBADF, "sceNetInetSendto");
+ 		return { -1, false, 0 };
+ 	}
++	InetTry gone;
++	if (LinkGone(inetSock, threadID, &gone)) {
++		return gone;
++	}
+ 	if (inetSock->type == PSP_NET_INET_SOCK_PACKET) {
+ 		// To the connected peer, as a record.
+ 		return TrySend(threadID, args);
+diff --git a/Core/HLE/sceNetResolver.cpp b/Core/HLE/sceNetResolver.cpp
+index cbe8826..f0f66d8 100644
+--- a/Core/HLE/sceNetResolver.cpp
++++ b/Core/HLE/sceNetResolver.cpp
+@@ -51,6 +51,7 @@
+ #include "Core/HLE/sceNp.h"
+ #include "Core/Reporting.h"
+ #include "Core/Instance.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ struct NetResolver {
+ 	int id = 0;
+@@ -156,6 +157,10 @@ static int sceNetResolverStartNtoA(int resolverId, u32 hostnamePtr, u32 inAddrPt
+ 		return hleLogError(Log::sceNet, error);
+ 	}
+ 
++	if (g_consoleSim.on && !__NetApctlConnected()) {
++		return hleDelayResult(hleLogError(Log::sceNet, 0x80410414, "no link, timeout"), "resolver lookup", std::max(1, timeout) * 1000000);
++	}
++
+ 	// Each attempt blocks the emulator for as long as the host's lookups take (seconds against a dead
+ 	// DNS server), and the game's count isn't limited, so a couple will do.
+ 	const int attempts = std::min(retry, 2);
+diff --git a/Core/HLE/scePower.cpp b/Core/HLE/scePower.cpp
+index 160db7b..5bc81fc 100644
+--- a/Core/HLE/scePower.cpp
++++ b/Core/HLE/scePower.cpp
+@@ -36,6 +36,7 @@
+ #include "Core/HLE/sceKernelInterrupt.h"
+ #include "Core/HLE/sceKernelModule.h"
+ #include "Common/System/System.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ struct VolatileWaitingThread {
+ 	SceUID threadID;
+@@ -202,6 +203,9 @@ void __PowerDoState(PointerWrap &p) {
+ // a changing value would make them behave differently between runs, and some refuse to save
+ // when it's low.
+ static int BatteryPercent() {
++	if (g_consoleSim.on) {
++		return g_consoleSim.battery;
++	}
+ 	if (__KernelIsRunningVSH() && System_GetPropertyBool(SYSPROP_CAN_READ_BATTERY_PERCENTAGE)) {
+ 		const int64_t percent = System_GetPropertyInt(SYSPROP_BATTERY_PERCENTAGE);
+ 		if (percent >= 0 && percent <= 100) {
+@@ -211,13 +215,30 @@ static int BatteryPercent() {
+ 	return 100;
+ }
+ 
++// About where the console's light starts to blink.
++static bool SimBatteryLow() {
++	return !g_consoleSim.charger && g_consoleSim.battery < 12;
++}
++
++static u32 PowerCallbackState() {
++	return (g_consoleSim.charger ? PSP_POWER_CB_AC_POWER : 0) | (SimBatteryLow() ? 0x00000100 : 0) | PSP_POWER_CB_BATTERY_EXIST | (BatteryPercent() & PSP_POWER_CB_BATTERY_PERCENT);
++}
++
++void __PowerNotify(u32 flags) {
++	for (int cbId : powerCbSlots) {
++		if (cbId != 0) {
++			__KernelNotifyCallback(cbId, (int)(flags | PowerCallbackState()));
++		}
++	}
++}
++
+ static int scePowerGetBatteryLifePercent() {
+ 	return hleLogDebug(Log::HLE, BatteryPercent());
+ }
+ 
+ static int scePowerGetBatteryLifeTime() {
+ 	// 0 means we're on AC power.
+-	return hleLogDebug(Log::HLE, 0);
++	return hleLogDebug(Log::HLE, g_consoleSim.charger ? 0 : g_consoleSim.battery * 3);
+ }
+ 
+ static int scePowerGetBatteryTemp() {
+@@ -226,7 +247,7 @@ static int scePowerGetBatteryTemp() {
+ }
+ 
+ static int scePowerIsPowerOnline() {
+-	return hleLogDebug(Log::HLE, 1);
++	return hleLogDebug(Log::HLE, g_consoleSim.charger ? 1 : 0);
+ }
+ 
+ static int scePowerIsBatteryExist() {
+@@ -242,7 +263,7 @@ static int scePowerGetBatteryChargingStatus() {
+ }
+ 
+ static int scePowerIsLowBattery() {
+-	return hleLogDebug(Log::HLE, 0);
++	return hleLogDebug(Log::HLE, SimBatteryLow() ? 1 : 0);
+ }
+ 
+ static int scePowerIsSuspendRequired() {
+@@ -301,7 +322,7 @@ static int scePowerRegisterCallback(int slot, int cbId) {
+ 		}
+ 	}
+ 	if (retval >= 0) {
+-		int arg = PSP_POWER_CB_AC_POWER | PSP_POWER_CB_BATTERY_EXIST | (BatteryPercent() & PSP_POWER_CB_BATTERY_PERCENT);
++		int arg = (int)PowerCallbackState();
+ 		__KernelNotifyCallback(cbId, arg);
+ 	}
+ 	return hleLogDebugOrError(Log::HLE, retval);
+diff --git a/Core/HLE/sceRtc.cpp b/Core/HLE/sceRtc.cpp
+index 8b0487d..184151a 100644
+--- a/Core/HLE/sceRtc.cpp
++++ b/Core/HLE/sceRtc.cpp
+@@ -40,6 +40,7 @@
+ 
+ #include "Core/HLE/sceKernel.h"
+ #include "Core/HLE/sceRtc.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ #if PPSSPP_PLATFORM(SWITCH)
+ // I guess that works...
+@@ -151,6 +152,9 @@ void __RtcInit()
+ 	// Everything else is relative to that, "virtual time."
+ 	timeval tv;
+ 	gettimeofday(&tv, NULL);
++	if (g_consoleSim.clock >= 0) {
++		tv.tv_sec = (long)g_consoleSim.clock;
++	}
+ 	rtcBaseTime.tv_sec = tv.tv_sec;
+ 	rtcBaseTime.tv_usec = 0;
+ 	// Precalculate the current time in microseconds (rtcMagicOffset is offset to 1970.)
+diff --git a/Core/HLE/sceUtility.cpp b/Core/HLE/sceUtility.cpp
+index 78df6c5..c8ecf4b 100644
+--- a/Core/HLE/sceUtility.cpp
++++ b/Core/HLE/sceUtility.cpp
+@@ -62,6 +62,7 @@
+ #include "Core/Dialog/PSPNetconfDialog.h"
+ #include "Core/Dialog/PSPNpSigninDialog.h"
+ #include "Core/Dialog/PSPScreenshotDialog.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ #define PSP_AV_MODULE_AVCODEC     0
+ #define PSP_AV_MODULE_SASCORE     1
+@@ -1225,6 +1226,9 @@ static int sceUtilityCheckNetParam(int id)
+ 	if (id > PSP_NETPARAM_MAX_NUMBER_DUMMY_ENTRIES) {
+ 		available = false;
+ 	}
++	if (g_consoleSim.connectionsSet) {
++		available = SimSavedConnection(id) != SimConnection::None;
++	}
+ 	int ret = available ? 0 : SCE_ERROR_NETPARAM_BAD_NETCONF;
+ 	return hleLogDebugOrError(Log::sceUtility, ret);
+ }
+diff --git a/Core/PSPLoaders.cpp b/Core/PSPLoaders.cpp
+index 6da1235..3a409ef 100644
+--- a/Core/PSPLoaders.cpp
++++ b/Core/PSPLoaders.cpp
+@@ -59,6 +59,7 @@
+ #include "Core/HLE/PopsBoot.h"
+ #include "Core/Util/PSARUnpack.h"
+ #include "Core/HLE/sceKernelMemory.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ #if PPSSPP_PLATFORM(SWITCH)
+ // Defined in FileUtil.cpp
+@@ -71,7 +72,9 @@ static void UseLargeMem(int memsize) {
+ 		return;
+ 	}
+ 
+-	if (Memory::g_PSPModel != PSP_MODEL_FAT) {
++	if (g_consoleSim.smallMemory) {
++		INFO_LOG(Log::Loader, "Game requested full PSP-2000 memory access, refused by --setup memory=24");
++	} else if (Memory::g_PSPModel != PSP_MODEL_FAT) {
+ 		INFO_LOG(Log::Loader, "Game requested full PSP-2000 memory access");
+ 		Memory::g_MemorySize = Memory::RAM_DOUBLE_SIZE;
+ 	} else {
+@@ -628,7 +631,8 @@ bool Load_PSP_ELF_PBP(FileLoader *fileLoader, std::string_view discId, bool load
+ 	size_t pos = path.find("PSP/GAME/");
+ 	std::string ms_path;
+ 	if (pos != std::string::npos) {
+-		ms_path = "ms0:/" + path.substr(pos) + "/";
++		const bool internal = !g_consoleSim.ef0Dir.empty() && startsWith(path, g_consoleSim.ef0Dir);
++		ms_path = (internal ? "ef0:/" : "ms0:/") + path.substr(pos) + "/";
+ 	} else {
+ 		// We map host0: to the containing directory, see below. This will also be set as the current dir
+ 		ms_path = "host0:/";
+diff --git a/Core/System.cpp b/Core/System.cpp
+index 5fd1c2d..ef53a95 100644
+--- a/Core/System.cpp
++++ b/Core/System.cpp
+@@ -86,6 +86,7 @@
+ #include "GPU/Debugger/Playback.h"
+ #include "GPU/Debugger/RecordFormat.h"
+ #include "UI/DiscordIntegration.h"
++#include "Core/HLE/ConsoleSim.h"
+ 
+ enum CPUThreadState {
+ 	CPU_THREAD_NOT_RUNNING,
+@@ -396,6 +397,12 @@ static void MountFileSystems() {
+ 	pspFileSystem.Mount("pfat0:", memstickSystem);
+ 	// The memory stick with 8.3 names in the OEM code page. The 1.50 XMB's music browser uses it.
+ 	pspFileSystem.Mount("msoem0:", memstickSystem);
++	if (!g_consoleSim.ef0Dir.empty()) {
++		// The PSP Go's internal storage, a FAT volume like the stick.
++		auto internalSystem = std::make_shared<DirectoryFileSystem>(&pspFileSystem, Path(g_consoleSim.ef0Dir), memstickFlags);
++		pspFileSystem.Mount("ef0:", internalSystem);
++		pspFileSystem.Mount("fatef0:", internalSystem);
++	}
+ 
+ 	// TODO: These should be made "lazy" mounts.
+ 	auto flash0System = std::make_shared<DirectoryFileSystem>(&pspFileSystem, g_Config.nandRootDirectory / "flash0", FileSystemFlags::FLASH);
+diff --git a/headless/Headless.cpp b/headless/Headless.cpp
+index 1853ea9..08dfabc 100644
+--- a/headless/Headless.cpp
++++ b/headless/Headless.cpp
+@@ -67,6 +67,7 @@
+ #include "Core/CoreTiming.h"
+ #include "Core/EmuThread.h"
+ #include "Core/FrameTiming.h"
++#include "Core/HLE/ConsoleSim.h"
+ #include "Core/HLE/HLE.h"
+ #include "Core/HLE/__sceAudio.h"
+ #include "Core/HLE/sceCtrl.h"
+@@ -1556,6 +1557,13 @@ int main(int argc, const char* argv[]) {
+ 	// ApplyToConfig() has the final say, applied after RestoreDefaults() and the headless
+ 	// overrides above, so a matching command line flag always wins.
+ 	cmdLineOptions.ApplyToConfig();
++	{
++		std::string simError;
++		if (!ConsoleSimSetup(cmdLineOptions.console.value_or(""), cmdLineOptions.consoleSetup.value_or(""), cmdLineOptions.consoleEvents.value_or(""), &simError)) {
++			fprintf(stderr, "%s\n", simError.c_str());
++			return 1;
++		}
++	}
+ 	// Instances talking to each other over ad hoc need their own 127.0.0.N address and MAC, which come
+ 	// from PPSSPP_ID. Headless doesn't run the instance counter the app uses to pick one.
+ 	PPSSPP_ID = (uint8_t)cmdLineOptions.instance.value_or(1);

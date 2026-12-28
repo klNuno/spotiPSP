@@ -78,6 +78,16 @@ static void ownIdentity(FileHelper &files,bool saved){
 void playerMemory(bool small){
     PspAudio::Capacity=(small?256:512)*1024;PspAudio::Restart=(small?128:256)*1024;ChunkedByteStream::chunksAhead=small?2:4;ChunkedByteStream::chunksMost=small?2:16;
 }
+#ifdef SPOTIPSP_DEVKIT
+// An account nobody has, on a link that opens and never says a word: all of the
+// player but Spotify, for tools/check_consoles.py.
+static std::unique_ptr<Session> rehearse(const std::string &accessPoint,std::shared_ptr<LoginBlob> &blob){
+    blob=std::make_shared<LoginBlob>();blob->username="demo";blob->authData.assign(16,1);configMan->apOverride=accessPoint;
+    auto session=std::make_unique<Session>();auto link=std::make_shared<PlainConnection>();std::vector<uint8_t> key(32,1);
+    try{link->connectToAp(accessPoint);}catch(const std::exception &e){logLine("rehearsal: %s",e.what());}
+    session->shanConn->wrapConnection(link,key,key);return session;
+}
+#endif
 void Runtime::start(){
     bell::bellGlobalLogger=std::make_shared<FileLogger>();
     if(!start_pthread(run,this,512*1024))status=-4;
@@ -213,6 +223,9 @@ void *Runtime::run(void *arg){
     if(saved)r.status.compare_exchange_strong(waiting,1);
     auto blob=saved&&r.loginRequest.exchange(LoginAction::None)!=LoginAction::Pair?saved:nullptr;
     std::unique_ptr<Session> session;
+#ifdef SPOTIPSP_DEVKIT
+    if(!r.rehearsal.empty())session=rehearse(r.rehearsal,blob);
+#endif
     while(!session){
         // Lost since, or by a sleep: until there is a player nobody else joins it again.
         if(!network_up())join(0);

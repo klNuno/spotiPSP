@@ -85,6 +85,7 @@ public:
     LoginState loginSnapshot();
 #ifdef SPOTIPSP_DEVKIT
     void showPairing(){loginState.discoverable=true;}   // for captures
+    std::string rehearsal;                      // address of a silent access point, instead of an account
 #endif
     void login(LoginAction);
 };

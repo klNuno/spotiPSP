@@ -30,7 +30,7 @@
 void spotipsp_test_fail_keys(int count);
 void spotipsp_test_drop_chunk(int nth);
 namespace {
-int ack=0;unsigned buttons=0;uint64_t polled=0,written=0;
+int ack=0;unsigned buttons=0,largest=0;uint64_t polled=0,written=0;
 std::string js(cJSON *obj,const char *key){auto v=cJSON_GetObjectItem(obj,key);return cJSON_IsString(v)?v->valuestring:"";}
 int number(cJSON *obj,const char *key){auto v=cJSON_GetObjectItem(obj,key);return cJSON_IsNumber(v)?v->valueint:0;}
 cJSON *readJson(const char *path){
@@ -66,6 +66,8 @@ void command(Runtime &runtime,Browser &browser,Ui &ui){
     else if(action=="fakeoff")runtime.connect.release();
     else if(action=="error")runtime.model.setError(value);
     else if(action=="trouble")runtime.trouble=index;
+    else if(action=="sound"&&runtime.audio){runtime.audio->setPaused(!index);runtime.model.setPaused(!index);}
+    else if(action=="memory"){for(largest=32<<20;largest;largest-=64<<10){void *volatile p=malloc(largest);if(p){free(p);break;}}}
     else if(action=="song")runtime.model.setTrack("Song of "+value,"","",value,200000,"spotify:track:"+value);   // value: its cover
     else runtime.transport(action,index);
     cJSON_Delete(obj);
@@ -75,7 +77,7 @@ void state(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
     auto num=[&](const char *k,double v){cJSON_AddNumberToObject(root,k,v);};
     auto yes=[&](const char *k,bool v){cJSON_AddBoolToObject(root,k,v);};
     auto str=[&](const char *k,const std::string &v){cJSON_AddStringToObject(root,k,v.c_str());};
-    num("ack",ack);num("status",runtime.status);yes("token",runtime.api.has_token());
+    num("ack",ack);num("status",runtime.status);num("trouble",runtime.trouble);num("wifi_problem",int(wifiProblem()));yes("wifi_saving",runtime.wifiSaving);num("largest",largest);str("words",Draw::written());yes("token",runtime.api.has_token());
     auto login=runtime.loginSnapshot();yes("saved_account",login.saved);
     str("pairing_address",login.address);yes("pairing_discovery",login.discoverable);
     yes("credentials_saved",runtime.credentialsSaved);yes("browsing_only",runtime.browsingOnly);
@@ -191,12 +193,17 @@ void Devkit::fetch(){
 // demo/demo.json: songs, playlists (indices of songs), and the state to show.
 bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
     FILE *flag=fopen("ui-demo.flag","rb");if(!flag)return false;
-    char scene[32]={0};fread(scene,1,sizeof(scene)-1,flag);fclose(flag);
+    char scene[48]={0};fread(scene,1,sizeof(scene)-1,flag);fclose(flag);
     std::string what=scene;runtime.status=3;runtime.credentialsSaved=true;
     if(what.compare(0,6,"status")==0){runtime.showPairing();runtime.status=atoi(scene+6);return true;}
     // Nothing is known but an account: all comes from the server of server.flag.
     if(what=="server"){
         init_network();runtime.api.set_user("demo");runtime.api.set_token("demo",3600);runtime.net.start();ui.show(Ui::Home);return true;
+    }
+    // "sound <address:port>": the same behind the real start of the player, with
+    // the test song playing and a link to Spotify that never says a word.
+    if(what.compare(0,6,"sound ")==0){
+        runtime.rehearsal=what.substr(6);runtime.api.set_token("demo",3600);runtime.status=0;return false;
     }
     auto root=readJson("demo/demo.json");if(!root)return false;
     std::vector<CatalogItem> songs;std::vector<Song> all;std::string known;cJSON *j;uint64_t now=nowMicros();
@@ -271,7 +278,11 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
 }
 void Devkit::step(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
     uint64_t now=nowMicros();
-    int before=ack;
+    int before=ack;static bool singing=false;
+    if(!singing&&!runtime.rehearsal.empty()&&runtime.status==3){
+        singing=true;runtime.model.setTrack("Hardware test","","spotiPSP","",200000,"spotify:track:000000000000000000d000");
+        HardwareTest::feed(runtime.audio);runtime.audio->setPaused(false);runtime.model.setPaused(false);
+    }
     if(now-polled>50000){polled=now;command(runtime,browser,ui);}
     if(ack!=before||now-written>1000000){
         written=now;state(runtime,browser,ui,art);

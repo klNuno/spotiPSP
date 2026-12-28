@@ -61,6 +61,7 @@ void changed();                              // a texture's pixels were replaced
 
 #ifdef SPOTIPSP_DEVKIT
 bool capture(const char *path);
+std::string written();                       // the texts of the last frame, one per line
 #endif
 struct Profile { uint32_t built=0,drawn=0,batches=0,sprites=0,cpuUs=0,geUs=0; };
 Profile profile();                           // of the last frame, and counts since the start

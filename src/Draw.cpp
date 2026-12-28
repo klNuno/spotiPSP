@@ -222,7 +222,15 @@ void init(){
     if(auto data=load("assets/ui/icons.t4",&size)){icons={place(data,size),256,SheetHeight,256,GU_PSM_T4,false,false,nullptr};::free(data);}
     sceKernelDcacheWritebackAll();
 }
-void begin(){started=sceKernelGetSystemTimeWide();spriteCount=cornerCount=batchCount=0;clipTop=0;clipBottom=272;layer(1);SystemFont::frame();}
+#ifdef SPOTIPSP_DEVKIT
+static std::string texts;
+std::string written(){return texts;}
+#endif
+void begin(){
+#ifdef SPOTIPSP_DEVKIT
+    texts.clear();
+#endif
+    started=sceKernelGetSystemTimeWide();spriteCount=cornerCount=batchCount=0;clipTop=0;clipBottom=272;layer(1);SystemFont::frame();}
 static bool finish(bool force){
     uint32_t hash=mix(2166136261u^version,sprites,spriteCount*sizeof(Sprite));
     hash=mix(hash,corners,cornerCount*sizeof(Corner));hash=mix(hash,batches,batchCount*sizeof(Batch));
@@ -289,6 +297,9 @@ void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,ui
 namespace {
 struct Placed { const Texture *texture; int16_t u,v,uw,vh,dx,dy,w,h; int pen; };
 int textCore(Font font,int x,int baseline,const char *data,size_t len,uint32_t color,int room,int scroll,int align){
+#ifdef SPOTIPSP_DEVKIT
+    if(color>>24)texts.append(data,len)+='\n';
+#endif
     auto &f=faces[int(font)];
     constexpr int StackCap=128;
     Placed placed[StackCap];
