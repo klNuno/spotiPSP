@@ -82,6 +82,8 @@ void AudioChunk::readData(uint8_t *target, size_t offset, size_t nbytes) {
 void AudioChunk::finalize()
 {
     this->oldStartPos = this->startPosition;
-    this->startPosition = this->endPosition - this->decryptedData.size();
+    // Upstream moved the start of a chunk cut short: it was read as another part
+    // of the song, from below its first byte. It has to be asked for again.
+    if (this->startPosition + this->decryptedData.size() < this->endPosition) this->isFailed = true;
     this->isLoaded = true;
 }

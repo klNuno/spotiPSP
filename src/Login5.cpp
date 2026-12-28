@@ -146,7 +146,11 @@ bool httpPost(const std::string &url, const std::string &body,
     for (const auto &s : headers) hl = curl_slist_append(hl, s.c_str());
 
     out.clear();
+#ifdef SPOTIPSP_DEVKIT
+    curl_easy_setopt(h, CURLOPT_URL, served(url.c_str()).c_str());
+#else
     curl_easy_setopt(h, CURLOPT_URL, url.c_str());
+#endif
     curl_easy_setopt(h, CURLOPT_POST, 1L);
     curl_easy_setopt(h, CURLOPT_POSTFIELDS, body.data());
     curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE, (long)body.size());  // NOLINT(runtime/int)
