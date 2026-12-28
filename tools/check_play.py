@@ -457,11 +457,13 @@ def thousands():
         c.exact('the next hundred follows', now, 1599, 1600, seconds=6)
         s = c.until(lambda s: number(s['uri']) == 1600, 3)
         check(s['queue_at'] == 1600, f"at its place in the queue ({s['queue_at']})")
+        c.until(lambda s: s['position_ms'] > 3500, 8)        # sooner, L is the song before
         c.press('l')
         c.hears(1600, 'L: its start', at=0)
         c.press('l')
         c.hears(1599, 'L goes back to the hundred before', at=0)
-        check(c.state()['queue_at'] == 1599, 'the queue too')
+        s = c.until(lambda s: s['queue_at'] == 1599, 2)      # its state comes a moment after the sound
+        check(s['queue_at'] == 1599, f"the queue too ({s['queue_at']})")
         c.press('select')
         s = c.press('square')
         s = c.until(lambda s: s['shuffle'], 2)
