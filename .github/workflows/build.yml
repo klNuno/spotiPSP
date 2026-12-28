@@ -27,7 +27,9 @@ jobs:
           sh tests/wifi.sh
           sh tests/http_headers.sh
       - name: Check what the buttons do to another device
-        run: sh tests/remote.sh
+        run: |
+          sh tests/remote.sh
+          sh tests/connect_watch.sh
       - name: Check semaphore timeouts used by chunk waits
         run: sh tests/semaphore.sh
       - name: Install pairing test dependencies
@@ -42,6 +44,7 @@ jobs:
         run: |
           sh tests/connection.sh
           sh tests/link.sh
+          sh tests/access_point.sh
           sh tests/audio_chunk.sh
           sh tests/read_ahead.sh
           sh tests/audio_stream.sh

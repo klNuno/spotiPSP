@@ -2,20 +2,11 @@
 #define APRESOLVE_H
 
 #include <string>
+#include <vector>
 
-class ApResolve {
-private:
-    std::string getApList();
-
-public:
-    ApResolve();
-    
-    /**
-     * @brief Connects to spotify's servers and returns first valid ap address
-     * 
-     * @return std::string Address in form of url:port
-     */
-    std::string fetchFirstApAddress();
-};
+// The servers Spotify proposes, best first, as host:port. `type` is
+// "accesspoint" or "dealer". Never empty: `known` comes last, for the day the
+// list cannot be had.
+std::vector<std::string> resolveServers(const char *type, const char *known);
 
 #endif

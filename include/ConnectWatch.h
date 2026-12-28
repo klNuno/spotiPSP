@@ -6,12 +6,14 @@
 #include <cstdint>
 #include <mutex>  // NOLINT
 #include <string>
+#include <vector>
 
 class API;
+class WebSocket;
 struct cJSON;
 
 // A hidden observer on the dealer websocket, the way the web player listens:
-// it opens wss://dealer.spotify.com, reads the connection id, registers a
+// it opens a websocket to a dealer, reads the connection id, registers a
 // hidden device that cannot play (PUT connect-state/v1/devices/hobs_<id>) and
 // then receives every cluster update of the account. Runs on its own thread
 // and reconnects on its own.
@@ -40,7 +42,7 @@ class ConnectWatch {
     static void *threadMain(void *arg);
     void loop();
     bool session();
-    bool handleMessage(const std::string &msg);
+    bool handleMessage(WebSocket &socket, const std::string &msg);
     bool registerObserver();
     void applyCluster(cJSON *cluster);
     void setStatus(const std::string &s);
@@ -49,6 +51,7 @@ class ConnectWatch {
     std::atomic<bool> started_{false};
     mutable std::mutex mutex_;
     mutable ConnectView view_{DEVICE_ID};
+    std::vector<std::string> hosts_;   // dealers left to try
     std::string status_ = "idle";
     std::string connectionId_;
     std::string hobsId_;

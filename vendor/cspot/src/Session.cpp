@@ -1,6 +1,7 @@
 #include "Session.h"
 #include "MercuryManager.h"
 #include "Logger.h"
+#include "ConfigJSON.h"
 #include <mutex>
 #include <string>
 
@@ -32,24 +33,29 @@ void Session::connect(std::unique_ptr<PlainConnection> connection)
     this->processAPHelloResponse(helloPacket);
 }
 
-// The access point of the last login. Once, before asking for a list again:
-// that takes a TLS connection, on a network that may barely answer.
-static std::mutex lastAccessPointMutex;
-static std::string lastAccessPoint;
-std::string spotivita_ap_override();
+// The access points left to try, best first. One that fails is dropped, and
+// comes back with the next list; the one of the last login goes first. The list
+// takes a TLS connection, on a network that may barely answer.
+static std::mutex accessPointsMutex;
+static std::vector<std::string> accessPoints;
+std::string spotivita_ap_override();   // for tests: this one only
 
 void Session::connectWithRandomAp()
 {
     this->conn = std::make_unique<PlainConnection>();
-    std::string apAddr;
     {
-        std::lock_guard<std::mutex> guard(lastAccessPointMutex);
-        apAddr.swap(lastAccessPoint);
+        std::lock_guard<std::mutex> guard(accessPointsMutex);
+        accessPoint = spotivita_ap_override();
+        if (accessPoint.empty()) accessPoint = configMan->apOverride;
+        if (accessPoint.empty())
+        {
+            if (accessPoints.empty()) accessPoints = resolveServers("accesspoint", "ap-gew1.spotify.com:4070");
+            accessPoint = accessPoints.front();
+            accessPoints.erase(accessPoints.begin());
+        }
     }
-    if (apAddr.empty() || !spotivita_ap_override().empty()) apAddr = std::make_unique<ApResolve>()->fetchFirstApAddress();
-    accessPoint = apAddr;
-    CSPOT_LOG(debug, "Connecting with AP <%s>", apAddr.c_str());
-    this->conn->connectToAp(apAddr);
+    CSPOT_LOG(info, "Connecting to %s", accessPoint.c_str());
+    this->conn->connectToAp(accessPoint);
     auto helloPacket = this->sendClientHelloRequest();
     CSPOT_LOG(debug, "Sending APHello packet...");
     this->processAPHelloResponse(helloPacket);
@@ -92,8 +98,8 @@ std::vector<uint8_t> Session::authenticate(std::shared_ptr<LoginBlob> blob)
     {
         CSPOT_LOG(debug, "Authorization successful");
         {
-            std::lock_guard<std::mutex> guard(lastAccessPointMutex);
-            lastAccessPoint = accessPoint;
+            std::lock_guard<std::mutex> guard(accessPointsMutex);
+            accessPoints.insert(accessPoints.begin(), accessPoint);
         }
 
         // @TODO store the reusable credentials

@@ -17,8 +17,8 @@
 std::shared_ptr<ConfigJSON> configMan;
 char deviceId[]=DEVICE_ID;
 std::string spotivita_ap_override(){return "";}
-std::string spotipsp_resolve_aps(){
-    uint8_t *body=nullptr;long status=0;int n=download("https://apresolve.spotify.com/?type=accesspoint",&body,"GET","",{},&status);
+std::string spotipsp_resolve(const char *type){
+    uint8_t *body=nullptr;long status=0;int n=download((std::string("https://apresolve.spotify.com/?type=")+type).c_str(),&body,"GET","",{},&status);
     std::string result;if(n>0&&status==200)result.assign(reinterpret_cast<char*>(body),n);free(body);return result;
 }
 class DiskFiles : public FileHelper {
