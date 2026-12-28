@@ -23,6 +23,7 @@ Another console, its settings, and what happens to it while the program runs
     --set headphones=in|out|remote
     --set battery=N             percent, on battery
     --set stick=in|out  stick-room=KB  stick-write-ms=N  stick-open-ms=N
+          stick-besides=NAME+NAME       files that take no room and no time there
     --set confirm=circle|cross  language=N (0 Japanese, 1 English, 2 French)
     --events 2:headphones-out,4:remote-play,6:sleep,9:wifi-off
         headphones-in -out, remote-play -next -previous -volup -voldown -hold[=seconds], hold-on -off,

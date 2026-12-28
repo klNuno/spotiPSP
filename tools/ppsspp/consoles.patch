@@ -88,7 +88,7 @@ index 930a839..286f50e 100644
  }
  
 diff --git a/Core/FileSystems/DirectoryFileSystem.cpp b/Core/FileSystems/DirectoryFileSystem.cpp
-index 3fccc53..0fd6283 100644
+index 3fccc53..e01fe40 100644
 --- a/Core/FileSystems/DirectoryFileSystem.cpp
 +++ b/Core/FileSystems/DirectoryFileSystem.cpp
 @@ -61,6 +61,7 @@
@@ -99,11 +99,12 @@ index 3fccc53..0fd6283 100644
  #endif
  
  DirectoryFileSystem::DirectoryFileSystem(IHandleAllocator *_hAlloc, const Path & _basePath, FileSystemFlags _flags) : basePath(_basePath), flags(_flags) {
-@@ -378,6 +379,14 @@ bool DirectoryFileHandle::Open(const Path &basePath, std::string &fileName, File
+@@ -378,6 +379,15 @@ bool DirectoryFileHandle::Open(const Path &basePath, std::string &fileName, File
  	}
  #endif
  
 +	// Emptying a file gives its clusters back.
++	simCounts_ = SimStickCounts(fileName);
 +	if (success && needsTrunc_ == 0 && SimStick()) {
 +		struct stat st;
 +		if (fstat(hFile, &st) == 0) {
@@ -114,19 +115,19 @@ index 3fccc53..0fd6283 100644
  	// Try to detect reads/writes to PSP/GAME to avoid them in replays.
  	if (fullName.FilePathContainsNoCase("PSP/GAME/")) {
  		inGameDir_ = true;
-@@ -389,6 +398,11 @@ bool DirectoryFileHandle::Open(const Path &basePath, std::string &fileName, File
+@@ -389,6 +399,11 @@ bool DirectoryFileHandle::Open(const Path &basePath, std::string &fileName, File
  	return success;
  }
  
 +// Whether this file lies on a stick of which the free room is counted.
 +bool DirectoryFileHandle::SimStick() const {
-+	return g_consoleSim.stickRoom >= 0 && (fileSystemFlags_ & FileSystemFlags::CARD);
++	return simCounts_ && g_consoleSim.stickRoom >= 0 && (fileSystemFlags_ & FileSystemFlags::CARD);
 +}
 +
  size_t DirectoryFileHandle::Read(u8* pointer, s64 size)
  {
  	size_t bytesRead = 0;
-@@ -435,6 +449,23 @@ size_t DirectoryFileHandle::Write(const u8* pointer, s64 size)
+@@ -435,6 +450,23 @@ size_t DirectoryFileHandle::Write(const u8* pointer, s64 size)
  		diskFull = err == ERROR_DISK_FULL || err == ERROR_NOT_ENOUGH_QUOTA;
  	}
  #else
@@ -150,11 +151,11 @@ index 3fccc53..0fd6283 100644
  	bytesWritten = write(hFile, pointer, size);
  	if (bytesWritten == (size_t)-1) {
  		diskFull = errno == ENOSPC;
-@@ -669,6 +700,13 @@ bool DirectoryFileSystem::RemoveFile(const std::string &filename) {
+@@ -669,6 +701,13 @@ bool DirectoryFileSystem::RemoveFile(const std::string &filename) {
  	ResolveShortNames(resolved);
  	Path localPath = GetLocalPath(resolved);
  
-+	if (g_consoleSim.stickRoom >= 0 && (flags & FileSystemFlags::CARD)) {
++	if (g_consoleSim.stickRoom >= 0 && SimStickCounts(filename) && (flags & FileSystemFlags::CARD)) {
 +		File::FileInfo info;
 +		if (File::GetFileInfo(localPath, &info)) {
 +			g_consoleSim.stickRoom += SimClusters(info.size);
@@ -165,26 +166,28 @@ index 3fccc53..0fd6283 100644
  	bool retValue = File::Delete(localPath, (bool)(flags & FileSystemFlags::CASE_SENSITIVE));
  
 diff --git a/Core/FileSystems/DirectoryFileSystem.h b/Core/FileSystems/DirectoryFileSystem.h
-index da4f5cc..17f8cac 100644
+index da4f5cc..d3d63ca 100644
 --- a/Core/FileSystems/DirectoryFileSystem.h
 +++ b/Core/FileSystems/DirectoryFileSystem.h
-@@ -54,6 +54,7 @@ struct DirectoryFileHandle {
+@@ -54,6 +54,8 @@ struct DirectoryFileHandle {
  
  	Path GetLocalPath(const Path &basePath, std::string_view localPath) const;
  	bool Open(const Path &basePath, std::string &fileName, FileAccess access, u32 &err);
 +	bool SimStick() const;
++	bool simCounts_ = true;
  	size_t Read(u8* pointer, s64 size);
  	size_t Write(const u8* pointer, s64 size);
  	size_t Seek(s64 position, FileMove type);
 diff --git a/Core/HLE/ConsoleSim.cpp b/Core/HLE/ConsoleSim.cpp
 new file mode 100644
-index 0000000..658698b
+index 0000000..2c1fc63
 --- /dev/null
 +++ b/Core/HLE/ConsoleSim.cpp
-@@ -0,0 +1,376 @@
+@@ -0,0 +1,389 @@
 +// The console a headless run pretends to be, and what happens to it.
 +// Under PPSSPP's own licence, GPL-2.0-or-later.
 +
++#include <algorithm>
 +#include <cstdio>
 +#include <cstdlib>
 +#include <ctime>
@@ -310,7 +313,7 @@ index 0000000..658698b
 +		__NetInetLinkDrop(sim.silentSockets);
 +		__NetApctlLinkDrop(SCE_NET_APCTL_ERROR_WLAN_BEACON_LOST);
 +	} else if (name == "wifi-silent") {
-+		// The access point went out of reach and the console has not noticed.
++		sim.mute = true;
 +		__NetInetLinkDrop(true);
 +	} else if (name == "sleep") {
 +		// The kernel tells of the switch, then of the suspend, and goes down shortly after.
@@ -461,6 +464,8 @@ index 0000000..658698b
 +		return value == "in" || value == "out";
 +	} else if (key == "stick-room") {
 +		sim.stickRoom = number * 1024 / SIM_CLUSTER;
++	} else if (key == "stick-besides") {
++		SplitString(value, '+', sim.stickBesides);
 +	} else if (key == "stick-write-ms") {
 +		sim.writeDelayUs = number * 1000;
 +	} else if (key == "stick-open-ms") {
@@ -550,6 +555,16 @@ index 0000000..658698b
 +	CoreTiming::ScheduleEvent(usToCycles(5000), g_tickEvent, 0);
 +}
 +
++bool SimStickCounts(const std::string &path) {
++	const std::string name = path.substr(path.find_last_of("/:") + 1);
++	const auto &besides = g_consoleSim.stickBesides;
++	return std::find(besides.begin(), besides.end(), name) == besides.end();
++}
++
++void SimSleep() {
++	Later(0, "sleep");
++}
++
 +int SimModel(int fallback) {
 +	return g_consoleSim.generation >= 0 ? g_consoleSim.generation : fallback;
 +}
@@ -560,10 +575,10 @@ index 0000000..658698b
 +}
 diff --git a/Core/HLE/ConsoleSim.h b/Core/HLE/ConsoleSim.h
 new file mode 100644
-index 0000000..f40cbcd
+index 0000000..b593b0d
 --- /dev/null
 +++ b/Core/HLE/ConsoleSim.h
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,59 @@
 +// The console a headless run pretends to be: --console, --setup and --events.
 +// Without one of the three flags nothing here changes what PPSSPP does.
 +// Under PPSSPP's own licence, GPL-2.0-or-later.
@@ -586,9 +601,11 @@ index 0000000..f40cbcd
 +	s64 clock = -1;             // Unix time at start.
 +	bool connectionsSet = false;
 +	std::vector<SimConnection> connections;
++	bool mute = false;          // The access point is out of reach and the console has not noticed.
 +	bool silentSockets = false; // A dead socket says nothing for ever, where it answers ENETDOWN otherwise.
 +
 +	std::atomic<s64> stickRoom{-1};  // Clusters of 32 KB left, -1 for no limit.
++	std::vector<std::string> stickBesides;  // Files that take no room and no time: those of whoever watches.
 +	std::atomic<int> writeDelayUs{0};
 +	std::atomic<int> openDelayUs{0};
 +
@@ -612,6 +629,8 @@ index 0000000..f40cbcd
 +bool ConsoleSimSetup(const std::string &console, const std::string &setup, const std::string &events, std::string *error);
 +void __ConsoleSimInit();
 +int SimModel(int fallback);
++bool SimStickCounts(const std::string &path);
++void SimSleep();            // The program asked for it itself.
 +SimConnection SimSavedConnection(int id);
 +
 +// Implemented where the state is.
@@ -796,7 +815,7 @@ index 62a7b7a..dd9faf7 100644
  }
  
 diff --git a/Core/HLE/sceIo.cpp b/Core/HLE/sceIo.cpp
-index a7defb5..ac789c2 100644
+index a7defb5..3bc33bd 100644
 --- a/Core/HLE/sceIo.cpp
 +++ b/Core/HLE/sceIo.cpp
 @@ -75,6 +75,7 @@
@@ -843,7 +862,7 @@ index a7defb5..ac789c2 100644
 +}
 +
 +static int StickDelayUs(const std::string &filename, int us) {
-+	return us > 0 && (pspFileSystem.FlagsFromFilename(filename) & FileSystemFlags::CARD) ? us : 0;
++	return us > 0 && SimStickCounts(filename) && (pspFileSystem.FlagsFromFilename(filename) & FileSystemFlags::CARD) ? us : 0;
  }
  
  static u32 sceIoGetstat(const char *filename, u32 addr) {
@@ -981,7 +1000,7 @@ index d00f992..38329ba 100644
  
  // The VSH's sceVshBridge_Driver hands the kernel the PARAM.SFO details of the game it's about to
 diff --git a/Core/HLE/sceNet.cpp b/Core/HLE/sceNet.cpp
-index 25ac29f..5fd4a5b 100644
+index 25ac29f..7654db5 100644
 --- a/Core/HLE/sceNet.cpp
 +++ b/Core/HLE/sceNet.cpp
 @@ -61,6 +61,7 @@
@@ -1037,7 +1056,14 @@ index 25ac29f..5fd4a5b 100644
  			newState = PSP_NET_APCTL_STATE_KEY_EXCHANGE;
  			if (error != 0)
  				apctlEvents.push_front({ newState, PSP_NET_APCTL_STATE_DISCONNECTED, PSP_NET_APCTL_EVENT_ERROR, error });
-@@ -1620,6 +1644,10 @@ int sceNetApctlConnect(MIPSState *mips, int confId) {
+@@ -1614,12 +1638,17 @@ static int sceNetApctlDelHandler(u32 handlerID) {
+ }
+ 
+ int sceNetApctlConnect(MIPSState *mips, int confId) {
++	g_consoleSim.mute = false;
+ 	if (!g_Config.bEnableWlan)
+ 		return hleLogError(Log::sceNet, SCE_NET_APCTL_ERROR_WLAN_SWITCH_OFF);
+ 
  	if (netApctlState != PSP_NET_APCTL_STATE_DISCONNECTED)
  		return hleLogError(Log::sceNet, SCE_NET_APCTL_ERROR_NOT_DISCONNECTED);
  
@@ -1048,7 +1074,7 @@ index 25ac29f..5fd4a5b 100644
  	// Is this confId is the index to the scanning's result data or sceNetApctlGetBSSDescIDListUser result?
  	netApctlInfoId = confId;
  
-@@ -1653,6 +1681,15 @@ int sceNetApctlDisconnect() {
+@@ -1653,6 +1682,15 @@ int sceNetApctlDisconnect() {
  	return hleLogInfo(Log::sceNet, 0);
  }
  
@@ -1065,7 +1091,7 @@ index 25ac29f..5fd4a5b 100644
  	return netApctlState;
  }
 diff --git a/Core/HLE/sceNetInet.cpp b/Core/HLE/sceNetInet.cpp
-index 3add57a..e12ad7e 100644
+index 3add57a..d9947a1 100644
 --- a/Core/HLE/sceNetInet.cpp
 +++ b/Core/HLE/sceNetInet.cpp
 @@ -33,6 +33,7 @@
@@ -1085,7 +1111,7 @@ index 3add57a..e12ad7e 100644
 +	if (inetSock->linkGone) {
 +		return inetSock->linkGone;
 +	}
-+	return g_consoleSim.on && !__NetApctlConnected() ? 2 : 0;
++	return g_consoleSim.on && !__NetApctlConnected() ? 2 : g_consoleSim.mute ? 1 : 0;
 +}
 +
 +static bool LinkGone(const InetSocket *inetSock, SceUID threadID, InetTry *attempt) {
@@ -1186,18 +1212,30 @@ index 3add57a..e12ad7e 100644
  	HostSocketReady check = { inetSock->sock, false, true, true };
  	int ready = CheckHostSockets(&check, 1);
  	if (ready == 0) {
-@@ -1718,6 +1773,10 @@ static int sceNetInetConnect(int socket, u32 sockAddrPtr, int sockAddrLen) {
+@@ -1718,14 +1773,20 @@ static int sceNetInetConnect(int socket, u32 sockAddrPtr, int sockAddrLen) {
  		SetInetErrno(ERROR_INET_EOPNOTSUPP, __FUNCTION__);
  		return hleLogError(Log::sceNet, -1, "listening");
  	}
-+	if (LinkState(inetSock)) {
++	const int link = LinkState(inetSock);
++	if (link == 2) {
 +		SetInetErrno(ERROR_INET_ENETUNREACH, __FUNCTION__);
 +		return hleLogError(Log::sceNet, -1, "no link");
 +	}
  	SceNetInetSockaddr* dst = (SceNetInetSockaddr*)Memory::GetPointerOrException(sockAddrPtr);
  	SockAddrIN4 saddr{};
  	int dstlen = std::min(sockAddrLen > 0 ? sockAddrLen : 0, static_cast<int>(sizeof(saddr)));
-@@ -1954,6 +2013,10 @@ static InetTry TryRecvFrom(SceUID threadID, const u32 *args) {
+ 	saddr.addr.sa_family = dst->sa_family;
+ 	memcpy(saddr.addr.sa_data, dst->sa_data, sizeof(dst->sa_data));
+ 
+-	int retval = connect(inetSock->sock, (struct sockaddr*)&saddr.addr, dstlen);
+-	int hostErrno = socket_errno;
++	const bool unanswered = link == 1 && IsTcpSocket(inetSock);
++	int retval = unanswered ? -1 : connect(inetSock->sock, (struct sockaddr*)&saddr.addr, dstlen);
++	int hostErrno = unanswered ? EINPROGRESS : socket_errno;
+ 	if (retval < 0 && hostErrno == EALREADY && IsHostSocketConnected(inetSock)) {
+ 		// Done by now, though the host hasn't noticed. The PSP's loopback connects at once, so a second
+ 		// connect is EISCONN there (pspautotests net/inet/states).
+@@ -1954,6 +2015,10 @@ static InetTry TryRecvFrom(SceUID threadID, const u32 *args) {
  		UpdateErrnoFromHost(threadID, EBADF, "sceNetInetRecvfrom");
  		return { -1, false, 0 };
  	}
@@ -1208,7 +1246,7 @@ index 3add57a..e12ad7e 100644
  	if (inetSock->type == PSP_NET_INET_SOCK_PACKET) {
  		// Its records; the address goes unwritten.
  		return TryRecv(threadID, args);
-@@ -2024,6 +2087,10 @@ static InetTry TrySendTo(SceUID threadID, const u32 *args) {
+@@ -2024,6 +2089,10 @@ static InetTry TrySendTo(SceUID threadID, const u32 *args) {
  		UpdateErrnoFromHost(threadID, EBADF, "sceNetInetSendto");
  		return { -1, false, 0 };
  	}
@@ -1220,7 +1258,7 @@ index 3add57a..e12ad7e 100644
  		// To the connected peer, as a record.
  		return TrySend(threadID, args);
 diff --git a/Core/HLE/sceNetResolver.cpp b/Core/HLE/sceNetResolver.cpp
-index cbe8826..f0f66d8 100644
+index cbe8826..3d92b38 100644
 --- a/Core/HLE/sceNetResolver.cpp
 +++ b/Core/HLE/sceNetResolver.cpp
 @@ -51,6 +51,7 @@
@@ -1235,7 +1273,7 @@ index cbe8826..f0f66d8 100644
  		return hleLogError(Log::sceNet, error);
  	}
  
-+	if (g_consoleSim.on && !__NetApctlConnected()) {
++	if (g_consoleSim.on && (g_consoleSim.mute || !__NetApctlConnected())) {
 +		return hleDelayResult(hleLogError(Log::sceNet, 0x80410414, "no link, timeout"), "resolver lookup", std::max(1, timeout) * 1000000);
 +	}
 +
@@ -1243,7 +1281,7 @@ index cbe8826..f0f66d8 100644
  	// DNS server), and the game's count isn't limited, so a couple will do.
  	const int attempts = std::min(retry, 2);
 diff --git a/Core/HLE/scePower.cpp b/Core/HLE/scePower.cpp
-index 160db7b..5bc81fc 100644
+index 160db7b..53de797 100644
 --- a/Core/HLE/scePower.cpp
 +++ b/Core/HLE/scePower.cpp
 @@ -36,6 +36,7 @@
@@ -1314,7 +1352,18 @@ index 160db7b..5bc81fc 100644
  }
  
  static int scePowerIsSuspendRequired() {
-@@ -301,7 +322,7 @@ static int scePowerRegisterCallback(int slot, int cbId) {
+@@ -259,6 +280,10 @@ static int scePowerCancelRequest(u32 something) {
+ }
+ 
+ static int scePowerRequestSuspend() {
++	if (g_consoleSim.on) {
++		SimSleep();
++		return hleLogInfo(Log::sceMisc, 0);
++	}
+ 	// Don't think we need to do anything.
+ 	return hleLogWarning(Log::sceMisc, 0, "UNIMPL");
+ }
+@@ -301,7 +326,7 @@ static int scePowerRegisterCallback(int slot, int cbId) {
  		}
  	}
  	if (retval >= 0) {
