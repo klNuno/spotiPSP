@@ -20,7 +20,7 @@ uint64_t hton64(uint64_t value) {
     }
 }
 
-std::string bytesToHexString(std::vector<uint8_t>& v) {
+std::string bytesToHexString(const std::vector<uint8_t> &v) {
     static const char hex[] = "0123456789abcdef";
     std::string out;
     out.resize(v.size() * 2);

@@ -108,6 +108,14 @@ bool PlayerState::nextTrack()
     return true;
 }
 
+const TrackRef *PlayerState::following(bool wrap) const
+{
+    auto &s = innerFrame.state;
+    uint32_t next = s.playing_track_index + (s.repeat ? 0 : 1);
+    if (next >= s.track_count && wrap) next = 0;
+    return next < s.track_count ? &s.track[next] : nullptr;
+}
+
 void PlayerState::prevTrack()
 {
     if (innerFrame.state.playing_track_index > 0)

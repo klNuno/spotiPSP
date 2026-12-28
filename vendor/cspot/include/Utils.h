@@ -59,7 +59,7 @@ std::string urlDecode(std::string str);
  * @param bytes vector containing binary data
  * @return std::string string containing hex representation of inputted data
  */
-std::string bytesToHexString(std::vector<uint8_t> &bytes);
+std::string bytesToHexString(const std::vector<uint8_t> &bytes);
 
 /**
  * @brief Extracts given type from binary data

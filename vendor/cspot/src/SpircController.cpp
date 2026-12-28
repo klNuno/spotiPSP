@@ -8,6 +8,11 @@
 static constexpr std::chrono::milliseconds TELL_EVERY{250};
 // A song that is still silent after this can be asked for again.
 static constexpr std::chrono::seconds LOAD_PATIENCE{15};
+// Songs asked for closer than this are a burst of skips: only the one it stops
+// on costs a key.
+static constexpr std::chrono::milliseconds BURST{1000};
+static constexpr uint32_t BURST_REST_MS = 300;
+static constexpr int FAILED_IN_ROW = 3;
 
 SpircController::SpircController(std::shared_ptr<MercuryManager> manager,
                                  std::string username,
@@ -42,6 +47,8 @@ void SpircController::update() {
         ready.swap(events);
     }
     for (auto &event : ready) event();
+    player->update();
+    if (!loading) player->prepare(stopped ? nullptr : state->following(repeatQueue && !queueContinues));
 
     // Not while the last word is still waiting for the network.
     auto now = std::chrono::steady_clock::now();
@@ -52,6 +59,7 @@ void SpircController::update() {
 }
 
 void SpircController::songEnded() {
+    failedInRow = 0;
     previousIndex = state->innerFrame.state.playing_track_index;
     goOn();
 }
@@ -72,10 +80,11 @@ void SpircController::goOn() {
 }
 
 void SpircController::loadFailed(int code) {
+    if (code == SpotifyTrack::Waiting) return sendEvent(CSpotEventType::LOAD_WAITS);
     loading = false;
-    // The music goes on without it. Only a song asked for says why it is silent.
-    // This ends: the song that led here plays, and repeat comes back to it.
-    if (code == SpotifyTrack::Unavailable && followsSong) return goOn();
+    // The music goes on without it, but not through the whole queue. Only a song
+    // asked for says why it is silent.
+    if (((code == SpotifyTrack::Unavailable && followsSong) || code == SpotifyTrack::Silent) && ++failedInRow < FAILED_IN_ROW) return goOn();
     previousIndex = state->innerFrame.state.playing_track_index;
     flushAudio();
     setPause(true);
@@ -483,6 +492,7 @@ void SpircController::setRepeat(int mode) {
 }
 
 void SpircController::reloadAfterReconnect() {
+    player->prepare(nullptr);   // its answers went with the link
     if (!loading) return;
     CSPOT_LOG(info, "Reconnected during a load, loading the track again");
     loadTrack(loadPositionMs, pausedWhileLoading, followsSong);
@@ -498,7 +508,12 @@ void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follow
     loading = true;
     loadPositionMs = position_ms;
     fromStart = position_ms == 0;
-    loadedAt = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    if (!follows) {
+        failedInRow = 0;
+        if (now - loadedAt < BURST) manager->restKeys(BURST_REST_MS);
+    }
+    loadedAt = now;
     std::function<bool()> loadedLambda = [=]() {
         // Loading finished, notify that playback started. What was asked while
         // it loaded, pause or play, holds.

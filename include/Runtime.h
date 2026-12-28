@@ -26,6 +26,8 @@ struct Playing {
     unsigned version=0;
     bool nothing() const {return song.uri.empty()&&!song.loading&&(!elsewhere||song.name.empty());}
 };
+// Less sound kept ahead, for the 32 MB models. Before anything of the player starts.
+void playerMemory(bool small);
 class Runtime {
     std::mutex commandsMutex;
     struct Command { uint64_t at; std::function<void(SpircController&)> run; };

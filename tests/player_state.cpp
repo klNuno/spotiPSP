@@ -34,6 +34,12 @@ int main(int argc,char **argv){
             assert(!state.encodeCurrentFrame(MessageType_kMessageTypeNotify).empty());
         }
     }
+    {
+        auto &s=state.innerFrame.state;auto next=[&](unsigned at,bool repeat,bool wrap){s.playing_track_index=at;s.repeat=repeat;auto t=state.following(wrap);return t?int(t-s.track):-1;};
+        assert(next(3,false,false)==4&&next(3,true,false)==3);
+        assert(next(29,false,false)==-1&&next(29,false,true)==0);
+        s.repeat=false;s.playing_track_index=0;
+    }
     if(argc==3){
         auto before=read(argv[1]),load=read(argv[2]);
         pb_release(Frame_fields,&state.innerFrame);state.innerFrame={};

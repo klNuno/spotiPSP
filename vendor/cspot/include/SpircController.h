@@ -27,6 +27,7 @@ enum class CSpotEventType {
 	LOAD,
     PLAYBACK_START,
     LOAD_FAILED,
+    LOAD_WAITS,   // for a key: Spotify gave too many in a row
     QUEUE_END
 };
 
@@ -54,6 +55,7 @@ private:
     bool fromStart = false;   // the song loads, or plays, from its first note
     std::chrono::steady_clock::time_point loadedAt, toldAt;   // when the load began, and the account was told
     bool untold = false;   // something changed since
+    int failedInRow = 0;   // songs nobody asked for, since the last one that played
     bool followsSong = false;   // the running load comes after a song that ended, nobody asked for it
     std::unique_ptr<Player> player;
     std::unique_ptr<PlayerState> state;

@@ -1,32 +1,21 @@
 #include "SpotifyTrack.h"
-#include "unistd.h"
 #include "MercuryManager.h"
 #include "Logger.h"
 #include "ConfigJSON.h"
 
 SpotifyTrack::SpotifyTrack(std::shared_ptr<MercuryManager> manager, std::shared_ptr<TrackReference> trackReference, uint32_t position_ms, bool isPaused)
+    : gid(trackReference->gid), format(configMan->format)
 {
     this->manager = manager;
-    this->fileId = std::vector<uint8_t>();
+    startMs = position_ms;
+    paused = isPaused;
     episodeInfo = {};
     trackInfo = {};
-
-    mercuryCallback trackResponseLambda = [=](std::unique_ptr<MercuryResponse> res) {
-        this->trackInformationCallback(std::move(res), position_ms, isPaused);
+    bool episode = trackReference->isEpisode;
+    mercuryCallback answer = [this, episode](std::unique_ptr<MercuryResponse> res) {
+        episode ? episodeInformationCallback(std::move(res)) : trackInformationCallback(std::move(res));
     };
-
-    mercuryCallback episodeResponseLambda = [=](std::unique_ptr<MercuryResponse> res) {
-        this->episodeInformationCallback(std::move(res), position_ms, isPaused);
-    };
-
-    if (trackReference->isEpisode)
-    {
-        this->reqSeqNum = this->manager->execute(MercuryType::GET, "hm://metadata/3/episode/" + bytesToHexString(trackReference->gid), episodeResponseLambda);
-    }
-    else
-    {
-        this->reqSeqNum = this->manager->execute(MercuryType::GET, "hm://metadata/3/track/" + bytesToHexString(trackReference->gid), trackResponseLambda);
-    }
+    this->reqSeqNum = this->manager->execute(MercuryType::GET, (episode ? "hm://metadata/3/episode/" : "hm://metadata/3/track/") + bytesToHexString(gid), answer);
 }
 
 SpotifyTrack::~SpotifyTrack()
@@ -73,7 +62,30 @@ static std::string coverUrl(const ImageGroup *covers)
 void SpotifyTrack::unavailable(const char *reason)
 {
     CSPOT_LOG(error, "This song cannot play: %s", reason);
-    if (failedTrackCallback) failedTrackCallback(Unavailable);
+    fail(Unavailable);
+}
+
+void SpotifyTrack::fail(int code)
+{
+    if (code != Waiting) failed = true;
+    if (failedTrackCallback) failedTrackCallback(code);
+}
+
+void SpotifyTrack::describe(TrackInfo what)
+{
+    info = std::move(what);
+    described = true;
+    if (trackInfoReceived) trackInfoReceived(info);
+}
+
+void SpotifyTrack::start(uint32_t position_ms, bool isPaused)
+{
+    startMs = position_ms;
+    paused = isPaused;
+    if (described && trackInfoReceived) trackInfoReceived(info);
+    if (audioStream == nullptr) return;
+    if (startMs) audioStream->seekMs(startMs);
+    loadedTrackCallback();
 }
 
 bool SpotifyTrack::countryListContains(char *countryList, char *country)
@@ -91,40 +103,17 @@ bool SpotifyTrack::countryListContains(char *countryList, char *country)
 
 bool SpotifyTrack::canPlayTrack(int altIndex)
 {
-    if(altIndex < 0)
+    const Track &version = altIndex < 0 ? trackInfo : trackInfo.alternative[altIndex];
+    for (int x = 0; x < version.restriction_count && manager->countryCode[0]; x++)
     {
-        for (int x = 0; x < trackInfo.restriction_count; x++)
-        {
-            if (trackInfo.restriction[x].countries_allowed != nullptr)
-            {
-                return countryListContains(trackInfo.restriction[x].countries_allowed, manager->countryCode);
-            }
-
-            if (trackInfo.restriction[x].countries_forbidden != nullptr)
-            {
-                return !countryListContains(trackInfo.restriction[x].countries_forbidden, manager->countryCode);
-            }
-        }
-    }
-    else
-    {
-        for (int x = 0; x < trackInfo.alternative[altIndex].restriction_count; x++)
-        {
-            if (trackInfo.alternative[altIndex].restriction[x].countries_allowed != nullptr)
-            {
-                return countryListContains(trackInfo.alternative[altIndex].restriction[x].countries_allowed, manager->countryCode);
-            }
-
-            if (trackInfo.alternative[altIndex].restriction[x].countries_forbidden != nullptr)
-            {
-                return !countryListContains(trackInfo.alternative[altIndex].restriction[x].countries_forbidden, manager->countryCode);
-            }
-        }
+        auto &rule = version.restriction[x];
+        if (rule.countries_allowed != nullptr) return countryListContains(rule.countries_allowed, manager->countryCode);
+        if (rule.countries_forbidden != nullptr) return !countryListContains(rule.countries_forbidden, manager->countryCode);
     }
     return true;
 }
 
-void SpotifyTrack::trackInformationCallback(std::unique_ptr<MercuryResponse> response, uint32_t position_ms, bool isPaused)
+void SpotifyTrack::trackInformationCallback(std::unique_ptr<MercuryResponse> response)
 {
     if (this->fileId.size() != 0)
         return;
@@ -138,42 +127,36 @@ void SpotifyTrack::trackInformationCallback(std::unique_ptr<MercuryResponse> res
     CSPOT_LOG(info, "Track duration: %d", trackInfo.duration);
     CSPOT_LOG(debug, "trackInfo.restriction.size() = %d", trackInfo.restriction_count);
 
-    int altIndex = -1;
-    bool playable = true;
-    while (playable && !canPlayTrack(altIndex))
-    {
-        altIndex++;
-        CSPOT_LOG(info, "Trying alternative %d", altIndex);
-        playable = altIndex < trackInfo.alternative_count;
-    }
-
     // Said even of a song that cannot play: the screen names what is refused.
-    if (trackInfoReceived != nullptr)
+    describe({
+        .name = text(trackInfo.name),
+        .album = text(trackInfo.album.name),
+        .artist = trackInfo.artist_count > 0 ? text(trackInfo.artist[0].name) : "",
+        .imageUrl = coverUrl(&trackInfo.album.cover_group),
+        .duration = trackInfo.duration,
+        .gid = bytesToHexString(bytes(trackInfo.gid)),
+    });
+
+    // Some songs have their files on another version only.
+    bool allowed = false;
+    for (int i = -1; i < int(trackInfo.alternative_count) && this->fileId.empty(); i++)
     {
-        auto gid = bytes(trackInfo.gid);
-        TrackInfo simpleTrackInfo = {
-            .name = text(trackInfo.name),
-            .album = text(trackInfo.album.name),
-            .artist = trackInfo.artist_count > 0 ? text(trackInfo.artist[0].name) : "",
-            .imageUrl = coverUrl(&trackInfo.album.cover_group),
-            .duration = trackInfo.duration,
-            .gid = bytesToHexString(gid),
-        };
-
-        trackInfoReceived(simpleTrackInfo);
+        if (!canPlayTrack(i)) continue;
+        allowed = true;
+        const Track &version = i < 0 ? trackInfo : trackInfo.alternative[i];
+        int file = pickAudioFile(version.file, version.file_count, format);
+        if (file < 0) continue;
+        this->fileId = bytes(version.file[file].file_id);
+        this->keyId = bytes(version.gid);
+        this->length = version.duration > 0 ? version.duration : trackInfo.duration;
+        if (i >= 0) CSPOT_LOG(info, "Playing alternative %d", i);
     }
-    if (!playable) return unavailable("not in this country");
-
-    const Track &version = altIndex < 0 ? trackInfo : trackInfo.alternative[altIndex];
-    auto trackId = bytes(version.gid);
-    int file = pickAudioFile(version.file, version.file_count, configMan->format);
-    if (file >= 0) this->fileId = bytes(version.file[file].file_id);
-    if (this->fileId.empty()) return unavailable("no Vorbis file");
-
-    this->requestAudioKey(this->fileId, trackId, trackInfo.duration, position_ms, isPaused);
+    if (this->fileId.empty()) return unavailable(allowed ? "no Vorbis file" : "not in this country");
+    wantsKey = true;
+    update();
 }
 
-void SpotifyTrack::episodeInformationCallback(std::unique_ptr<MercuryResponse> response, uint32_t position_ms, bool isPaused)
+void SpotifyTrack::episodeInformationCallback(std::unique_ptr<MercuryResponse> response)
 {
     if (this->fileId.size() != 0)
         return;
@@ -195,47 +178,50 @@ void SpotifyTrack::episodeInformationCallback(std::unique_ptr<MercuryResponse> r
         }
     }
 
-    if (trackInfoReceived != nullptr)
-    {
-        TrackInfo simpleTrackInfo = {
-            .name = text(episodeInfo.name),
-            .album = "",
-            .artist = "",
-            .imageUrl = coverUrl(episodeInfo.covers),
-            .duration = episodeInfo.duration,
-
-        };
-
-        trackInfoReceived(simpleTrackInfo);
-    }
+    describe({
+        .name = text(episodeInfo.name),
+        .album = "",
+        .artist = "",
+        .imageUrl = coverUrl(episodeInfo.covers),
+        .duration = episodeInfo.duration,
+    });
 
     if (this->fileId.empty()) return unavailable("no Vorbis file");
-    this->requestAudioKey(this->fileId, bytes(episodeInfo.gid), episodeInfo.duration, position_ms, isPaused);
+    this->keyId = bytes(episodeInfo.gid);
+    this->length = episodeInfo.duration;
+    wantsKey = true;
+    update();
 }
 
-void SpotifyTrack::requestAudioKey(std::vector<uint8_t> fileId, std::vector<uint8_t> trackId, int32_t trackDuration, uint32_t position_ms, bool isPaused)
+void SpotifyTrack::update()
 {
-    audioKeyCallback audioKeyLambda = [=](bool success, std::vector<uint8_t> res) {
-        if (success)
-        {
-            CSPOT_LOG(info, "Successfully got audio key!");
-            auto audioKey = std::vector<uint8_t>(res.begin() + 4, res.end());
-            this->audioStream = std::make_unique<ChunkedAudioStream>(this->fileId, audioKey, trackDuration, this->manager, position_ms, isPaused);
-            loadedTrackCallback();
-        }
-        else
-        {
-            auto code = ntohs(extract<uint16_t>(res, 4));
-            CSPOT_LOG(error, "Error while fetching audiokey, error code: %d", code);
-            if (++audioKeyFailures < 3) {
-                CSPOT_LOG(info, "Retrying audio key (%u/2)", audioKeyFailures);
-                usleep(200000);
-                requestAudioKey(fileId, trackId, trackDuration, position_ms, isPaused);
-            } else if (failedTrackCallback) {
-                failedTrackCallback(code);
-            }
-        }
-    };
+    if (!wantsKey) return;
+    wantsKey = false;   // the answer may come at once
+    audioKeyCallback answer = [this](bool given, std::vector<uint8_t> res) { keyAnswered(given, res); };
+    if (this->manager->requestAudioKey(keyId, fileId, answer, this)) return;
+    wantsKey = true;
+    // Not for the moment that groups a burst of skips.
+    if (!waitTold && failedTrackCallback && this->manager->keyRest() > 1000)
+    {
+        waitTold = true;
+        fail(Waiting);
+    }
+}
 
-    this->manager->requestAudioKey(trackId, fileId, audioKeyLambda, this);
+void SpotifyTrack::keyAnswered(bool given, const std::vector<uint8_t> &answer)
+{
+    if (given)
+    {
+        CSPOT_LOG(info, "Successfully got audio key!");
+        this->audioStream = std::make_unique<ChunkedAudioStream>(this->fileId, std::vector<uint8_t>(answer.begin() + 4, answer.end()), length, this->manager, startMs, paused);
+        if (loadedTrackCallback) loadedTrackCallback();
+        return;
+    }
+    int code = ntohs(extract<uint16_t>(answer, 4));
+    CSPOT_LOG(error, "Error while fetching audiokey, error code: %d", code);
+    // Too many keys: the manager says when. Nobody waits for a prepared song.
+    if (code == Refused || !failedTrackCallback || ++keyRefusals > 3) return fail(code);
+    if (code != 2) this->manager->restKeys(500);
+    wantsKey = true;
+    update();
 }

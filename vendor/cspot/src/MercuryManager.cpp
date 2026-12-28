@@ -27,7 +27,8 @@ MercuryManager::MercuryManager(std::unique_ptr<Session> session): bell::Task("me
     this->sequenceId = 0x00000001;
     this->audioChunkManager = std::make_unique<AudioChunkManager>();
     this->audioChunkSequence = 0;
-    this->audioKeySequence = 0;
+    this->audioKeySequence = 1;   // 0: a free place in keys
+    this->keysAfter = AudioChunk::clockMs();
     this->queue = std::vector<std::unique_ptr<Packet>>();
     queueSemaphore = std::make_unique<WrappedSemaphore>(200);
     lastPingAt = AudioChunk::clockMs();
@@ -74,14 +75,43 @@ void MercuryManager::unregisterMercuryCallback(uint64_t seqId)
     }
 }
 
-void MercuryManager::requestAudioKey(std::vector<uint8_t> trackId, std::vector<uint8_t> fileId, audioKeyCallback& audioCallback, const void *owner)
+uint32_t MercuryManager::keyRest()
 {
+    int32_t left = int32_t(this->keysAfter - AudioChunk::clockMs());
+    return left > 0 ? left : 0;
+}
+
+void MercuryManager::restKeys(uint32_t ms)
+{
+    if (keyRest() < ms) this->keysAfter = AudioChunk::clockMs() + ms;
+}
+
+bool MercuryManager::requestAudioKey(const std::vector<uint8_t> &trackId, const std::vector<uint8_t> &fileId, audioKeyCallback& audioCallback, const void *owner)
+{
+    std::array<uint8_t, 36> of{};
+    std::copy_n(trackId.begin(), std::min<size_t>(trackId.size(), 16), of.begin());
+    std::copy_n(fileId.begin(), std::min<size_t>(fileId.size(), 20), of.begin() + 16);
     std::lock_guard<std::recursive_mutex> callbackGuard(callbackMutex);
+    Key *place = std::find_if(keys.begin(), keys.end(), [&](const Key &k) { return k.sequence && k.of == of; });
+    if (place == keys.end())
+        place = std::min_element(keys.begin(), keys.end(), [](const Key &a, const Key &b) { return a.sequence < b.sequence; });
+    else if (place->given)
+    {
+        std::vector<uint8_t> answer(4);
+        answer.insert(answer.end(), place->key.begin(), place->key.end());
+        audioCallback(true, answer);
+        return true;
+    }
     std::lock_guard<std::mutex> guard(sessionMutex);
-    if (!connected) return;
-    auto buffer = fileId;
+    if (!connected) return true;   // the song is loaded again once the link is back
+    bool coming = keyAwaited && place->of == of && place->sequence == this->audioKeySequence - 1;
+    if (!coming && keyRest()) return false;
     this->keyCallback = audioCallback;
     this->keyCallbackOwner = owner;
+    if (coming) return true;
+    *place = {this->audioKeySequence, false, of, {}};
+    keyAwaited = true;
+    auto buffer = fileId;
     // Structure: [FILEID] [TRACKID] [4 BYTES SEQUENCE ID] [0x00, 0x00]
     buffer.insert(buffer.end(), trackId.begin(), trackId.end());
     auto audioKeySequence = pack<uint32_t>(htonl(this->audioKeySequence));
@@ -95,6 +125,7 @@ void MercuryManager::requestAudioKey(std::vector<uint8_t> trackId, std::vector<u
     // Used for broken connection detection
     this->lastRequestAt = AudioChunk::clockMs() | 1;
     this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_KEY_REQUEST_COMMAND), buffer);
+    return true;
 }
 
 // A finished track is deleted after the next one may already have asked for
@@ -163,6 +194,7 @@ void MercuryManager::reconnect()
     {
         std::lock_guard<std::mutex> guard(this->sessionMutex);
         connected = false;
+        keyAwaited = false;
         if (this->session->authBlob != nullptr) this->lastAuthBlob = this->session->authBlob;
         this->session = nullptr;
     }
@@ -329,22 +361,38 @@ void MercuryManager::updateQueue(long waitMs) {
             {
                 this->lastRequestAt = 0;
 
+                if (packet->data.size() < 6) break;
                 // First four bytes mark the sequence id
                 auto seqId = ntohl(extract<uint32_t>(packet->data, 0));
+                bool success = static_cast<MercuryType>(packet->command) == MercuryType::AUDIO_KEY_SUCCESS_RESPONSE && packet->data.size() >= 20;
+#ifdef SPOTIPSP_DEVKIT
+                if (success && testAudioKeyFailures.load() > 0) {
+                    testAudioKeyFailures--;
+                    success = false;
+                    packet->data.resize(6);
+                    packet->data[4] = 0;
+                    packet->data[5] = 2;
+                    CSPOT_LOG(info, "devkit: injected audio-key refusal");
+                }
+#endif
                 std::lock_guard<std::recursive_mutex> callbackGuard(callbackMutex);
+                // Kept even if the song was skipped since: it was paid for.
+                for (auto &key : keys)
+                {
+                    if (key.sequence != seqId || key.given) continue;
+                    if ((key.given = success)) std::copy_n(packet->data.begin() + 4, key.key.size(), key.key.begin());
+                    else key = {};
+                }
+                if (success) keyRefusals = 0;
+                else if (ntohs(extract<uint16_t>(packet->data, 4)) == 2)
+                {
+                    // For every song: another one asked for at once is refused too.
+                    if (keyRefusals < 3) keyRefusals++;
+                    restKeys(KEY_REST_MS * keyRefusals);
+                }
+                if (seqId == (this->audioKeySequence - 1)) keyAwaited = false;
                 if (seqId == (this->audioKeySequence - 1) && this->keyCallback != nullptr)
                 {
-                    auto success = static_cast<MercuryType>(packet->command) == MercuryType::AUDIO_KEY_SUCCESS_RESPONSE;
-#ifdef SPOTIPSP_DEVKIT
-                    if (success && testAudioKeyFailures.load() > 0) {
-                        testAudioKeyFailures--;
-                        success = false;
-                        packet->data.resize(6);
-                        packet->data[4] = 0;
-                        packet->data[5] = 2;
-                        CSPOT_LOG(info, "devkit: injected audio-key refusal");
-                    }
-#endif
                     // A copy: the callback may request another key, which
                     // replaces keyCallback while it runs.
                     audioKeyCallback callback = this->keyCallback;

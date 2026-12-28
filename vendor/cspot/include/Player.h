@@ -21,6 +21,9 @@ private:
     std::shared_ptr<MercuryManager> manager;
     SpotifyTrack *currentTrack = nullptr;
     SpotifyTrack *nextTrack = nullptr;
+    // What should come after currentTrack: its key and the head of its file.
+    // Only the thread of the commands knows it.
+    SpotifyTrack *prepared = nullptr;
     std::shared_ptr<AudioSink> audioSink;
     std::mutex loadTrackMutex;
     std::mutex nextTrackMutex;
@@ -48,6 +51,11 @@ public:
     void onStream(const std::function<void(ChunkedAudioStream &)> &act);
     // Gives up the song that loads, if any. Returns the number of the next load.
     uint32_t dropLoad();
+    // Call often: the song that loads may be waiting for a key.
+    void update();
+    // Call often, with the song that will follow, or nullptr. Fetches its start
+    // while the network is free, and gives it up when another one is to follow.
+    void prepare(const TrackRef *next);
     void seekMs(size_t positionMs);
     void feedPCM(uint8_t *data, size_t len);
     void play();

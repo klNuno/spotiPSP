@@ -4,7 +4,7 @@ out=build/native/link.o
 mkdir -p $out && rm -f $out/*
 flags="-g -O1 ${SANITIZE:--fsanitize=address,undefined -fno-sanitize-recover=all} -fno-omit-frame-pointer -pthread -ffunction-sections -fdata-sections \
   -DPB_ENABLE_MALLOC -DPB_FIELD_32BIT -DBELL_USE_MBEDTLS -DUSE_DEFAULT_STDLIB=1 \
-  -DAUDIOCHUNK_TIMEOUT_MS=400 -DRECONNECTION_RETRY_MS=400 \
+  -DAUDIOCHUNK_TIMEOUT_MS=400 -DRECONNECTION_RETRY_MS=400 -DKEY_REST_MS=1200 \
   -DSESSION_H -DSHANNONCONNECTION_H -DPLAINCONNECTION_H -DCHUNKEDAUDIOSTREAM_H \
   -Itests -Ivendor/cspot/include -Ivendor/cspot/generated -Ivendor/cspot/bell/include \
   -Ivendor/cspot/bell/nanopb -Ivendor/cspot/bell/cJSON ${MBEDTLS_CFLAGS:-}"

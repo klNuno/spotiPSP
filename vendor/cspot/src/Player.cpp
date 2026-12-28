@@ -1,5 +1,6 @@
 #include "Player.h"
 #include "Logger.h"
+#include "ConfigJSON.h"
 #include "TaskPriority.h"
 
 // #include <valgrind/memcheck.h>
@@ -145,10 +146,9 @@ void Player::stop() {
     this->nextTrackCv.notify_all();
     cancelCurrentTrack();
     std::scoped_lock lock(this->runningMutex);
-    if(this->nextTrack != nullptr)
-    {
-        delete this->nextTrack;
-    }
+    delete this->nextTrack;
+    this->nextTrack = nullptr;
+    prepare(nullptr);
     this->isRunning = false;
     CSPOT_LOG(info, "Track cancelled");
     cancelCurrentTrack();
@@ -183,6 +183,40 @@ uint32_t Player::dropLoad()
     return load;
 }
 
+void Player::update()
+{
+    this->nextTrackMutex.lock();
+    SpotifyTrack *track = this->nextTrack != nullptr && !this->nextTrack->loaded ? this->nextTrack : nullptr;
+    this->nextTrackMutex.unlock();
+    // Not under the lock, which its callbacks take. Until it is loaded, only
+    // this thread deletes it.
+    if (track != nullptr) track->update();
+}
+
+static bool same(const SpotifyTrack &track, const std::vector<uint8_t> &gid)
+{
+    return track.format == configMan->format && track.gid == gid;
+}
+
+void Player::prepare(const TrackRef *next)
+{
+    auto gid = next != nullptr && next->gid != nullptr ? pbArrayToVector(next->gid) : std::vector<uint8_t>();
+    if (prepared != nullptr && !same(*prepared, gid))
+    {
+        delete prepared;
+        prepared = nullptr;
+    }
+    if (gid.empty()) return;
+    if (prepared != nullptr) return prepared->update();
+    bool settled = false;
+    currentTrackMutex.lock();
+    if (currentTrack != nullptr) settled = currentTrack->audioStream->settled();
+    currentTrackMutex.unlock();
+    // A key it may not even use: not one of those that are counted.
+    if (!settled || manager->keyRest() || !manager->isConnected()) return;
+    prepared = new SpotifyTrack(manager, std::make_shared<TrackReference>(const_cast<TrackRef *>(next)), 0, true);
+}
+
 void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::function<bool()> trackLoadedCallback, uint32_t position_ms, bool isPaused)
 {
     std::lock_guard<std::mutex> guard(loadTrackMutex);
@@ -192,7 +226,14 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
      };
 
     uint32_t load = dropLoad();
-    SpotifyTrack *track = new SpotifyTrack(this->manager, trackReference, position_ms, isPaused);
+    SpotifyTrack *track = prepared;
+    prepared = nullptr;
+    if (track != nullptr && (track->failed || !same(*track, trackReference->gid)))
+    {
+        delete track;
+        track = nullptr;
+    }
+    if (track == nullptr) track = new SpotifyTrack(this->manager, trackReference, position_ms, isPaused);
     track->trackInfoReceived = this->trackChanged;
     track->failedTrackCallback = [this, track, load](int code) {
         this->nextTrackMutex.lock();
@@ -213,7 +254,9 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
         this->nextTrackMutex.lock();
         if (this->nextTrack == track)
         {
-            track->audioStream->streamFinishedCallback = [this, load]() { endOfFileCallback(load); };
+            track->audioStream->streamFinishedCallback = [this, load, stream = track->audioStream.get()]() {
+                stream->sounded ? endOfFileCallback(load) : loadFailedCallback(load, SpotifyTrack::Silent);
+            };
             track->audioStream->audioSink = this->audioSink;
             track->audioStream->pcmCallback = framesCallback;
             track->loaded = true;
@@ -225,4 +268,5 @@ void Player::handleLoad(std::shared_ptr<TrackReference> trackReference, std::fun
     this->nextTrackMutex.lock();
     this->nextTrack = track;
     this->nextTrackMutex.unlock();
+    track->start(position_ms, isPaused);
 }

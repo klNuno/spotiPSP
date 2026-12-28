@@ -1,6 +1,7 @@
 #ifndef MERCURY_MANAGER_H
 #define MERCURY_MANAGER_H
 
+#include <array>
 #include <map>
 #include <string>
 #include <functional>
@@ -29,6 +30,9 @@
 #endif
 #ifndef RECONNECTION_RETRY_MS
 #define RECONNECTION_RETRY_MS (5 * 1000)
+#endif
+#ifndef KEY_REST_MS
+#define KEY_REST_MS (10 * 1000)   // after a refusal, then twice and three times this
 #endif
 #define PING_TIMEOUT_MS (2 * 60 * 1000 + 5000)
 
@@ -91,6 +95,13 @@ private:
   uint32_t audioKeySequence;
   audioKeyCallback keyCallback;
   const void *keyCallbackOwner = nullptr;
+  // Spotify rations keys: about 15 in a row, then one every 30 s. The last ones
+  // are kept, by song and file.
+  struct Key { uint32_t sequence; bool given; std::array<uint8_t, 36> of; std::array<uint8_t, 16> key; };
+  std::array<Key, 32> keys{};
+  std::atomic<bool> keyAwaited{false};
+  std::atomic<uint32_t> keysAfter;   // clockMs()
+  unsigned keyRefusals = 0;          // in a row
   // Spotivita: callbacks and keyCallback are called on the cspot thread
   // (updateQueue) while the player thread deletes a finished track, which
   // unregisters them. Taken before sessionMutex, held while a callback
@@ -105,7 +116,7 @@ public:
   voidCallback reconnectedCallback;
   uint16_t audioChunkSequence;
   std::shared_ptr<TimeProvider> timeProvider;
-  char countryCode[2];
+  char countryCode[2] = {};   // zeros until Spotify says it
 
   bool timeoutHandler();
   // While the link is down these send nothing and return at once. Once it is
@@ -121,7 +132,11 @@ public:
   bool flush();
   void stop();
   void handleQueue();
-  void requestAudioKey(std::vector<uint8_t> trackId, std::vector<uint8_t> fileId, audioKeyCallback &audioCallback, const void *owner = nullptr);
+  // False while no key may be asked for: ask again later. One that was given is
+  // called back at once, and one on its way is not asked for twice.
+  bool requestAudioKey(const std::vector<uint8_t> &trackId, const std::vector<uint8_t> &fileId, audioKeyCallback &audioCallback, const void *owner = nullptr);
+  uint32_t keyRest();                // ms until the next one may be asked for
+  void restKeys(uint32_t ms);
   bool isConnected();
   // These wait for the link: for the decoder's thread.
   std::shared_ptr<AudioChunk> fetchAudioChunk(std::vector<uint8_t> fileId, std::vector<uint8_t> &audioKey, uint16_t index);

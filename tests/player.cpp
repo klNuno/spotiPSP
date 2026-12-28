@@ -24,7 +24,7 @@ template <class T> static void until(T ready, const char *message) {
 static std::string song(int n) { std::string id(22, '0'); id[20] = '0' + n / 10; id[21] = '0' + n % 10; return "spotify:track:" + id; }
 static int number(const std::vector<uint8_t> &gid) { int v = gid[14] * 256 + gid[15]; return v / 62 * 10 + v % 62; }
 
-static int flushes = 0, ends = 0, failures = 0;
+static int flushes = 0, ends = 0, failures = 0, waits = 0;
 static Stream *hear(int n) {
     SpotifyTrack *track = nullptr;
     until([&] { track = SpotifyTrack::newest.exchange(nullptr); return track; }, "a song is asked for");
@@ -76,7 +76,7 @@ int main() {
     check(!SpotifyTrack::newest && !plays, "nothing plays without a song");
     check(!MercuryManager::active, "nor takes the sound from another device");
     ends = flushes = 0;
-    player.setEventHandler([](CSpotEvent &e) { if (e.eventType == CSpotEventType::QUEUE_END) ends++; if (e.eventType == CSpotEventType::LOAD_FAILED) failures++; });
+    player.setEventHandler([](CSpotEvent &e) { if (e.eventType == CSpotEventType::QUEUE_END) ends++; if (e.eventType == CSpotEventType::LOAD_FAILED) failures++; if (e.eventType == CSpotEventType::LOAD_WAITS) waits++; });
 
     player.playTracks({song(1), song(2)}, "", 0, true);
     check(flushes == 1, "choosing a song stops the one before");
@@ -305,6 +305,115 @@ int main() {
     Stream::holding = false;
     until([&] { return Stream::playing == offered; }, "and it starts");
 
+    // The song after is prepared while this one plays: no wait between the two.
+    int prepared = 0;   // by number: a new song may take the place of a deleted one in memory
+    auto ready = [&](int n) {
+        SpotifyTrack *track = nullptr;
+        Stream::ahead = true;
+        until([&] { track = SpotifyTrack::newest.exchange(nullptr); return track; }, "the next song is prepared");
+        Stream::ahead = false;
+        check(number(track->gid) == n, "the right one");
+        prepared = track->made;
+        return track;
+    };
+    auto alive = [&] { std::lock_guard<std::recursive_mutex> g(SpotifyTrack::callbackMutex); for (auto track : SpotifyTrack::asked) if (track->made == prepared) return true; return false; };
+    auto starts = [](Stream *stream) { until([&] { return Stream::playing == stream; }, "the prepared song plays"); check(!SpotifyTrack::newest, "without asking for it again"); };
+    player.setRepeat(0);
+    player.playTracks({song(3), song(4), song(5)}, "", 0);
+    Stream *now = hear(3);
+    controller->update();
+    check(!SpotifyTrack::newest, "not while the network is busy with this song");
+    MercuryManager::rest = 1; Stream::ahead = true; controller->update();
+    check(!SpotifyTrack::newest, "nor while keys are counted");
+    MercuryManager::rest = 0;
+    SpotifyTrack *soon = ready(4);
+    soon->key();
+    check(Stream::playing == now && !now->cancelled, "the song that plays is left alone");
+    now->ended = true;
+    starts(soon->audioStream.get());
+    // The queue changes behind the song that plays.
+    now = Stream::playing;
+    soon = ready(5);
+    player.updateQueue({song(4), song(5), song(6)}, "", false); controller->update();
+    check(alive() && !SpotifyTrack::newest, "still the next one: kept");
+    player.updateQueue({song(4), song(1), song(5)}, "", false); controller->update();
+    check(!alive(), "no longer the next one: given up");
+    soon = ready(1);
+    player.nextSong();
+    check(!SpotifyTrack::newest, "a skip takes it, its key still on the way");
+    soon->key();
+    starts(soon->audioStream.get());
+    soon = ready(5); soon->key();
+    player.updateQueue({song(1), song(2), song(5)}, "", false);
+    player.nextSong();
+    check(!alive(), "a song put in between comes first");
+    hear(2);
+    soon = ready(5);
+    player.setRepeat(2); controller->update();
+    check(!alive() && number(ready(2)->gid) == 2, "this one again");
+    player.setRepeat(0); controller->update();
+    soon = ready(5); soon->failed = true; controller->update();
+    check(alive() && !SpotifyTrack::newest, "a preparation that failed is not tried again and again");
+    player.nextSong();
+    now = hear(5);
+    Stream::ahead = true; controller->update();
+    check(!SpotifyTrack::newest, "nothing after the last song");
+    player.setRepeat(1);
+    soon = ready(1);
+    configMan->format = AudioFormat_OGG_VORBIS_96; controller->update();
+    check(!alive(), "another quality is another file");
+    soon = ready(1);
+    player.reloadAfterReconnect();
+    check(!alive(), "its answers went with the link");
+    soon = ready(1); soon->key();
+    player.seekPrevious(0, true);
+    player.playTracks({song(3), song(1), song(2)}, "", 0);
+    check(!alive(), "another list");
+    hear(3); ready(1)->key();
+    player.nextSong();
+    until([] { return Stream::playing && number(Stream::playing.load()->gid) == 1; }, "a skip starts it at once");
+    player.setRepeat(0);
+
+    // Spotify gives no key for now: said, and the song still loads.
+    player.playTracks({song(0), song(1), song(2), song(3), song(4)}, "", 0);
+    SpotifyTrack *patient2 = SpotifyTrack::newest; prepared = patient2->made;
+    patient2->failedTrackCallback(SpotifyTrack::Waiting);
+    until([] { return waits == 1; }, "a wait for a key is announced");
+    check(alive() && failures == 3, "and is no failure");
+    // Streams that give no sound: not through the whole queue.
+    auto mute = [](int n) { SpotifyTrack *t = nullptr; until([&] { t = SpotifyTrack::newest.exchange(nullptr); return t; }, "the next one is tried"); check(number(t->gid) == n, "in order"); t->key(); t->audioStream->sounded = false; t->audioStream->ended = true; };
+    mute(0); mute(1); mute(2);
+    until([] { return failures == 4; }, "three songs without a sound stop the music");
+    check(!SpotifyTrack::newest, "and nothing else is asked for");
+    player.nextSong();
+    mute(3);
+    hear(4);
+
+    // One skip asks at once, a burst waits for the last.
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    MercuryManager::bursts = 0;
+    player.prevSong();
+    check(!MercuryManager::bursts, "a single skip does not wait");
+    player.prevSong();
+    check(MercuryManager::bursts == 1, "the next ones do");
+    hear(2);
+    player.playTracks({song(3), song(4), song(5)}, "", 1);
+    hear(4);
+
+    // Preparations taken, overtaken and given up, with the player at work.
+    Stream::ahead = true;
+    for (int round = 0; round < 3000; round++) {
+        player.update();
+        if (SpotifyTrack *t = SpotifyTrack::newest.exchange(nullptr); t && round % 3) SpotifyTrack::lateKey(t);
+        player.update();
+        if (round % 4 == 1) player.updateQueue({song(round % 7), song(4), song(3), song(5)}, "", false);
+        else if (round % 4 == 2) std::this_thread::yield();
+        round % 2 ? player.nextSong() : player.prevSong();
+    }
+    Stream::ahead = false;
+    player.playTracks({song(3), song(4), song(5)}, "", 1);
+    hear(4);
+
     // Keys arrive while the player looks for its next song, and are overtaken.
     for (int round = 0; round < 20000; round++) {
         if (round % 1000 == 0) alarm(50);   // a busy machine is slow, a deadlock stops
@@ -319,7 +428,7 @@ int main() {
         }
     }
     check(!trespassed, "one thread owns the queue");
-    std::puts("PASS player: a song that loads is not started again, few words to the account, buttons without a song, list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips");
+    std::puts("PASS player: a song that loads is not started again, few words to the account, buttons without a song, list parts without a cut, jump back at the end of a song, play after the end or a failure, 20000 skips, the next song prepared, kept, dropped and taken, a wait for a key, three dead songs in a row");
     std::fflush(stdout);
     std::_Exit(0);
 }

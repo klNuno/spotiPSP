@@ -117,6 +117,11 @@ public:
     bool nextTrack();
 
     /**
+     * @brief The one nextTrack() would lead to, nullptr at the end of the queue unless it wraps.
+     */
+    const TrackRef *following(bool wrap) const;
+
+    /**
      * @brief Changes playback to previous queued track.
      *
      * Will stop if current track is the first track in queue and repeat is disabled.

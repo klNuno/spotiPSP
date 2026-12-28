@@ -29,14 +29,24 @@ static void answer(MercuryManager &manager, const Packet &request, const std::ve
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
     manager.updateQueue();
 }
-static pb_bytes_array_t *bytes(int n) { return vectorToPbArray(std::vector<uint8_t>(n, 7)); }
+// The answer to a request for a key: the key, or why there is none.
+static void answerKey(MercuryManager &manager, const Packet &request, int refusal = 0) {
+    std::vector<uint8_t> data(request.data.begin() + 36, request.data.begin() + 40);
+    if (refusal) { data.push_back(0); data.push_back(refusal); } else data.resize(20, 9);
+    Server::change([&] { Server::answers.push_back(Packet(refusal ? 0x0e : 0x0d, data)); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    manager.updateQueue();
+}
+static int songs = 6;   // each its own gid and file
+static pb_bytes_array_t *bytes(int n) { return vectorToPbArray(std::vector<uint8_t>(n, songs)); }
 struct Song {
     Track t = {};
     AudioFile file = {};
     Restriction elsewhere = {};
-    Song(const char *name) { t.gid = bytes(16); t.name = strdup(name); }
+    Song(const char *name) { songs++; t.gid = bytes(16); t.name = strdup(name); }
     Song &vorbis() { file.file_id = bytes(20); file.has_format = true; file.format = AudioFormat_OGG_VORBIS_320; t.file = &file; t.file_count = 1; return *this; }
     Song &onlyIn(const char *countries) { elsewhere.countries_allowed = strdup(countries); t.restriction = &elsewhere; t.restriction_count = 1; return *this; }
+    Song &instead(Song *versions, int n) { t.alternative = new Track[n]; t.alternative_count = n; for (int i = 0; i < n; i++) t.alternative[i] = versions[i].t; return *this; }
     std::vector<uint8_t> encoded() { return pbEncode(Track_fields, &t); }
 };
 
@@ -73,6 +83,86 @@ int main() {
     check(!load({Song("Silent").encoded()}, failed, title) && failed == SpotifyTrack::Unavailable && title == "Silent", "a song without a file too");
     check(!load({Song("Abroad").vorbis().onlyIn("DEUS").encoded()}, failed, title) && failed == SpotifyTrack::Unavailable && title == "Abroad", "a song for other countries too");
     check(load({Song("Here").vorbis().onlyIn("DEFR").encoded()}, failed, title) && !failed, "a song for this country plays");
+
+    // One that has its file on another version only, and not on the first.
+    {
+        Song versions[] = {Song("There"), Song("Bare"), Song("Good")};
+        versions[0].vorbis().onlyIn("DE"); versions[2].vorbis().onlyIn("FR");
+        Song song("Moved"); song.instead(versions, 3);
+        TrackRef gid = {}; gid.gid = bytes(16);
+        auto ref = std::make_shared<TrackReference>(&gid);
+        SpotifyTrack track(manager, ref, 0, false);
+        answer(*manager, take(), {song.encoded()});
+        check(sent() == 1 && !track.failed, "a song with its file on another version plays");
+        auto key = take();
+        auto id = [](pb_bytes_array_t *b) { return pbArrayToVector(b); };
+        check(std::vector<uint8_t>(key.data.begin(), key.data.begin() + 20) == id(versions[2].file.file_id)
+            && std::vector<uint8_t>(key.data.begin() + 20, key.data.begin() + 36) == id(versions[2].t.gid), "with the file and the key of the version for this country");
+    }
+    // Keys are rationed: each is asked for once, and a refusal is not insisted on.
+    {
+        struct Asked {
+            std::vector<uint8_t> what; std::unique_ptr<SpotifyTrack> track; int loaded = 0; std::vector<int> said;
+            Asked(std::shared_ptr<MercuryManager> &manager, Song &song, bool heard = true) : what(song.encoded()) {
+                TrackRef gid = {}; gid.gid = song.t.gid;
+                track = std::make_unique<SpotifyTrack>(manager, std::make_shared<TrackReference>(&gid), 0, false);
+                if (heard) listen();
+                answer(*manager, take(), {what});
+            }
+            void listen() { track->loadedTrackCallback = [this] { loaded++; }; track->failedTrackCallback = [this](int code) { said.push_back(code); }; }
+        };
+        using Codes = std::vector<int>;
+        Song first("First"); first.vorbis();
+        {
+            Asked a(manager, first); auto key = take();
+            a.track.reset();
+            Asked b(manager, first);
+            check(sent() == 0, "a key on its way is not asked for twice");
+            answerKey(*manager, key);
+            check(b.loaded == 1 && b.said.empty(), "it serves the song that wants it now");
+        }
+        {
+            Asked again(manager, first);
+            check(sent() == 0 && again.loaded == 1, "a song played before needs no new key");
+        }
+        Song second("Second"); second.vorbis();
+        {
+            Asked ahead(manager, second, false);
+            answerKey(*manager, take());
+            check(ahead.track->audioStream != nullptr && !ahead.track->failed, "a song is prepared in silence");
+            ahead.listen(); ahead.track->start(0, false);
+            check(ahead.loaded == 1, "and starts at once");
+        }
+        Song banned("Banned"); banned.vorbis();
+        {
+            Asked a(manager, banned);
+            answerKey(*manager, take(), 1);
+            a.track->update();
+            check(a.said == Codes{SpotifyTrack::Refused} && sent() == 0 && !manager->keyRest(), "a key refused for good is not asked for again");
+        }
+        Song rationed("Rationed"); rationed.vorbis(); Song other("Other"); other.vorbis();
+        {
+            Asked a(manager, rationed);
+            auto began = std::chrono::steady_clock::now();
+            auto spent = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count(); };
+            answerKey(*manager, take(), 2);
+            check(spent() < 500, "the thread of the buttons does not wait for a key");
+            check(a.said == Codes{SpotifyTrack::Waiting} && !a.track->failed, "too many keys: said once");
+            Asked b(manager, other);
+            check(sent() == 0 && b.said == Codes{SpotifyTrack::Waiting}, "another song waits as well");
+            Asked known(manager, first);
+            check(known.loaded == 1, "one with its key does not");
+            b.track.reset();
+            until([&] { a.track->update(); return sent() > 0; }, "the key is asked for again");
+            check(spent() >= KEY_REST_MS && spent() < KEY_REST_MS + 500, "after the first wait");
+            began = std::chrono::steady_clock::now();
+            answerKey(*manager, take(), 2);
+            until([&] { a.track->update(); return sent() > 0; }, "and again");
+            check(spent() >= 2 * KEY_REST_MS && a.said.size() == 1, "the next wait is twice as long");
+            answerKey(*manager, take());
+            check(a.loaded == 1 && a.said.size() == 1, "the song plays in the end");
+        }
+    }
 
     // The network goes away: the thread of the buttons must not wait for it.
     Server::change([] { Server::away = Server::dead = true; });
@@ -134,7 +224,7 @@ int main() {
     Server::change([] { Server::refusals = 3; Server::dead = true; });
     until([&] { return resubscribed == 4; }, "signed in after three refusals");
     check(joins == std::vector<bool>({false, false, false, false}), "a refused login came through the Wi-Fi: it is not left for that");
-    std::puts("PASS link: songs that cannot play are announced, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
+    std::puts("PASS link: songs that cannot play are announced, other versions, keys rationed, kept and shared, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
     std::fflush(stdout);
     std::_Exit(0);
 }

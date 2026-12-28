@@ -55,4 +55,5 @@ struct Session {
 };
 struct ChunkedAudioStream {
     ChunkedAudioStream(std::vector<uint8_t>, std::vector<uint8_t>, uint32_t, std::shared_ptr<class MercuryManager>, uint32_t, bool) {}
+    void seekMs(uint32_t) {}
 };
