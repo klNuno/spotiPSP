@@ -63,6 +63,17 @@ void AudioChunkManager::failAllChunks(bool linkLost) {
     }
 }
 
+bool AudioChunkManager::isSilent(uint32_t ms) {
+    std::scoped_lock lock(chunkMutex);
+    // Read before the clock, which could otherwise be behind them.
+    uint32_t linkHeard = AudioChunk::linkHeardAt;
+    return std::any_of(chunks.begin(), chunks.end(), [&](const std::shared_ptr<AudioChunk> &chunk) {
+        if (chunk->isLoaded || chunk->isFailed || chunk.use_count() == 1) return false;
+        uint32_t heard = chunk->heardAt, now = AudioChunk::clockMs();
+        return now - heard > ms && now - linkHeard > ms;
+    });
+}
+
 void AudioChunkManager::close() {
     this->isRunning = false;
     this->failAllChunks();

@@ -49,7 +49,7 @@ struct Song {
 };
 
 int main() {
-    alarm(50);
+    alarm(60);
     bell::setDefaultLogger();
     configMan = std::make_shared<ConfigJSON>("", nullptr);
     configMan->format = AudioFormat_OGG_VORBIS_320;
@@ -255,30 +255,64 @@ int main() {
     wait();
     check(silent(), "a song that never comes means a dead link");
     lost.reset();
+    // Pressed again and again on a dead link, a button must not hide it.
+    Server::change([] { Server::dead = true; });
+    until([&] { return resubscribed == 2; }, "a fresh link");
+    auto part = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    for (int i = 0; i < 4; i++) { manager->execute(MercuryType::GET, "hm://metadata/3/track/00", none); part(AUDIOCHUNK_TIMEOUT_MS / 3); }
+    check(silent(), "the oldest question counts, not the last one");
+    Server::change([] { Server::sent.clear(); Server::dead = true; });
+    until([&] { return resubscribed == 3; }, "a fresh link again");
+    // The same for the parts of a song: two on their way, then a third.
+    auto ask = [&] { return manager->fetchAudioChunk(std::vector<uint8_t>(20, 9), soundKey, 0, 0x4000); };
+    auto bring = [&](const Packet &request, size_t bytes) {
+        std::vector<uint8_t> data(request.data.begin(), request.data.begin() + 2);
+        data.resize(2 + bytes, 7);
+        Server::change([&] { Server::answers.push_back(Packet(0x09, data)); });
+    };
+    {
+        auto one = ask(); part(AUDIOCHUNK_TIMEOUT_MS * 2 / 3); auto two = ask();
+        check(!silent(), "a part of a song is given time to come");
+        part(AUDIOCHUNK_TIMEOUT_MS / 2);
+        check(silent(), "the first part that never comes means a dead link, whatever is asked for after it");
+        // Slow is not dead: something of the first came.
+        auto first = take(), second = take();
+        bring(first, 64); part(AUDIOCHUNK_TIMEOUT_MS / 2);
+        check(!silent(), "a part that is coming keeps the link");
+        part(AUDIOCHUNK_TIMEOUT_MS * 2 / 3);
+        check(silent(), "one that stops halfway means a dead link too");
+        bring(first, 0); bring(second, 0);
+        until([&] { return one->isLoaded && two->isLoaded; }, "both are complete");
+        wait();
+        check(!silent(), "with nothing left on its way, silence is fine");
+        auto skipped = ask(); take(); skipped.reset();
+        wait();
+        check(!silent(), "nobody waits for a part of a song that was skipped");
+    }
 
     // Nothing comes through a Wi-Fi that says it is there: it is left and joined.
     std::vector<bool> joins;
     manager->connectNetwork = [&](bool again) { joins.push_back(again); };
     Server::change([] { Server::unreachable = 3; Server::dead = true; });
-    until([&] { return resubscribed == 2; }, "the link comes back after failures");
+    until([&] { return resubscribed == 4; }, "the link comes back after failures");
     check(joins == std::vector<bool>({false, false, true, false}), "the Wi-Fi is joined afresh after two failures, not at each one");
     // A login turned down is no link: the next try waits.
     Server::change([] { Server::refusals = 1; Server::dead = true; });
     auto logins = [] { std::lock_guard<std::mutex> g(Server::mutex); return Server::logins; };
-    until([&] { return logins() == 3; }, "signs in again");
+    until([&] { return logins() == 5; }, "signs in again");
     std::this_thread::sleep_for(std::chrono::milliseconds(RECONNECTION_RETRY_MS / 2));
-    check(!manager->isConnected() && resubscribed == 2 && logins() == 3, "a refused login is not a link, and is not repeated at once");
-    until([&] { return resubscribed == 3; }, "the next login is tried");
-    check(manager->isConnected() && logins() == 4, "and makes the link");
+    check(!manager->isConnected() && resubscribed == 4 && logins() == 5, "a refused login is not a link, and is not repeated at once");
+    until([&] { return resubscribed == 5; }, "the next login is tried");
+    check(manager->isConnected() && logins() == 6, "and makes the link");
     joins.clear();
     Server::change([] { Server::refusals = 3; Server::dead = true; });
-    until([&] { return resubscribed == 4; }, "signed in after three refusals");
+    until([&] { return resubscribed == 6; }, "signed in after three refusals");
     check(joins == std::vector<bool>({false, false, false, false}), "a refused login came through the Wi-Fi: it is not left for that");
     // No network: no access point is tried, and none is given up for it.
     int looks = 0;
     manager->networkUp = [&] { return ++looks > 2; };
     Server::change([] { Server::unreachable = 1; Server::dead = true; });
-    until([&] { return resubscribed == 5; }, "signed in once there is a network");
+    until([&] { return resubscribed == 7; }, "signed in once there is a network");
     check(looks == 4, "servers are left alone without a network");
     std::puts("PASS link: songs that cannot play are announced, other versions, keys rationed, kept, shared and lost, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
     std::fflush(stdout);

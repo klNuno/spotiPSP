@@ -54,6 +54,12 @@ public:
      */
     void failAllChunks(bool linkLost = false);
 
+    /**
+     * @brief Whether a chunk somebody waits for got nothing for that long,
+     * while the link brought no audio at all.
+     */
+    bool isSilent(uint32_t ms);
+
     void close();
 };
 

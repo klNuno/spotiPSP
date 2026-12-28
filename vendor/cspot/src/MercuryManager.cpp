@@ -51,7 +51,7 @@ bool MercuryManager::timeoutHandler()
     // Signed: the other threads write these dates, and "| 1" puts one up to a
     // millisecond ahead of the clock. Unsigned, that was a wait of 49 days.
     uint32_t asked = this->lastRequestAt, pinged = this->lastPingAt, now = AudioChunk::clockMs();
-    if (asked != 0 && int32_t(now - asked) > AUDIOCHUNK_TIMEOUT_MS)
+    if ((asked != 0 && int32_t(now - asked) > AUDIOCHUNK_TIMEOUT_MS) || this->audioChunkManager->isSilent(AUDIOCHUNK_TIMEOUT_MS))
     {
         CSPOT_LOG(info, "Reconnection required, no mercury response");
         return true;
@@ -63,6 +63,15 @@ bool MercuryManager::timeoutHandler()
         return true;
     }
     return false;
+}
+
+// Before sending: an answer that came first was forgotten, and the link was
+// dropped for its silence. The oldest question counts: each new one used to push
+// the date back, and a dead link lasted 10 s on a PSP-3000 (2026-12-28).
+void MercuryManager::awaitAnswer()
+{
+    uint32_t none = 0;
+    this->lastRequestAt.compare_exchange_strong(none, AudioChunk::clockMs() | 1);
 }
 
 void MercuryManager::unregisterMercuryCallback(uint64_t seqId)
@@ -125,8 +134,7 @@ bool MercuryManager::requestAudioKey(const std::vector<uint8_t> &trackId, const 
     // Bump audio key sequence
     this->audioKeySequence += 1;
 
-    // Used for broken connection detection
-    this->lastRequestAt = AudioChunk::clockMs() | 1;
+    awaitAnswer();
     this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_KEY_REQUEST_COMMAND), buffer);
     return true;
 }
@@ -178,9 +186,6 @@ std::shared_ptr<AudioChunk> MercuryManager::fetchAudioChunk(std::vector<uint8_t>
         return chunk;
     }
 
-    // Used for broken connection detection. Set before sending: an answer that
-    // came first was forgotten, and the link was dropped for its silence.
-    this->lastRequestAt = AudioChunk::clockMs() | 1;
     this->session->shanConn->sendPacket(static_cast<uint8_t>(MercuryType::AUDIO_CHUNK_REQUEST_COMMAND), buffer);
     return chunk;
 }
@@ -492,7 +497,7 @@ uint64_t MercuryManager::execute(MercuryType method, std::string uri, mercuryCal
         method = MercuryType::SEND;
         // Something waits for this answer. Without a date, a song asked for on
         // a silent link kept loading until the ping was two minutes late.
-        this->lastRequestAt = AudioChunk::clockMs() | 1;
+        awaitAnswer();
     }
 
     auto headerBytes = pbEncode(Header_fields, &tempMercuryHeader);

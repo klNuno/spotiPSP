@@ -21,6 +21,8 @@
 // waits of 3 s.
 #define MAX_BARE_TIMEOUTS 5
 #define READ_WAIT_MS 3000
+// With one, it is asked this often: it knows since when an answer is due.
+#define HANDLER_WAIT_MS 1000
 // What a link that takes nothing may hold before it counts as dead: a dozen
 // queues of a hundred songs.
 #define MAX_LEFT (128 * 1024)
@@ -89,7 +91,7 @@ std::vector<uint8_t> PlainConnection::sendPrefixPacket(const std::vector<uint8_t
     return sizeRaw;
 }
 
-// A socket timeout (3 s): true when the caller should give up.
+// A socket timeout: true when the caller should give up.
 static bool timedOut(const timeoutCallback &handler, int &bareTimeouts)
 {
     if (handler)
@@ -122,11 +124,12 @@ void PlainConnection::readExact(uint8_t *dst, size_t size)
         {
             throw std::runtime_error("Reconnection required");
         }
-        int most=hasLeft&&!flush()?50:READ_WAIT_MS;
+        const int silence=timeoutHandler?HANDLER_WAIT_MS:READ_WAIT_MS;
+        int most=hasLeft&&!flush()?50:silence;
         fd_set ready;FD_ZERO(&ready);FD_SET(apSock,&ready);timeval wait{most/1000,most%1000*1000};
         int selected=select(apSock+1,&ready,nullptr,nullptr,&wait);
         if(selected==0){
-            if((waited+=most)<READ_WAIT_MS)continue;
+            if((waited+=most)<silence)continue;
             waited=0;if(timedOut(timeoutHandler,bareTimeouts))throw std::runtime_error("Read timeout");
             continue;
         }

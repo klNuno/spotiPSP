@@ -94,7 +94,8 @@ private:
   std::unique_ptr<WrappedSemaphore> queueSemaphore;
   // AudioChunk::clockMs(): a ping changes the synced clock, and with it every
   // date taken before.
-  std::atomic<uint32_t> lastRequestAt{0};   // 0: nothing is awaited
+  // The oldest key or GET without an answer, 0 for none. Audio chunks have their own dates.
+  std::atomic<uint32_t> lastRequestAt{0};
   std::atomic<uint32_t> lastPingAt;
   uint64_t sequenceId;
   uint32_t audioKeySequence;
@@ -116,6 +117,7 @@ private:
   std::recursive_mutex callbackMutex;
 
   void runTask();
+  void awaitAnswer();
 public:
   MercuryManager(std::unique_ptr<Session> session);
   ~MercuryManager();

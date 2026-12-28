@@ -161,7 +161,7 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
         {
             // Unreadable stream: end it like a finished track so the queue moves
             // on, instead of looping on ov_read errors forever.
-            CSPOT_LOG(error, "Could not open the stream (%d)", r);
+            if (!byteStream->isAborted()) CSPOT_LOG(error, "Could not open the stream (%d)", r);
             eof = true;
         }
         else
