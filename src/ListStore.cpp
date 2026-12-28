@@ -19,6 +19,16 @@ FILE *create(const char *path){
     FILE *f=fopen(path,"wb");if(f)return f;
     mkdir("lists",0777);return fopen(path,"wb");
 }
+// Beside the one before, which a full card must not take away. In one write: a
+// head of its own costs the memory stick a whole sector more.
+bool keep(const std::string &file,const std::string &all){
+    constexpr const char *Fresh="lists/new.tmp";
+    FILE *f=create(Fresh);if(!f)return false;
+    bool ok=fwrite(all.data(),1,all.size(),f)==all.size();ok=fclose(f)==0&&ok;
+    if(ok){remove(file.c_str());ok=rename(Fresh,file.c_str())==0;}      // the console's rename replaces nothing
+    if(!ok)remove(Fresh);
+    return ok;
+}
 bool readHead(FILE *f,ListHead &h){
     return fread(&h,1,sizeof(h),f)==sizeof(h)&&h.magic==ListMagic&&h.count<=Rows::Most&&h.by<uint8_t(TrackSort::Count);
 }
@@ -50,17 +60,13 @@ bool ListStore::read(const std::string &file,std::vector<Song> &songs,TrackOrder
     fclose(f);if(!ok){songs.clear();return false;}
     order={TrackSort(h.by),h.reversed!=0};return true;
 }
-// In one write: a head of its own costs the memory stick a whole sector more.
 bool ListStore::write(const std::string &file,const std::vector<Song> &songs,TrackOrder order){
     if(file.empty())return false;
     std::lock_guard<std::mutex> g(lists);
     ListHead h{ListMagic,uint32_t(std::min(songs.size(),Rows::Most)),uint8_t(order.by),order.reversed,{}};
     std::string all(sizeof(h)+h.count*sizeof(Song),'\0');
     memcpy(&all[0],&h,sizeof(h));if(h.count)memcpy(&all[sizeof(h)],songs.data(),h.count*sizeof(Song));
-    FILE *f=create(file.c_str());if(!f)return false;
-    bool ok=fwrite(all.data(),1,all.size(),f)==all.size();ok=fclose(f)==0&&ok;
-    if(!ok)remove(file.c_str());                 // a full card: half a list would be believed
-    return ok;
+    return keep(file,all);
 }
 void ListStore::setOrder(const std::string &file,TrackOrder order){
     if(file.empty())return;
@@ -88,8 +94,7 @@ void ListStore::writeLibrary(const std::string &user,const std::vector<CatalogIt
     std::string all(8,'\0');
     for(auto &r:rows){put(all,r.uri);put(all,r.name);put(all,r.subtitle);put(all,r.imageUrl);put(all,r.largeUrl);put(all,std::to_string(r.size));}
     uint32_t head[2]={LibraryMagic,uint32_t(all.size())};memcpy(&all[0],head,sizeof(head));
-    // The size in the head tells a file cut short.
-    if(FILE *f=create(hashed(which,user).c_str())){fwrite(all.data(),1,all.size(),f);fclose(f);}
+    std::lock_guard<std::mutex> g(lists);keep(hashed(which,user),all);
 }
 void ListStore::findTitles(std::vector<SongId> wanted,const std::function<void(std::string)> &found){
     FILE *f=fopen(TitlePath,"rb");if(!f){titleEnd=0;return;}

@@ -82,6 +82,10 @@ int main(){
     assert(!ListStore::read(file,back,o));assert(ListStore::write(file,list,{}));
     ListStore::setOrder(file,{TrackSort::Artist,true});
     assert(ListStore::read(file,back,o)&&back==list&&(o==TrackOrder{TrackSort::Artist,true}));
+    // No room left on the card: the list kept before is still there.
+    auto fewer=list;fewer.pop_back();assert(symlink("/dev/full","lists/new.tmp")==0);
+    assert(!ListStore::write(file,fewer,{}));assert(ListStore::read(file,back,o)&&back==list);
+    assert(access("lists/new.tmp",F_OK)!=0&&ListStore::write(file,fewer,{})&&ListStore::read(file,back,o)&&back==fewer);
     assert(truncate(file.c_str(),40)==0);assert(!ListStore::read(file,back,o)&&back.empty());
 
     std::vector<CatalogItem> library(2),again;library[0].uri=LIKED_SONGS_URI;library[0].name="Liked Songs";library[1].uri="spotify:playlist:a";library[1].name="\u00c9t\u00e9";library[1].size=3764;library[1].largeUrl="large";
