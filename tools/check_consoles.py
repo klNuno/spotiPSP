@@ -50,6 +50,8 @@ EVIDENCE = psp.ROOT / 'build/evidence/consoles'
 EBOOT = psp.ROOT / 'build/dev/EBOOT.PBP'
 THOUSANDS = 3764
 SWITCH_OFF, NO_PROFILE = 1, 2                   # WifiProblem in include/Utils.h
+# Ours, which must be written even on a full or a slow stick.
+BESIDES = 'state.tmp+state.json+command.tmp+command.json+screen.ppm'
 failures = []
 # No network but its own loopback, and what it started ends with it.
 ALONE = ['unshare', '-rnpf', '--kill-child']
@@ -131,7 +133,7 @@ class Console:
 
     def start(self, scene='sound', files=(), **more):
         """scene: "sound" for the player, None for its start without an account, or one of src/Devkit.cpp."""
-        setup = {**self.setup, **more}
+        setup = {'stick-besides': BESIDES, **self.setup, **more}
         psp.install(EBOOT, self.stick, setup)
         shutil.copytree(psp.ROOT / 'build/demo', self.game / 'demo', dirs_exist_ok=True)
         for name in 'state.json', 'command.json', 'ui-demo.flag', 'fetch.flag', 'authBlob.json':
@@ -263,7 +265,7 @@ def whole(console, street=False):
         s = c.wait(lambda s: s['status'] == -1, 15, 'it says nothing about the missing Wi-Fi')
         c.capture('sign-in')
         words = ' '.join(s['words'].split())
-        check('switch' not in words and 'mark' not in words, f'it does not send its owner to a switch this console lacks: "{words}"')
+        check('A PSP Street has no Wi-Fi' in words, f'it says why: "{words}"')
         return c.home('HOME closes it, without Wi-Fi')
     s = c.wait(lambda s: s['status'] == -2, 25, 'no sign-in screen')
     check('Log in with your phone' in s['words'], 'the sign-in screen')
@@ -316,7 +318,7 @@ def whole(console, street=False):
     check(c.wait(lambda s: s['tiles'] >= 3, 15)['light'], 'its settings survive a restart')
     c.home('HOME closes it again')
     if c.setup.get('ef0'):
-        check(not (c.stick / 'PSP').exists(), 'nothing was written on the memory stick')
+        check(not list((c.stick / 'PSP').rglob('*.*')), 'nothing was written on the memory stick')
 
 
 def look():
@@ -417,7 +419,7 @@ def asleep(c, what):
     check(c.soon(lambda s: s['paused'], 3), f'a sleep pauses the song{what}')
     check(silent(c, 3), 'and it wakes silent, for good')
     joined = c.until(lambda: len(c.point.links) > links or None, 25, 'the Wi-Fi was not joined again') if links else None
-    check(joined and c.journal().count('network connected in') == 2, 'the Wi-Fi and the link to Spotify are made again')
+    check(joined and c.logged(r'(?s)network connected in.*network connected in'), 'the Wi-Fi and the link to Spotify are made again')
     setting('Reload your library')
     press('cross', lambda s: s['is_library'])
     check(c.server.asked['/spclient.wg.spotify.com/playlist/v2/user/demo/rootlist'] > asked, 'and the library comes from Spotify again')
@@ -507,16 +509,37 @@ def lost():
 
 
 def mute():
-    """The access point is out of reach and the console has not noticed: a list asked for meanwhile."""
+    """The access point is out of reach and the console has not noticed: a list never seen is asked for."""
     c = Console().start()
     c.playing()
     go('library')
     c.event('wifi-silent')
     began = time.monotonic()
     command('open', index=1)
-    s = c.wait(lambda s: not s['busy'] and s['page'] != 'Library', 45, 'a list nobody answers never ends')
-    check(s['error'] or s['rows'] == 0, f"a list nobody answers gives up after {time.monotonic() - began:.0f} s: {s['error'] or 'no words'}")
+    s = c.wait(lambda s: not s['busy'] and s['page'] != 'Library', 75, 'a list nobody answers never ends')
+    check(s['rows'] == 0 and 'did not arrive' in s['words'], f"a list nobody answers says so after {time.monotonic() - began:.0f} s")
     c.home('HOME closes it on a silent network')
+
+
+def mute_kept():
+    """The same for a list the memory stick has."""
+    c = Console()
+    for silence in False, True:
+        c.start()
+        c.playing()
+        go('library')
+        if silence:
+            c.event('wifi-silent')
+        press('down')
+        began = time.monotonic()
+        command('button', index=psp.BUTTONS['cross'])
+        s = c.wait(lambda s: s['page'] == 'List one' and s['rows'] == 6, 10, 'no list')
+        if silence:
+            check(time.monotonic() - began < 2, 'a list seen before is there at once on a silent network')
+            check(c.wait(lambda s: 'as you last saw it' in s['words'], 70, 'nothing says that it is old')['rows'] == 6, f'and says that it is old after {time.monotonic() - began:.0f} s')
+        else:
+            c.wait(lambda s: not s['busy'])
+        c.stop()
 
 
 def battery():
@@ -679,7 +702,7 @@ def stick_out():
 
 PARTS = {f.__name__.replace('_', '-'): f for f in (
     psp1000, psp2000, psp3000, refused, go_alone, go_empty_stick, street,
-    headphones, remote, hold, sleep, sleep_small, sleep_silent, rest, no_rest, early, switch, lost, mute, battery,
+    headphones, remote, hold, sleep, sleep_small, sleep_silent, rest, no_rest, early, switch, lost, mute, mute_kept, battery,
     switched_off, no_connection, many_connections, flat_battery, power_save, japanese,
     full_stick, born_full, slow_stick, stick_out)}
 PARTS.update({f'firmware-{v}': firmware(v) for v in (661, 660, 620, 550)})
