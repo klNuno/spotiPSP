@@ -465,7 +465,7 @@ def keys():
         asked = len(c.ap.keys)
         c.ap.refuse.append(1)
         c.do('play', 2)
-        c.error('Spotify refuses to play on this account. It needs Premium.')
+        c.error('No songs for this account: it is not Premium, or too new for this player.')
         time.sleep(1)
         check(len(c.ap.keys) == asked + 1, 'a refusal for good (1) is not asked again')
         c.ap.key_delay = 4
@@ -487,13 +487,15 @@ def rests():
         c.ap.refuse.append(2)
         began = time.monotonic()
         c.do('play', 0)
-        c.error('Too many songs in a row for Spotify. This one starts in a moment.')
+        c.error('Too many songs in a row. This one starts in a moment.')
         c.hears(1000, 'a key refused for a while (2)', 14, at=0)
         s = c.do('row', 0)
         check(9 < time.monotonic() - began < 14 and not s['playback_error'], f'heard after {time.monotonic() - began:.0f} s, the message is gone')
+        # Not the next one, whose key comes in advance.
+        c.until(lambda s: 1001 in dict(c.ap.keys), 10)
         c.ap.refuse.extend([2] * 4)
         asked, began = len(c.ap.keys), time.monotonic()
-        c.do('play', 1)
+        c.do('play', 3)
         c.error('Audio key refused (2). Press Start to retry.', 70)
         check(len(c.ap.keys) == asked + 4 and 55 < time.monotonic() - began < 66, f'given up after 4 requests in {time.monotonic() - began:.0f} s')
 
