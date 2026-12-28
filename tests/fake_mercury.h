@@ -20,6 +20,9 @@ public:
     int64_t loseStart = -1;
     bool loseForever = false;
     std::atomic<int> lost{0};
+    std::atomic<int64_t> refuseFrom{INT64_MAX};   // the server says no, at once, from there on
+    std::atomic<int> refused{0};
+    int refuseCount = INT32_MAX;   // then it says yes
     std::atomic<bool> connected{true};
     bool isConnected() { return connected; }
     int mostAhead = 0;
@@ -46,6 +49,7 @@ public:
         asked.push_back(chunk);
         counts[start * 4]++;
         if (int64_t(start) * 4 == loseStart) { if (!loseForever) loseStart = -1; lost++; return chunk; }
+        if (int64_t(start) * 4 >= refuseFrom && refused < refuseCount) { refused++; chunk->isFailed = true; return chunk; }
         if (size_t(start) * 4 >= encrypted.size()) return chunk;   // the server does not answer either
         auto begin = std::max(linkFree, std::chrono::steady_clock::now());
         size_t stop = std::min(size_t(end) * 4, encrypted.size());

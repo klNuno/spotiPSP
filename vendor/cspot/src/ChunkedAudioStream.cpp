@@ -1,6 +1,7 @@
 #include "ChunkedAudioStream.h"
 #include "Logger.h"
 #include "BellUtils.h"
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #ifdef __PSP__
@@ -34,7 +35,8 @@ static size_t vorbisReadCb(void *ptr, size_t size, size_t nmemb, ChunkedAudioStr
     while (readSize < nmemb * size && self->byteStream->position() < self->byteStream->size()) {
         size_t n = self->byteStream->read((uint8_t *) ptr + readSize, (size * nmemb) - readSize);
         if (n == 0) {
-            break;  // chunk lost for good: a short read, not a busy loop
+            errno = EIO;   // lost for good or skipped: the decoder would take a short read for the end of the file
+            break;
         }
         readSize += n;
     }
@@ -174,7 +176,15 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
             if (position >= 0)
             {
                 byteStream->setEnableLoadAhead(false);
-                ov_time_seek(&vorbisFile, position);
+                // Once more after a failure: the link may be back. The decoder
+                // cannot play from where a jump that failed leaves it, and past
+                // its end the song is over.
+                if (ov_time_seek(&vorbisFile, position) && !byteStream->isAborted() && ov_time_seek(&vorbisFile, position))
+                {
+                    CSPOT_LOG(error, "Could not jump to %d ms", int(position));
+                    eof = seekTo < 0;
+                    continue;
+                }
             }
             byteStream->setEnableLoadAhead(true);
             if (!isPaused)
@@ -196,6 +206,11 @@ void ChunkedAudioStream::startPlaybackLoop(uint8_t *pcmOut, size_t pcmOut_len)
                 {
                     CSPOT_LOG(info, "EOL");
                     // and done :)
+                    eof = true;
+                }
+                else if (ret == OV_EREAD)
+                {
+                    CSPOT_LOG(error, "The stream lost a part of the file");
                     eof = true;
                 }
                 else if (ret < 0)

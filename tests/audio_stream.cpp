@@ -155,5 +155,40 @@ int main(int, char **argv) {
         stream.startPlaybackLoop(pcm.data(), pcm.size());
         check(heard.bytes == 0 && heard.finished == 0, "a track skipped before it starts stays silent");
     }
+    // A range the server refuses, met by the reader or by a jump: the song ends
+    // there, once, and is not asked for again every 1024 bytes back to its start.
+    std::vector<uint8_t> longer = song;
+    longer.resize(song.size() + 20 * AUDIO_CHUNK_SIZE);   // no sound there, only the way back from it
+    for (bool jump : {false, true}) {
+        auto manager = std::make_shared<MercuryManager>(jump ? longer : song, key);
+        manager->refuseFrom = AUDIO_CHUNK_SIZE;
+        ChunkedAudioStream stream(id, key, jump ? 60000 : 8000, manager, jump ? 50000 : 0, false);
+        Heard heard; listen(stream, heard);
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        std::printf("refused %d times\n", manager->refused.load());
+        check(!jump || manager->refused <= 12, "a refused range is not asked for without end");
+        check(heard.finished == 1, "the song ends there, once");
+        check(!jump || !heard.bytes, "a jump that failed does not play from elsewhere");
+    }
+    // The jump fails, the link comes back: it is made all the same.
+    {
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        manager->refuseFrom = AUDIO_CHUNK_SIZE;
+        manager->refuseCount = 5;
+        ChunkedAudioStream stream(id, key, 8000, manager, 6000, false);
+        Heard heard; listen(stream, heard);
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        check(heard.bytes == 2 * 44100 * 4 && heard.finished == 1, "a jump cut by the network is made once it is back");
+    }
+    // To the end or past it, after a jump that failed too: the song is over, not started again.
+    for (int refusals : {0, 5}) for (uint32_t to : {8000, 9000}) {
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        if (refusals) manager->refuseFrom = AUDIO_CHUNK_SIZE;
+        manager->refuseCount = refusals;
+        ChunkedAudioStream stream(id, key, 8000, manager, to, false);
+        Heard heard; listen(stream, heard);
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        check(heard.bytes < 44100 * 4 / 10 && heard.finished == 1, "a jump to the end ends the song");
+    }
     std::puts("PASS audio stream: start without the end of the file, lost header, link down, exact samples, jump while opening and playing, skip during a stall, skip before the start");
 }

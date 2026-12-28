@@ -78,5 +78,15 @@ int main() {
     play(AUDIO_CHUNK_SIZE + 1024);
     play(1024);
     check(slow->requests(0) == 3, "nor the start of the next song");
+    // A jump still under way when the song is skipped steps back through it.
+    {
+        auto left = std::make_shared<MercuryManager>(MercuryManager::noise(10 * AUDIO_CHUNK_SIZE), key);
+        ChunkedByteStream skipped(left);
+        skipped.setFileInfo(id, key);
+        skipped.fetchFileInformation(false);
+        skipped.abort();
+        for (int at = 9; at > 0; at--) skipped.seek(at * AUDIO_CHUNK_SIZE);
+        for (int at = 9; at > 0; at--) check(!left->requests(at * AUDIO_CHUNK_SIZE), "a skipped song asks for nothing more");
+    }
     std::puts("PASS read-ahead: early requests, lost chunk, seek near the start, slow link");
 }

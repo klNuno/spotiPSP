@@ -230,7 +230,7 @@ void ChunkedByteStream::seek(size_t nbytes) {
     // Upstream asked for the 128 KB before the target. Near the start of a file
     // that offset wrapped below zero, no answer came and the seek hung for 8 s.
     // The reader asks for an earlier chunk itself when it steps back.
-    if (this->pos < fileSize && getChunkForPosition(this->pos) == nullptr)
+    if (!aborted && this->pos < fileSize && getChunkForPosition(this->pos) == nullptr)
         requestChunk(this->pos / AUDIO_CHUNK_SIZE);
 }
 
