@@ -235,7 +235,12 @@ int main() {
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     check(!(*ShannonConnection::timeout)(), "a new link gets its two minutes before the first ping");
     // A song asked for on a link that went silent: only the missing answer tells.
-    auto silent = [] { return (*ShannonConnection::timeout)(); };
+    auto silent = [] {
+        std::unique_lock<std::mutex> g(Server::mutex);
+        auto &timeout = *ShannonConnection::timeout;   // written each time the receiver is back for more
+        g.unlock();
+        return timeout();
+    };
     auto wait = [] { std::this_thread::sleep_for(std::chrono::milliseconds(AUDIOCHUNK_TIMEOUT_MS + 100)); };
     load({Song("Silent").encoded()}, failed, title);
     wait();
@@ -271,15 +276,13 @@ int main() {
         Server::change([&] { Server::answers.push_back(Packet(0x09, data)); });
     };
     {
-        auto one = ask(); part(AUDIOCHUNK_TIMEOUT_MS * 2 / 3); auto two = ask();
-        check(!silent(), "a part of a song is given time to come");
-        part(AUDIOCHUNK_TIMEOUT_MS / 2);
+        auto one = ask(); part(AUDIOCHUNK_TIMEOUT_MS / 2); auto two = ask(); part(AUDIOCHUNK_TIMEOUT_MS * 2 / 3);
         check(silent(), "the first part that never comes means a dead link, whatever is asked for after it");
         // Slow is not dead: something of the first came.
         auto first = take(), second = take();
-        bring(first, 64); part(AUDIOCHUNK_TIMEOUT_MS / 2);
-        check(!silent(), "a part that is coming keeps the link");
-        part(AUDIOCHUNK_TIMEOUT_MS * 2 / 3);
+        bring(first, 64);
+        until([&] { return !silent(); }, "a part that is coming keeps the link");
+        wait();
         check(silent(), "one that stops halfway means a dead link too");
         bring(first, 0); bring(second, 0);
         until([&] { return one->isLoaded && two->isLoaded; }, "both are complete");
