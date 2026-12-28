@@ -6,6 +6,7 @@
 #include "Devkit.h"
 #include "HardwareTest.h"
 #include "SystemFont.h"
+#include "Theme.h"
 #include "Ui.h"
 #include "Utils.h"
 #include "Config.h"
@@ -14,7 +15,9 @@
 #include <pspdisplay.h>
 #include <psppower.h>
 #include <psprtc.h>
+#include <psphprm.h>
 #include <psputility.h>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -22,14 +25,35 @@
 namespace __gnu_cxx { void __verbose_terminate_handler() { std::abort(); } }
 PSP_MODULE_INFO("spotiPSP",0,1,0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
-PSP_HEAP_SIZE_KB(32*1024);
+// All the memory but 8 MB, which the stacks, the Wi-Fi and the keyboard share. A
+// PSP-1000 has 24 MB in all: a heap of 32 there was none at all.
+PSP_HEAP_SIZE_KB(-1);
+PSP_HEAP_THRESHOLD_SIZE_KB(8*1024);
 PSP_MAIN_THREAD_STACK_SIZE_KB(256);
 static Runtime runtime;
 static Browser browser(runtime);
 static Art art(runtime);
 static Ui ui(runtime,browser,art);
+static std::atomic<bool> asleep{false};
 static int exitCallback(int,int,void*){logLine("exit requested");logFlush();sceKernelExitGame();return 0;}
-static void *exitThread(void*){int cb=sceKernelCreateCallback("Exit",exitCallback,nullptr);sceKernelRegisterExitCallback(cb);sceKernelSleepThreadCB();return nullptr;}
+static int powerCallback(int,int event,void*){if(event&(PSP_POWER_CB_POWER_SWITCH|PSP_POWER_CB_SUSPENDING))asleep=true;return 0;}
+static void *systemThread(void*){
+    sceKernelRegisterExitCallback(sceKernelCreateCallback("Exit",exitCallback,nullptr));
+    scePowerRegisterCallback(-1,sceKernelCreateCallback("Power",powerCallback,nullptr));
+    sceKernelSleepThreadCB();return nullptr;
+}
+// As the console's own player: put to sleep, or its headphones pulled out, it
+// waits for someone to press Play. It must not wake up singing in a pocket.
+static void pauseAlone(){
+    static uint64_t looked=0;static int plugged=0,out=0;
+    bool stop=asleep.exchange(false);uint64_t now=nowMicros();
+    if(now-looked>100000){
+        looked=now;
+        if(sceHprmIsHeadphoneExist()>0){plugged=1;out=0;}
+        else if(plugged&&++out==3){plugged=0;stop=true;}        // the plug bounces
+    }
+    if(stop&&runtime.audio&&!runtime.model.isPaused())runtime.command([](SpircController &p){p.setPause(true);});
+}
 
 static std::string keyboard(){
     unsigned short desc[]={'S','e','a','r','c','h',0},input[128]={0},output[128]={0};
@@ -72,11 +96,17 @@ static Ui::Pad readPad(){
 static void hardwareTest(){HardwareTest::run();takePresses();}
 
 int main(){
-    start_pthread(exitThread,nullptr,32*1024);
+    // A console starts its threads with traps on a float divided by zero or out
+    // of bounds, which end the program. No drawing is worth that.
+    unsigned fpu;asm volatile("cfc1 %0,$31":"=r"(fpu));asm volatile("ctc1 %0,$31"::"r"(fpu&~0xf80u));
+    start_pthread(systemThread,nullptr,32*1024);
     remove("spotipsp.previous.log");rename("spotipsp.log","spotipsp.previous.log");
     scePowerSetClockFrequency(333,333,166);
     sceCtrlSetSamplingCycle(0);sceCtrlSetSamplingMode(PSP_CTRL_MODE_ANALOG);
     u64 clock=0;sceRtcGetCurrentTick(&clock);srand(unsigned(clock));   // for shuffle
+    // A PSP-1000 has 24 MB: less sound ahead, fewer titles.
+    void *large=malloc(20<<20);free(large);playerMemory(!large);if(!large)browser.titles.limit=1024*1024;
+    browser.loadSettings();Theme::setDay(browser.light);
     Draw::init();art.init();
     ui.keyboard=[]{auto words=keyboard();takePresses();return words;};ui.hardwareTest=hardwareTest;
     // Started with R held: no account, no Wi-Fi.
@@ -88,14 +118,16 @@ int main(){
     Devkit::fetch();opened=Devkit::demo(runtime,browser,ui);
 #endif
     if(!opened)runtime.start();
-    unsigned seen=0;int lastStatus=-999;uint64_t before=nowMicros(),built=0,reported=0;
+    unsigned seen=0;int lastStatus=-999;uint64_t start=nowMicros(),before=start,built=0,reported=0;
     for(;;){
         uint64_t now=nowMicros();float dt=std::min(.05f,float(now-before)/1e6f);before=now;
         bool changed=runtime.net.drainResults();
         int status=runtime.status;
         if(status!=lastStatus){lastStatus=status;changed=true;}
         if(status==3&&!opened){opened=true;ui.show(Ui::Home);changed=true;}
-        browser.continueSort();
+        // A newer release is looked for once, long after the start.
+        if(status==3&&now-start>60000000&&art.idle()&&!browser.busy)ui.update.askQuietly();
+        browser.loadTitles(art.idle());
         changed|=runtime.followSound();
         if(runtime.queueEnded.exchange(false)){browser.continueQueue();changed=true;}
         changed|=ui.step(readPad(),dt);
@@ -117,7 +149,7 @@ int main(){
             auto decode=takeDecodeStats();unsigned decodePct=decode.bytes?unsigned(uint64_t(decode.micros)*1764/100/decode.bytes):0;
             reported=now;logLine("audio stats buffered=%u blocks=%u gaps=%u rebufferings=%u paused=%d decode_pct=%u decoded_kb=%u bitrate=%d %s threads%s",unsigned(runtime.audio->buffered()),runtime.audio->blocks.load(),runtime.audio->underruns.load(),runtime.audio->rebufferings.load(),runtime.model.isPaused(),decodePct,unsigned(decode.bytes/1024),runtime.bitrate.load(),wifiReport().c_str(),threadReport().c_str());
         }
-        logWifi();
+        logWifi();pauseAlone();
 #ifdef SPOTIPSP_DEVKIT
         Devkit::step(runtime,browser,ui,art);
 #endif

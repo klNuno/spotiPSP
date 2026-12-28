@@ -76,6 +76,8 @@ class API {
     // pathfinder GraphQL, JSON. kind: 0 tracks, 1 artists, 2 albums,
     // 3 playlists (SearchKind).
     ApiResult search(int kind, const std::string &query, int offset, int limit);
+    // The words of a song, JSON. 404 when Spotify has none.
+    ApiResult get_lyrics(const std::string &trackId);
     ApiResult artist_overview(const std::string &uri);
     // section: 1 albums, 2 singles, 3 compilations, 4 appears on (ArtistSection).
     ApiResult artist_releases(const std::string &uri, int section, int offset, int limit);

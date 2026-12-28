@@ -4,7 +4,9 @@
 #include "Browser.h"
 #include "Draw.h"
 #include "HardwareTest.h"
+#include "ListStore.h"
 #include "Runtime.h"
+#include "Theme.h"
 #include "Ui.h"
 #include "Utils.h"
 #include "Config.h"
@@ -47,7 +49,9 @@ void command(Runtime &runtime,Browser &browser,Ui &ui){
     else if(action=="chunkdrop")spotipsp_test_drop_chunk(index);
     else if(action=="library")ui.show(Ui::Library);
     else if(action=="open"){browser.selected=index;browser.activate();}
-    else if(action=="row"){browser.selected=std::max(0,std::min(index,int(browser.rows.size())-1));browser.metadata(browser.selected);}
+    else if(action=="row"){browser.selected=std::max(0,std::min(index,int(browser.rows.size())-1));browser.chosen=true;}
+    else if(action=="clear")browser.titles.clear();
+    else if(action=="seek"){runtime.model.setPosition(index);}
     else if(action=="play")browser.play(index);
     else if(action=="uri")runtime.play({value},"",false,false);
     else if(action=="localpause")runtime.command([](SpircController &p){p.setPause(true);});
@@ -60,6 +64,7 @@ void command(Runtime &runtime,Browser &browser,Ui &ui){
         s.playing=true;s.durationMs=180000;s.receivedAtUs=nowMicros();runtime.connect.inject(s);
     }
     else if(action=="fakeoff")runtime.connect.release();
+    else if(action=="error")runtime.model.setError(value);
     else if(action=="trouble")runtime.trouble=index;
     else if(action=="song")runtime.model.setTrack("Song of "+value,"","",value,200000,"spotify:track:"+value);   // value: its cover
     else runtime.transport(action,index);
@@ -81,16 +86,19 @@ void state(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
     num("free",sceKernelTotalFreeMemSize());num("bitrate",runtime.bitrate);
     auto memory=mallinfo();num("heap_used",memory.uordblks);num("heap_free",memory.fordblks);
     str("title",s.name);str("uri",s.uri);num("position_ms",s.positionMs);yes("paused",s.paused);yes("loading",s.loading);str("playback_error",s.error);
-    str("page",browser.title);yes("busy",browser.busy||browser.metadataBusy||browser.sorting);str("error",browser.error);
-    yes("list_busy",browser.busy);yes("metadata_busy",browser.metadataBusy);
+    str("page",browser.title);yes("busy",browser.busy||browser.titlesBusy||browser.sorting());str("error",browser.error);
+    yes("list_busy",browser.busy);yes("titles_busy",browser.titlesBusy);
     yes("is_library",browser.isLibrary);num("library_sort",int(browser.librarySort));
-    num("track_sort",int(browser.trackSort));yes("sorting",browser.sorting);num("sort_ready",browser.sortReady);
-    num("section",ui.section());num("tile",ui.tileIndex());yes("menu_open",ui.menuOpen());yes("button",ui.onButton());yes("player_open",ui.playerOpen());yes("shuffle",browser.shuffled);num("repeat",browser.repeat);num("queue_size",browser.playingQueue.size());
-    num("browse_cache_bytes",browser.cache.bytes());num("selected",browser.selected);num("rows",browser.rows.size());
+    num("track_sort",int(browser.orderShown()));yes("reversed",browser.order.reversed);yes("sorting",browser.sorting());num("titled",browser.titled);
+    num("section",ui.section());num("tile",ui.tileIndex());num("tiles",ui.tileCount());yes("menu_open",ui.menuOpen());num("menu",ui.menuIndex());yes("light",browser.light);
+    num("choice",ui.choiceIndex());auto offered=cJSON_AddArrayToObject(root,"choices");for(auto &name:ui.choiceNames())cJSON_AddItemToArray(offered,cJSON_CreateString(name.c_str()));
+    yes("lyrics_open",ui.lyricsOpen());num("lyrics_state",ui.lyrics.state());num("lyrics_line",ui.lyrics.line());num("lyrics_count",ui.lyrics.count());num("lyrics_chosen",ui.lyrics.chosen());
+    yes("button",ui.onButton());yes("player_open",ui.playerOpen());yes("shuffle",browser.shuffled);num("repeat",browser.repeat);num("queue_size",browser.playingQueue.size());num("queue_at",browser.playingIndex());
+    num("titles_bytes",browser.titles.bytes());num("selected",browser.selected);num("rows",browser.rows.size());
     if(browser.selected>=0&&browser.selected<int(browser.rows.size())){str("selected_uri",browser.rows[browser.selected].uri);num("selected_source",browser.rows[browser.selected].sourceIndex);}
     auto list=cJSON_AddArrayToObject(root,"items");
     for(int i=0;i<std::min(50,int(browser.rows.size()));i++){
-        auto row=cJSON_CreateObject();auto &r=browser.rows[i];
+        auto row=cJSON_CreateObject();auto &r=browser.rows[i];if(browser.rows.songs())cJSON_AddNumberToObject(row,"added",browser.rows.song(i).added);
         cJSON_AddStringToObject(row,"name",r.name.c_str());cJSON_AddStringToObject(row,"artist",r.subtitle.c_str());cJSON_AddStringToObject(row,"uri",r.uri.c_str());
         cJSON_AddNumberToObject(row,"source_index",r.sourceIndex);cJSON_AddBoolToObject(row,"unavailable",r.metadataUnavailable);cJSON_AddItemToArray(list,row);
     }
@@ -98,7 +106,8 @@ void state(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
         num("pcm_bytes",a->bytes);num("blocks",a->blocks);num("underruns",a->underruns);num("nonzero_blocks",a->nonzeroBlocks);
         num("buffered_bytes",a->buffered());num("rebufferings",a->rebufferings);yes("buffering",a->buffering);
     }
-    yes("cover",art.shown().picture);yes("page_cover",art.page().picture);cJSON_AddItemToObject(root,"connect",cJSON_Parse(runtime.connect.debugJson().c_str()));
+    auto queue=cJSON_AddArrayToObject(root,"queue");for(size_t i=0;i<std::min<size_t>(20,browser.playingQueue.size());i++)cJSON_AddItemToArray(queue,cJSON_CreateString(songUri(browser.playingQueue[i]).c_str()));
+    num("covers_placed",art.placed);yes("cover",art.shown().picture);yes("page_cover",art.page().picture);cJSON_AddItemToObject(root,"connect",cJSON_Parse(runtime.connect.debugJson().c_str()));
     char *text=cJSON_PrintUnformatted(root);
     if(FILE *f=fopen("state.tmp","wb")){fwrite(text,1,strlen(text),f);fclose(f);remove("state.json");rename("state.tmp","state.json");}
     free(text);cJSON_Delete(root);
@@ -179,42 +188,69 @@ bool Devkit::demo(Runtime &runtime,Browser &browser,Ui &ui){
     char scene[32]={0};fread(scene,1,sizeof(scene)-1,flag);fclose(flag);
     std::string what=scene;runtime.status=3;runtime.credentialsSaved=true;
     if(what.compare(0,6,"status")==0){runtime.showPairing();runtime.status=atoi(scene+6);return true;}
-    auto root=readJson("demo/demo.json");if(!root)return false;
-    std::vector<CatalogItem> songs;std::vector<std::string> all;cJSON *j;uint64_t now=nowMicros();
-    cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"songs")){
-        auto uri="spotify:track:demo"+std::to_string(songs.size());auto r=itemOf(j,uri);
-        TrackMeta m;m.name=r.name;m.artist=r.subtitle;m.album=js(j,"album");m.coverUrl=r.imageUrl;m.durationMs=r.durationMs;m.albumLink.name=m.album;
-        browser.cache.rememberMetadata(uri,m,now);songs.push_back(r);all.push_back(uri);
+    // Nothing is known but an account: all comes from the server of server.flag.
+    if(what=="server"){
+        init_network();runtime.api.set_user("demo");runtime.api.set_token("demo",3600);runtime.net.start();ui.show(Ui::Home);return true;
     }
+    auto root=readJson("demo/demo.json");if(!root)return false;
+    std::vector<CatalogItem> songs;std::vector<Song> all;std::string known;cJSON *j;uint64_t now=nowMicros();
+    cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"songs")){
+        // Added one a day, not in the order of the list.
+        char uri[40];int n=int(songs.size());snprintf(uri,sizeof(uri),"spotify:track:000000000000000000d%03d",n);auto r=itemOf(j,uri);
+        Song s;songId(uri,s.id);s.added=1767225600u+86400u*(n*7%20)*9;
+        TrackMeta m;m.name=r.name;m.artist=r.subtitle;m.album=js(j,"album");m.coverUrl=r.imageUrl;m.durationMs=r.durationMs;m.albumLink.name=m.album;
+        appendTitle(known,s.id,m);songs.push_back(r);all.push_back(s);
+    }
+    browser.titles.add(known.data(),known.size());
+    auto remember=[&](const std::string &uri,std::vector<Song> ids){
+        // Its order is on the memory stick, as for a list Spotify sent.
+        std::vector<Song> old;TrackOrder order;auto file=ListStore::fileOf(uri,runtime.api.user());
+        if(!ListStore::read(file,old,order)&&!file.empty())ListStore::write(file,ids,{});
+        browser.context=uri;browser.order=order;browser.remember(uri,std::move(ids));browser.context.clear();browser.order={};
+    };
     cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"playlists")){
-        int n=int(browser.libraryRows.size());auto uri=n?"spotify:playlist:demo"+std::to_string(n):std::string("spotify:collection:tracks");
+        int n=int(browser.libraryRows.size());char id[40];snprintf(id,sizeof(id),"spotify:playlist:000000000000000000p%03d",n);auto uri=n?std::string(id):std::string("spotify:collection:tracks");
         auto r=itemOf(j,uri);r.kind=CatalogItem::PLAYLIST;
-        std::vector<std::string> ids;int from=number(j,"from"),size=number(j,"size");
+        std::vector<Song> ids;int from=number(j,"from"),size=number(j,"size");
         for(int i=0;i<size;i++)ids.push_back(all[(from+i)%all.size()]);
         r.size=size;
-        if(n<3)browser.cache.rememberList(uri,ids,now);browser.libraryRows.push_back(std::move(r));
+        if(n<3)remember(uri,ids);browser.libraryRows.push_back(std::move(r));
     }
-    browser.libraryFetched=now;runtime.net.start();ui.show(what.find("library")!=std::string::npos?Ui::Library:Ui::Home);
+    if(what.find("day")!=std::string::npos){browser.loadSettings();browser.light=true;Theme::setDay(true);}
+    // Thousands of songs, their titles on the memory stick but for the last ones.
+    if(what.find("big")!=std::string::npos){
+        std::vector<Song> many(3764);std::string records;
+        for(int i=0;i<int(many.size());i++){
+            char uri[40];snprintf(uri,sizeof(uri),"spotify:track:00000000000000000b%04d",i);songId(uri,many[i].id);many[i].added=1767225600u-unsigned(i)*43200u;
+            auto &a=songs[i*7%20],&b=songs[(i*3+i/20)%20];TrackMeta m;m.name=a.name.substr(0,a.name.find(' '))+" "+b.name+" "+std::to_string(i+1);m.artist=b.subtitle;m.album=a.name;m.coverUrl=b.imageUrl;m.durationMs=a.durationMs+i*10;
+            appendTitle(records,many[i].id,m);
+        }
+        ListStore::addTitles(records);
+        auto &r=browser.libraryRows[1];r.name="Every song I ever liked";r.size=int(many.size());remember(r.uri,std::move(many));
+    }
+    browser.libraryFetched=now;browser.libraryVersion++;runtime.net.start();ui.show(what.find("library")!=std::string::npos?Ui::Library:Ui::Home);
     if(what.find("play")!=std::string::npos){
         int k=what.find("long")!=std::string::npos?12:number(root,"playing");auto &t=songs[k];
-        browser.playingQueue=browser.playingOrder=all;browser.playingTitle="Liked Songs";browser.playingContext="spotify:collection:tracks";
+        browser.playingQueue.clear();for(auto &s:all)browser.playingQueue.push_back(s.id);
+        browser.playingOrder=browser.playingQueue;browser.playingTitle="Liked Songs";browser.playingContext="spotify:collection:tracks";
         runtime.model.setTrack(t.name,js(cJSON_GetArrayItem(cJSON_GetObjectItem(root,"songs"),k),"album"),t.subtitle,t.imageUrl,t.durationMs,t.uri);
         runtime.model.setPosition(t.durationMs*2/5);runtime.model.setPaused(what.find("paused")!=std::string::npos);
     }
     if(what.find("search")!=std::string::npos){
         ui.show(Ui::Search);browser.isSearch=true;browser.query=browser.title="harbour";browser.searchKind=0;
-        cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"found"))browser.rows.push_back(songs[j->valueint]);
-        browser.total=int(browser.rows.size());
+        std::vector<CatalogItem> found;cJSON_ArrayForEach(j,cJSON_GetObjectItem(root,"found"))found.push_back(songs[j->valueint]);
+        browser.rows.show(std::move(found));browser.total=int(browser.rows.size());
     }
     // An album from the cache; an artist as Spotify describes one.
     if(what.find("album")!=std::string::npos){
-        CatalogItem a=songs[3];a.kind=CatalogItem::ALBUM;a.uri="spotify:album:demo";a.name="Paper tigers and other animals of the night";a.subtitle="The Annex, 2026";
-        browser.cache.rememberList(a.uri,{all[3],all[12],all[4],all[5]},now);browser.open(a);
+        CatalogItem a=songs[3];a.kind=CatalogItem::ALBUM;a.uri="spotify:album:000000000000000000a001";a.name="Paper tigers and other animals of the night";a.subtitle="The Annex, 2026";
+        remember(a.uri,{all[3],all[12],all[4],all[5]});browser.open(a);
     }
     if(what.find("artist")!=std::string::npos){
         CatalogItem a=songs[1];a.kind=CatalogItem::ARTIST;a.uri="spotify:artist:demo";a.name="Ivo Lind";a.subtitle="Artist";
-        browser.isLibrary=false;browser.isArtist=true;browser.about=a;browser.context=a.uri;browser.title=a.name;browser.rows={songs[1],songs[14]};browser.tracks={all[1],all[14]};browser.page++;
-        for(int k:{1,2,4}){CatalogItem r=songs[k];r.kind=CatalogItem::ALBUM;r.uri="spotify:album:demo"+std::to_string(k);r.subtitle=k==1?"Album, 2026":"Single, 2025";r.durationMs=0;browser.rows.push_back(r);}
+        browser.isLibrary=false;browser.isArtist=true;browser.about=a;browser.context=a.uri;browser.title=a.name;std::vector<CatalogItem> page={songs[1],songs[14]};browser.page++;
+        for(int k:{1,2,4}){CatalogItem r=songs[k];r.kind=CatalogItem::ALBUM;r.uri="spotify:album:demo"+std::to_string(k);r.subtitle=k==1?"Album, 2026":"Single, 2025";r.durationMs=0;page.push_back(r);}
+        browser.rows.show(std::move(page));
     }
     if(what.find("unsaved")!=std::string::npos)runtime.credentialsSaved=false;
     if(what.find("nowifi")!=std::string::npos)runtime.trouble=Runtime::NoWifi;

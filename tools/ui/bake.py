@@ -310,6 +310,18 @@ def icons():
     def down(d, p, k):
         line(d, p, [(2.4, 5.4), (8, 11), (13.6, 5.4)], 1.7)
 
+    def check(d, p, k):
+        line(d, p, [(2.6, 8.6), (6.2, 12.2), (13.6, 4.2)], 1.8)
+
+    def add(d, p, k):
+        ring(d, p, 8, 8, 6.4, 1.4)
+        line(d, p, [(8, 4.9), (8, 11.1)], 1.4)
+        line(d, p, [(4.9, 8), (11.1, 8)], 1.4)
+
+    def mic(d, p, k):
+        ring(d, p, 10.7, 5.3, 3.5, 1.5)
+        line(d, p, [(7.6, 6.2), (2.4, 13), (3.4, 13.8), (9.9, 8.5)], 1.4)
+
     # The console's buttons: a disc with the shape cut out of it.
     def button(shape):
         def draw(d, p, k):
@@ -350,6 +362,7 @@ def icons():
                   KeyL=one(key('L')), KeyR=one(key('R')), Play=one(play), Pause=one(pause), Next=one(following), Previous=flip(one(following)),
                   Shuffle=one(shuffle), Repeat=one(repeat), RepeatOne=one(repeat_one), Heart=one(heart), Note=one(note), Person=one(person),
                   Disc=one(disc), Device=one(device), Pin=one(pin, 12), Order=one(order), Expand=one(expand), Back=one(back), Down=one(down),
+                  Up=one(down).transpose(Image.FLIP_TOP_BOTTOM), Check=one(check), Add=one(add), Mic=one(mic),
                   PlayBig=one(play, 22), PauseBig=one(pause, 22), NextBig=one(following, 24), PreviousBig=flip(one(following, 24)),
                   ShuffleBig=one(shuffle, 20), RepeatBig=one(repeat, 20), RepeatOneBig=one(repeat_one, 20),
                   HeartBig=one(heart, 40), NoteBig=one(note, 40), Logo=logo(20), LogoBig=logo(48))

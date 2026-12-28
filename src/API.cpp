@@ -331,6 +331,34 @@ ApiResult API::artist_overview(const std::string &uri) {
     return pathfinder(pathfinderBody("queryArtistOverview", PF_ARTIST_OVERVIEW, vars));
 }
 
+ApiResult API::get_lyrics(const std::string &trackId) {
+#ifdef SPOTIPSP_DEVKIT
+    // Invented ones for the demo, next to the program.
+    if (FILE *f = fopen(("demo/lyrics-" + trackId.substr(trackId.size() > 4 ? trackId.size() - 4 : 0) + ".json").c_str(), "rb")) {
+        ApiResult r;
+        char part[1024];
+        size_t n;
+        while ((n = fread(part, 1, sizeof(part), f)) > 0) r.body.append(part, n);
+        fclose(f);
+        r.status = 200;
+        return r;
+    }
+#endif
+    ApiResult r;
+    std::string url = SPCLIENT_BASE "/color-lyrics/v2/track/" + trackId + "?format=json&vocalRemoval=false&market=from_token";
+    for (int attempt = 0; attempt < 2 && (attempt == 0 || r.status == 401); attempt++) {
+        std::string tok = bearer(r.status == 401);
+        if (tok.empty()) return r;
+        // Refused without the name of the web player.
+        uint8_t *buf = NULL;
+        int len = download(url.c_str(), &buf, "GET", "",
+                           {"Accept: application/json", "App-Platform: WebPlayer", "Authorization: Bearer " + tok}, &r.status);
+        r.body.assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "", (buf != NULL && len > 0) ? static_cast<size_t>(len) : 0);
+        free(buf);
+    }
+    return r;
+}
+
 ApiResult API::artist_releases(const std::string &uri, int section, int offset, int limit) {
     static const char *kOps[] = {
         "queryArtistDiscographyAlbums", "queryArtistDiscographySingles",

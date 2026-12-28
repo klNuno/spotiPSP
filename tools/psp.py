@@ -47,12 +47,17 @@ def arguments(app, seconds, timeout):
     return args
 
 
-def run(eboot, app, seconds, press=(), shots=(), flags=(), files=(), timeout=110, realtime=False, network=False, extra=()):
-    """app: folder used as the memory stick. Returns the program's folder."""
+def settings(network=False, fat=False):
+    """Wi-Fi off unless asked for: a saved account would reach Spotify's servers. fat: the 32 MB of a PSP-1000."""
+    return (f'[General]\nIgnoreBadMemAccess = False\n[SystemParam]\nPSPModel = {0 if fat else 1}\nWlanPowerOn = {network}\n'
+            f'[Network]\nEnableWlan = {network}\n')
+
+
+def run(eboot, app, seconds, press=(), shots=(), flags=(), files=(), timeout=110, realtime=False, network=False, extra=(), fat=False):
+    """app: folder used as the memory stick. fat: the 32 MB of a PSP-1000. Returns the program's folder."""
     game = install(eboot, app)
-    # Off unless asked for: a saved account would reach Spotify's servers.
     config = Path(app) / 'network.ini'
-    config.write_text(f'[SystemParam]\nWlanPowerOn = {network}\n[Network]\nEnableWlan = {network}\n')
+    config.write_text(settings(network, fat))
     for name in flags:
         name, _, text = name.partition('=')
         (game / f'{name}.flag').write_text(text)
@@ -93,9 +98,10 @@ def main():
     r.add_argument('--timeout', type=int, default=110)
     r.add_argument('--realtime', action='store_true')
     r.add_argument('--network', action='store_true')
+    r.add_argument('--fat', action='store_true', help='a PSP-1000 and its 32 MB')
     r.add_argument('--extra', action='append', default=[])
     a = p.parse_args()
-    game = run(a.eboot, a.app, a.seconds, [x for x in a.press.split(',') if x], a.shot, a.flag, a.file, a.timeout, a.realtime, a.network, a.extra)
+    game = run(a.eboot, a.app, a.seconds, [x for x in a.press.split(',') if x], a.shot, a.flag, a.file, a.timeout, a.realtime, a.network, a.extra, a.fat)
     print(game)
     state = game / 'state.json'
     if state.exists():

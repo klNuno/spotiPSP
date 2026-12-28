@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -19,12 +20,17 @@ from pspctl import APP, command, state, wait_for  # noqa: E402
 CAPTURES = psp.ROOT / 'build/evidence/ui'
 
 
-def start():
+def start(scene='play,paused', fat=False, network=''):
+    """network: the address of the invented Spotify of check_library.py."""
     game = psp.install(psp.ROOT / 'build/dev/EBOOT.PBP', STICK)
-    (game / 'ui-demo.flag').write_text('play,paused')
+    (game / 'ui-demo.flag').write_text(scene)
     (game / 'state.json').unlink(missing_ok=True)
+    (game / 'server.flag').write_text(network)
     shutil.copytree(psp.ROOT / 'build/demo', game / 'demo', dirs_exist_ok=True)
-    child = subprocess.Popen([*psp.arguments(STICK, 90, 100), '--realtime', str(game / 'EBOOT.PBP')], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    config = STICK / 'model.ini'
+    config.write_text(psp.settings(bool(network), fat))
+    child = subprocess.Popen([*psp.arguments(STICK, 90, 100), '--realtime', f'--appendconfig={config}', str(game / 'EBOOT.PBP')],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     until = time.monotonic() + 20
     while not (APP / 'state.json').exists():
         assert child.poll() is None and time.monotonic() < until, 'the program did not start'
@@ -52,13 +58,27 @@ def press(name, wait=lambda s: True):
 SECTIONS = ['home', 'search', 'library', 'queue', 'settings']
 
 
+def menu():
+    """Left opens it from everywhere: after the first column, on Home."""
+    s = state()
+    while not s['menu_open']:
+        s = press('left')
+    return s
+
+
 def go(section):
-    """Circle opens the menu, Up and Down show each section, Cross goes back in."""
-    s = press('circle', lambda s: s['menu_open'])
-    while s['section'] != SECTIONS.index(section):
-        way = 1 if s['section'] < SECTIONS.index(section) else -1
-        s = press('down' if way > 0 else 'up', lambda n, at=s['section'] + way: n['section'] == at)
+    s = menu()
+    while s['menu'] != SECTIONS.index(section):
+        s = press('down' if s['menu'] < SECTIONS.index(section) else 'up', lambda n, at=s['menu']: n['menu'] != at)
     return press('cross', lambda s: not s['menu_open'])
+
+
+def sort(name):
+    """Square, then the order in the list, then Cross."""
+    s = press('square', lambda s: s['choices'])
+    while s['choices'][s['choice']] != name:
+        s = press('down' if s['choice'] < s['choices'].index(name) else 'up')
+    return press('cross', lambda s: not s['choices'])
 
 
 def names(s):
@@ -76,97 +96,202 @@ def capture(name):
     Image.open(APP / 'screen.ppm').save(CAPTURES / f'{name}.png')
 
 
-def main():
-    shutil.rmtree(STICK, ignore_errors=True)
+def playlist():
+    return press('cross', lambda s: not s['is_library'])
+
+
+def lists():
+    """The pages, the menu at the left, and the orders."""
     child = start()
     try:
         s = state()
         assert s['section'] == 0 and s['tile'] == 0, 'Home opens first'
         assert press('right')['tile'] == 1 and press('down')['tile'] == 3, 'two columns of playlists'
         press('up')
-        s = press('cross', lambda s: not s['is_library'])
+        s = playlist()
         assert s['page'] == 'Evening drive' and s['rows'] == 12, 'a tile opens its playlist'
         assert press('up')['button'] and not press('down')['button'], 'Up from the first song reaches the green button'
+        s = press('left', lambda s: s['menu_open'])
+        assert s['menu'] == 0, 'Left opens the menu from inside a playlist'
+        s = press('down')
+        assert s['menu'] == 1 and s['page'] == 'Evening drive' and s['section'] == 0, 'the menu moves without leaving the playlist'
+        capture('menu')
+        s = press('circle', lambda s: not s['menu_open'])
+        assert s['page'] == 'Evening drive' and s['rows'] == 12, 'Circle closes it, on the same playlist'
         s = press('circle', lambda s: s['is_library'])
         assert s['section'] == 0 and s['tile'] == 1, 'Back returns to the same tile'
         capture('home')
         assert press('left')['tile'] == 0 and press('left')['menu_open'], 'Left goes to the first column, then to the menu'
         press('right', lambda s: not s['menu_open'])
+
         s = go('library')
         assert s['is_library'] and s['rows'] == 12, 'the whole library'
         first = names(s)
         s = press('down')
         chosen = s['selected_uri']
-        orders = []
-        for _ in range(4):
-            s = press('square')
-            orders.append((s['library_sort'], names(s)))
-            assert s['items'][0]['uri'] == 'spotify:collection:tracks', 'Liked Songs stays first'
+        for order, want in (('Alphabetical', lambda n: sorted(n, key=str.casefold)), ('Alphabetical', lambda n: sorted(n, key=str.casefold)[::-1]),
+                            ('Custom order', lambda n: n)):
+            s = sort(order)
+            assert names(s) == [first[0], *want(first[1:])], f'the library, {order}'
             assert s['selected_uri'] == chosen, 'sorting keeps the selected playlist'
-        assert [o for o, _ in orders] == [1, 2, 3, 0] and orders[3][1] == first, 'four orders, then the first again'
-        assert orders[0][1][1:] == sorted(first[1:], key=str.casefold), 'A to Z'
 
-        s = press('cross', lambda s: not s['is_library'])
-        assert s['rows'] > 3 and not s['error'], 'a playlist opens'
-        songs, sources = names(s), [i['source_index'] for i in s['items']]
+        s = playlist()
+        assert s['rows'] == 12 and not s['error'], 'a playlist opens'
+        songs = names(s)
+        requests = s['http_requests']
+        s = press('square', lambda s: s['choices'])
+        assert s['choices'] == ['Custom order', 'Recently added', 'Title', 'Artist', 'Album'], 'the orders of a playlist'
         s = press('down')
-        chosen = s['selected_uri']
-        titles = {}
-        for _ in range(4):
-            s = press('square')
-            titles[s['track_sort']] = names(s)
-            assert s['selected_uri'] == chosen, 'sorting keeps the selected song'
-        assert titles[0] == songs and sources == sorted(sources), 'back to the playlist order'
-        assert titles[2] == titles[1][::-1] != songs, 'A to Z, Z to A'
-        press('square')
-        requests = state()['http_requests']
+        assert names(s) == songs and not s['sorting'], 'nothing is sorted while choosing'
+        capture('sort')
+        s = press('circle', lambda s: not s['choices'])
+        assert names(s) == songs, 'Circle leaves the order as it was'
+        s = sort('Recently added')
+        dates = [i['added'] for i in s['items']]
+        assert dates == sorted(dates, reverse=True) and names(s) != songs, 'the last song added comes first'
+        dates = [i['added'] for i in sort('Recently added')['items']]
+        assert dates == sorted(dates), 'chosen again, the first one added'
+        titles = names(sort('Title'))
+        assert titles != songs and names(sort('Title')) == titles[::-1], 'A to Z, Z to A'
+        assert names(sort('Custom order')) == songs, 'back to the order of the playlist'
+        assert names(sort('Title')) == titles
         s = press('circle', lambda s: s['is_library'])
         assert s['selected'] == 1, 'Back returns to the same playlist'
-        s = press('cross', lambda s: not s['is_library'])
-        assert s['track_sort'] == 1 and names(s) == titles[1], 'the song order is kept'
+        s = playlist()
+        assert names(s) == titles, 'a playlist keeps its order'
         assert s['http_requests'] == requests, 'opening it again uses no network'
         press('circle')
+        press('down')
+        assert s['track_sort'] and not playlist()['track_sort'], 'the next playlist has its own'
+        go('settings')
+        press('down')
+        assert press('cross')['light'], 'the light colours'
+        capture('light')
+        used = go('home')['heap_used']
+    finally:
+        stop(child)
+    child = start()
+    try:
+        assert state()['light'], 'the light colours survive a restart'
+        press('right')
+        s = playlist()
+        assert s['track_sort'] and names(s) == titles, 'the order of a playlist survives a restart'
+    finally:
+        stop(child)
+    return used
 
+
+def player():
+    """The player, its lyrics, the queue."""
+    child = start()
+    try:
         s = press('select', lambda s: s['player_open'])
         capture('player')
         playing = s['uri']
         s = press('square', lambda s: s['shuffle'])
         assert [press('triangle')['repeat'] for _ in range(4)] == [1, 2, 0, 1], 'repeat list, repeat song, off'
+
+        s = press('down', lambda s: s['lyrics_open'] and s['lyrics_state'] == 1)
+        assert s['lyrics_count'] > 15, 'the lyrics'
+        for at, line in ((1000, -1), (9000, 0), (14000, 1), (236000, s['lyrics_count'] - 1)):
+            command('seek', index=at)
+            wait_for(lambda s, at=at, line=line: abs(s['position_ms'] - at) < 1500 and s['lyrics_line'] == line, 5)
+        command('seek', index=14000)
+        wait_for(lambda s: s['lyrics_line'] == 1, 5)
+        time.sleep(.6)
+        capture('lyrics')
+        assert press('down')['lyrics_chosen'] > 14000, 'Down chooses the next line'
+        s = press('cross', lambda s: s['lyrics_line'] == 2)
+        assert s['lyrics_chosen'] == -1, 'Cross plays from it'
+        press('circle', lambda s: not s['lyrics_open'] and s['player_open'])
         press('circle', lambda s: not s['player_open'])
+
         s = go('queue')
         mixed = uris(s)
-        assert s['selected_uri'] == playing and s['rows'] == s['queue_size'], 'the queue opens on the playing song'
+        assert s['selected_uri'] == playing and s['rows'] == s['queue_size'] == 20, 'the queue opens on the playing song'
         s = press('square', lambda s: not s['shuffle'])
         assert sorted(uris(s)) == sorted(mixed) and uris(s) != mixed, 'shuffle off restores the order'
         assert s['selected_uri'] == playing, 'the playing song does not change'
+
+        go('library')
+        s = playlist()
+        for _ in range(5):
+            s = press('down')
+        added = s['selected_uri']
+        s = press('triangle', lambda s: s['choices'])
+        assert s['choices'][0] == 'Add to queue', 'what can be done with a song'
+        capture('song')
+        press('cross', lambda s: s['queue_size'] == 21)
+        s = go('queue')
+        assert uris(s)[s['selected'] + 1] == added, 'a song added plays next'
         press('square', lambda s: s['shuffle'])
         capture('queue')
-        go('settings')
         s = go('home')
-        used = state()['heap_used']
+        used = s['heap_used']
     finally:
-        child.terminate()
-        child.wait()
+        stop(child)
     child = start()
     try:
         s = state()
         assert s['shuffle'] and s['repeat'] == 1, 'shuffle and repeat survive a restart'
-        go('library')
-        press('down')
-        s = press('cross', lambda s: not s['is_library'])
-        assert s['track_sort'] == 1, 'the song order survives a restart'
-        press('circle')
         press('select', lambda s: s['player_open'])
         press('square', lambda s: not s['shuffle'])
         press('square', lambda s: s['shuffle'])
         press('circle', lambda s: not s['player_open'])
         again = uris(go('queue'))
         assert sorted(again) == sorted(mixed) and again != mixed, 'shuffle draws another order at each launch'
+        # Without times, without words.
+        press('select', lambda s: s['player_open'])
+        command('song', value='1')
+        wait_for(lambda s: s['title'] == 'Song of 1', 5)
+        press('down', lambda s: s['lyrics_open'])
     finally:
-        child.terminate()
-        child.wait()
-    print(json.dumps(dict(captures=str(CAPTURES), heap_used=used)))
-    print('PASS interface: sorting, selection, cache, player, queue, shuffle, repeat, saved choices')
+        stop(child)
+    return used
+
+
+def thousands():
+    """3,764 songs in the memory of a PSP-1000."""
+    child = start('play,paused,big', fat=True)
+    try:
+        press('right')
+        s = playlist()
+        assert s['rows'] == 3764, 'a long playlist'
+        s = wait_for(lambda s: s['titled'] == 3764, 20)
+        for order in ('Title', 'Artist', 'Recently added', 'Album'):
+            began = time.monotonic()
+            s = sort(order)
+            took = time.monotonic() - began
+            assert len(names(s)) == 50 and not s['sorting'], order
+            assert took < 5, f'{order} took {took:.1f} s'
+        capture('thousands')
+        s = go('home')
+        used = s['heap_used']
+        assert s['free'] > 6 << 20, f"the Wi-Fi and the stacks keep their room ({s['free']} bytes)"
+    finally:
+        stop(child)
+    return used
+
+
+def stop(child):
+    child.terminate()
+    child.wait()
+
+
+PARTS = {f.__name__: f for f in (lists, player, thousands)}
+
+
+def main():
+    if len(sys.argv) > 1:
+        shutil.rmtree(STICK, ignore_errors=True)
+        print(json.dumps({sys.argv[1]: PARTS[sys.argv[1]]()}))
+        return
+    # Each part has its own emulator and its own memory stick.
+    runs = {name: subprocess.Popen([sys.executable, __file__, name], env={**os.environ, 'UI_STICK': f'{STICK}-{name}'}) for name in PARTS}
+    failed = [name for name, run in runs.items() if run.wait()]
+    assert not failed, f'failed: {failed}'
+    print(f'captures: {CAPTURES}')
+    print('PASS interface: menu, pages, orders, lyrics, player, queue, shuffle, repeat, saved choices, 3,764 songs in 24 MB')
 
 
 if __name__ == '__main__':

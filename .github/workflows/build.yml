@@ -14,8 +14,10 @@ jobs:
         run: sh tests/net_worker.sh
       - name: Check PSP wall clock and monotonic timing
         run: sh tests/rtc_clock.sh
-      - name: Check playlist sorting and bounded browsing caches
-        run: sh tests/browse_cache.sh
+      - name: Check lists of songs, their orders and the memory stick, lyrics
+        run: |
+          sh tests/songs.sh
+          sh tests/lyrics.sh
       - name: Check PCM recovery after starvation
         run: |
           sh tests/psp_audio.sh

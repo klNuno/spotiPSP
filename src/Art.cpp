@@ -158,20 +158,22 @@ bool Art::prepareThumb(const uint8_t *data,int size,uint32_t *out){
 
 void Art::init(){
     for(auto &c:covers)c.texture={Draw::memory(256*256*4),256,256,256,GU_PSM_8888,false,false,nullptr};
+    for(int i=0;i<2;i++){softened[i]=covers[i].texture;softened[i].smooth=true;}
     list.texture={Draw::memory(128*128*4),128,128,128,GU_PSM_8888,false,true,nullptr};
     pixels=static_cast<uint32_t*>(memalign(64,256*256*4));
     if(pixels){memset(pixels,0,256*256*4);sceKernelDcacheWritebackRange(pixels,256*256*4);}
     atlas=smooth={pixels,256,256,256,GU_PSM_8888,false,true,nullptr};smooth.smooth=true;
     uint32_t image[ThumbSize*ThumbSize];liked(image,ThumbSize,ThumbSize);
     put(0,keyOf(Liked),image,3);slots[0].color=LikedColor;
+    worker.start(256*1024);
 }
 void Art::show(const std::string &url){
     wanted=url;
-    if(url.empty()&&!current.empty()){current.clear();front^=1;covers[front].picture=false;covers[front].color=Tint::Plain;mix=0;}
+    if(url.empty()&&!current.empty()){current.clear();lost=false;front^=1;covers[front].picture=false;covers[front].color=Tint::Plain;mix=0;}
 }
 void Art::open(const std::string &url){
     if(url==listWanted)return;
-    listWanted=url;listCurrent.clear();list.picture=false;list.color=Tint::Plain;
+    listWanted=url;listCurrent.clear();listLost=false;list.picture=false;list.color=Tint::Plain;
     if(url!=Liked)return;
     std::vector<uint32_t> page(128*128);liked(page.data(),128,Page);cut(page.data(),128,Page,4);
     if(list.texture.pixels)memcpy(const_cast<void*>(list.texture.pixels),page.data(),page.size()*4);
@@ -179,50 +181,62 @@ void Art::open(const std::string &url){
 }
 // A download costs the Wi-Fi time the next seconds of sound may need.
 bool Art::quiet(){return !runtime.audio||runtime.model.isPaused()||runtime.audio->buffered()>=160*1024;}
-// What failed while the link was down is asked for again.
-void Art::linkBack(){
-    links++;memset(failed,0,sizeof(failed));
-    if(!covers[front].picture)current.clear();
-    if(!list.picture)listCurrent.clear();
+bool Art::later(uint32_t key) const {
+    for(auto &m:misses)if(m.key==key)return nowMicros()<m.until;
+    return false;
+}
+void Art::missed(uint32_t key){
+    auto m=std::find_if(misses.begin(),misses.end(),[&](const Miss &m){return m.key==key;});
+    if(m==misses.end()){m=misses.begin()+nextMiss++%misses.size();*m={key,0,0};}
+    m->until=nowMicros()+(2000000ULL<<std::min(m->tries++,7));
 }
 bool Art::step(float dt){
     now++;
-    bool down=runtime.trouble!=Runtime::None;if(offline&&!down)linkBack();offline=down;
+    bool moving=worker.drainResults();
+    // What failed while the link was down is asked for at once when it is back.
+    bool down=runtime.trouble!=Runtime::None;if(offline&&!down)misses.fill(Miss());offline=down;
     if(!busy&&runtime.status==3){
-        if(!wanted.empty()&&wanted!=current)fetchCover();
-        else if(!listWanted.empty()&&listWanted!=listCurrent&&quiet())fetchPage();
-        else if(!next.empty()&&!held&&quiet())fetchThumb();
+        if(!wanted.empty()&&(wanted!=current||lost)&&!later(keyOf(wanted)))fetchCover();
+        else if(!listWanted.empty()&&(listWanted!=listCurrent||listLost)&&!later(keyOf(listWanted))&&quiet())fetchPage();
+        else if(!wants.empty()&&!held&&nowMicros()>=rest)fetchThumbs();
     }
-    if(!held)next.clear();
-    if(mix>=1&&listMix>=1)return false;
-    mix=std::min(1.f,mix+dt/.35f);listMix=std::min(1.f,listMix+dt/.25f);return true;
+    if(mix<1||listMix<1){mix=std::min(1.f,mix+dt/.35f);listMix=std::min(1.f,listMix+dt/.25f);moving=true;}
+    return moving||nowMicros()-lastPut<250000;
 }
 void Art::fetchCover(){
     busy=true;
-    runtime.net.post([this,url=wanted,link=links]{
+    worker.post([this,url=wanted]{
         uint8_t *data=nullptr;int n=image_get(url.c_str(),&data);auto ready=std::make_shared<Ready>();
         bool ok=prepare(data,n,*ready);free(data);
-        runtime.net.deliver([this,url,ready,ok,link]{
-            busy=false;if(wanted!=url||(!ok&&link!=links))return;   // skipped meanwhile, or asked for before the link came back
-            current=url;front^=1;auto &c=covers[front];c.picture=ok;c.color=ready->color;mix=0;
+        worker.deliver([this,url,ready,ok]{
+            busy=false;if(!ok)missed(keyOf(url));
+            if(wanted!=url||(!ok&&current==url))return;     // skipped meanwhile, or missing already
+            current=url;lost=!ok;front^=1;auto &c=covers[front];c.picture=ok;c.color=ready->color;mix=0;
             if(ok&&c.texture.pixels)memcpy(const_cast<void*>(c.texture.pixels),ready->pixels.data(),ready->pixels.size()*4);
             Draw::changed();
         });
     });
 }
+// An address of Spotify's pictures in another of the sizes it keeps.
+static std::string sized(std::string url,bool small){
+    static const char *const sizes[][3]={{"ab67616d00001e02","ab67616d00001e02","ab67616d00004851"},{"ab67616d0000b273","ab67616d00001e02","ab67616d00004851"},
+        {"ab67616d00004851","ab67616d00001e02","ab67616d00004851"},{"ab6761610000f178","ab67616100005174","ab6761610000f178"},{"ab6761610000e5eb","ab67616100005174","ab6761610000f178"},
+        {"mosaic.scdn.co/640/","mosaic.scdn.co/300/","mosaic.scdn.co/60/"},{"mosaic.scdn.co/300/","mosaic.scdn.co/300/","mosaic.scdn.co/60/"}};
+    for(auto &s:sizes){auto at=url.find(s[0]);if(at!=std::string::npos){url.replace(at,strlen(s[0]),s[small?2:1]);break;}}
+    return url;
+}
 void Art::fetchPage(){
     busy=true;
-    runtime.net.post([this,url=listWanted,link=links]{
-        // The rows' address, in the size of 300 or 320 pixels.
-        auto large=url;
-        for(auto &size:{std::make_pair("ab67616d00004851","ab67616d00001e02"),std::make_pair("ab6761610000f178","ab67616100005174")}){
-            auto at=large.find(size.first);if(at!=std::string::npos)large.replace(at,16,size.second);
+    worker.post([this,url=listWanted]{
+        auto ready=std::make_shared<Ready>();bool ok=false;auto large=sized(url,false);
+        for(auto &from:{large,url}){
+            uint8_t *data=nullptr;int n=image_get(from.c_str(),&data);ok=preparePage(data,n,*ready);free(data);
+            if(ok||large==url)break;
         }
-        uint8_t *data=nullptr;int n=image_get(large.c_str(),&data);auto ready=std::make_shared<Ready>();
-        bool ok=preparePage(data,n,*ready);free(data);
-        runtime.net.deliver([this,url,ready,ok,link]{
-            busy=false;if(listWanted!=url||(!ok&&link!=links))return;
-            listCurrent=url;list.picture=ok;list.color=ready->color;if(!ok)return;
+        worker.deliver([this,url,ready,ok]{
+            busy=false;if(!ok)missed(keyOf(url));
+            if(listWanted!=url||(!ok&&listCurrent==url))return;
+            listCurrent=url;listLost=!ok;list.picture=ok;list.color=ready->color;if(!ok)return;
             if(list.texture.pixels)memcpy(const_cast<void*>(list.texture.pixels),ready->pixels.data(),ready->pixels.size()*4);
             listMix=0;Draw::changed();
         });
@@ -230,43 +244,54 @@ void Art::fetchPage(){
 }
 
 void Art::put(int slot,uint32_t key,const uint32_t *image,float radius){
-    slots[slot]={key,Tint::of(image,ThumbSize*ThumbSize),now};
+    slots[slot]={key,Tint::of(image,ThumbSize*ThumbSize),now,lastPut=nowMicros()};
     if(!pixels)return;
     auto to=pixels+slot/Columns*ThumbSize*256+slot%Columns*ThumbSize;
     for(int y=0;y<ThumbSize;y++)for(int x=0;x<ThumbSize;x++)to[y*256+x]=image[y*ThumbSize+x]|0xff000000;
     cut(to,256,ThumbSize,radius);
     sceKernelDcacheWritebackRange(pixels+slot/Columns*ThumbSize*256,ThumbSize*1024);Draw::changed();
 }
-bool Art::thumb(const std::string &url,int &u,int &v,bool round){
-    if(url.empty())return false;
+int Art::thumb(const std::string &url,bool round,int distance){
+    if(url.empty())return -1;
     uint32_t key=keyOf(url);
-    for(int i=0;i<Slots;i++)if(slots[i].key==key){slots[i].used=now;u=i%Columns*ThumbSize;v=i/Columns*ThumbSize;return true;}
-    if(next.empty()&&std::find(failed,failed+16,key)==failed+16){next=url;nextRound=round;}
-    return false;
+    for(int i=0;i<Slots;i++)if(slots[i].key==key){slots[i].used=now;return i;}
+    if(wants.size()<16&&!later(key)&&std::none_of(wants.begin(),wants.end(),[&](const Want &w){return w.key==key;}))wants.push_back({url,key,round,distance});
+    return -1;
 }
+float Art::thumbFade(int slot) const {return std::min(1.f,float(nowMicros()-slots[slot].at)/200000.f);}
 uint32_t Art::thumbColor(const std::string &url) const {
     if(!url.empty()){uint32_t key=keyOf(url);for(auto &s:slots)if(s.key==key)return s.color;}
     return 0;
 }
-void Art::fetchThumb(){
+void Art::place(uint32_t key,const uint32_t *image,bool round){
+    placed++;int old=1;for(int i=2;i<Slots;i++)if(slots[i].used<slots[old].used)old=i;
+    put(old,key,image,round?ThumbSize/2.f:3);
+}
+// All those the memory stick has, then the nearest of the others from Spotify.
+void Art::fetchThumbs(){
+    // Those that came since the last picture of the screen.
+    wants.erase(std::remove_if(wants.begin(),wants.end(),[&](const Want &w){return std::any_of(slots.begin(),slots.end(),[&](const Slot &s){return s.key==w.key;});}),wants.end());
+    if(wants.empty())return;
     busy=true;
-    runtime.net.post([this,url=next,round=nextRound,link=links]{
-        uint32_t key=keyOf(url);auto image=std::make_shared<std::array<uint32_t,ThumbSize*ThumbSize>>();
-        bool ok=ThumbCache::read(key,image->data());
-        if(!ok){
-            // Spotify keeps every cover at 64 pixels too, a tenth of the bytes.
-            auto small=url;auto at=small.find("ab67616d00001e02");if(at!=std::string::npos)small.replace(at,16,"ab67616d00004851");
-            uint8_t *data=nullptr;int n=image_get(small.c_str(),&data);
-            ok=prepareThumb(data,n,image->data());free(data);
-            if(ok)ThumbCache::write(key,image->data());
+    std::stable_sort(wants.begin(),wants.end(),[](const Want &a,const Want &b){return a.distance<b.distance;});
+    worker.post([this,list=std::move(wants),online=quiet()&&!offline]{
+        using Image=std::array<uint32_t,ThumbSize*ThumbSize>;const Want *first=nullptr;
+        for(auto &w:list){
+            auto image=std::make_shared<Image>();
+            if(ThumbCache::read(w.key,image->data()))worker.deliver([this,image,key=w.key,round=w.round]{place(key,image->data(),round);});
+            else if(!first)first=&w;
         }
-        runtime.net.deliver([this,key,image,ok,round,link]{
-            busy=false;
-            if(!ok&&link!=links)return;
-            if(!ok){failed[failures++%16]=key;return;}
-            int old=1;for(int i=2;i<Slots;i++)if(slots[i].used<slots[old].used)old=i;
-            // The link works again: covers it lost get another chance.
-            put(old,key,image->data(),round?ThumbSize/2.f:3);memset(failed,0,sizeof(failed));
-        });
+        if(first&&online){
+            // Spotify keeps every cover at 64 pixels too, a tenth of the bytes.
+            auto image=std::make_shared<Image>();bool ok=false;auto small=sized(first->url,true);
+            for(auto &from:{small,first->url}){
+                uint8_t *data=nullptr;int n=image_get(from.c_str(),&data);ok=prepareThumb(data,n,image->data());free(data);
+                if(ok||small==first->url)break;
+            }
+            if(ok)ThumbCache::write(first->key,image->data());
+            worker.deliver([this,image,ok,key=first->key,round=first->round]{if(ok)place(key,image->data(),round);else missed(key);});
+        }
+        worker.deliver([this,online]{busy=false;if(!online)rest=nowMicros()+300000;});
     });
+    wants.clear();
 }

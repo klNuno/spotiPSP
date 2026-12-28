@@ -50,7 +50,7 @@ else()
 endif()
 target_link_options(spotipsp PRIVATE -Wl,--gc-sections)
 target_link_libraries(spotipsp cspot ${SPOTIPSP_NET_LIBS} m
-  pspgu pspge pspdisplay pspctrl pspaudio psppower pspnet_apctl
+  pspgu pspge pspdisplay pspctrl pspaudio psppower psphprm pspnet_apctl
   pspnet pspwlan pspdebug psprtc)
 create_pbp_file(TARGET spotipsp TITLE spotiPSP MEMSIZE 1 BUILD_PRX
   ICON_PATH ${CMAKE_SOURCE_DIR}/xmb/ICON0.PNG BACKGROUND_PATH ${CMAKE_SOURCE_DIR}/xmb/PIC1.PNG)

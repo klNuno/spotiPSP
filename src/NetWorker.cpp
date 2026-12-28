@@ -6,13 +6,9 @@
 #include <exception>
 #include <utility>
 
-// curl + mbedTLS handshakes and cJSON parsing need far more than the 64 KB the
-// other threads get; 512 KB leaves room for a TLS 1.2 handshake with margin.
-static const int NET_STACK_SIZE = 0x80000;
-
-void NetWorker::start() {
+void NetWorker::start(size_t stack) {
     // A pthread, not sceKernelCreateThread: loop() waits on cv_ (see Utils.h).
-    if (!start_pthread(threadMain, this, NET_STACK_SIZE)) {
+    if (!start_pthread(threadMain, this, stack)) {
         CSPOT_LOG(error, "net worker: thread creation failed");
     }
 }

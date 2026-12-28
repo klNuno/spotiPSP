@@ -424,8 +424,21 @@ static size_t readHeader(char *line,size_t size,size_t count,void*){
     int seconds=retryAfterOf(line,size*count);if(seconds>=0)retrySeconds=seconds;
     return size*count;
 }
+#ifdef SPOTIPSP_DEVKIT
+// server.flag: the address of an invented Spotify, asked for every host.
+static std::string served(const char *url){
+    static const std::string server=[]{
+        char line[80]={0};if(FILE *f=fopen("server.flag","rb")){fgets(line,sizeof(line),f);fclose(f);}
+        return std::string(line,strcspn(line,"\r\n"));
+    }();
+    return server.empty()||strncmp(url,"https://",8)?url:server+(url+7);
+}
+#endif
 int download(const char *url,uint8_t **out,const char *method,std::string body,Headers headers,long *status) {
     *out=nullptr; if(status) *status=0;
+#ifdef SPOTIPSP_DEVKIT
+    auto real=served(url);url=real.c_str();
+#endif
     retrySeconds=0;
     CURL *h=session.get(); if(!h) return 0;
     curl_easy_reset(h);curl_easy_setopt(h,CURLOPT_MAXCONNECTS,2L);
@@ -469,6 +482,7 @@ std::string redirect_of(const char *url) {
     CURL *h=session.get();if(!h)return "";
     curl_easy_reset(h);curl_easy_setopt(h,CURLOPT_MAXCONNECTS,2L);curl_apply_tls(h);
     curl_easy_setopt(h,CURLOPT_URL,url);curl_easy_setopt(h,CURLOPT_NOBODY,1L);
+    curl_easy_setopt(h,CURLOPT_TIMEOUT,10L);        // the lists wait behind it
     auto rc=curl_easy_perform(h);curl_record_result(h,rc,"HEAD");
     char *to=nullptr;if(rc==CURLE_OK)curl_easy_getinfo(h,CURLINFO_REDIRECT_URL,&to);
     std::string found=to?to:"";curl_easy_reset(h);return found;

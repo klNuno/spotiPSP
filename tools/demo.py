@@ -164,6 +164,23 @@ PLAYLISTS = [('Liked Songs', '', None, 0, 20), ('Evening drive', 'Daily', 0, 0, 
              ('Linocut', 'Work', 3, 3, 9), ('Snowed in', '', 4, 4, 16), ('Sunday morning', '', 5, 5, 11), ('City after dark', 'Trips / 2026', 6, 6, 15),
              ('Ink', '', 7, 7, 8), ('Green rooms', 'Trips', 8, 8, 13), ('Untitled', '', None, 1, 5), ('Rain', '', 6, 10, 10)]
 
+# Of the first songs, sung to nobody: a line every four seconds or so, a passage
+# without words, a line that takes three rows. The second one has no times.
+SUNG = ['Salt lines on the kitchen floor', 'The tide came in and asked for more', 'I left my shoes beside the door', '',
+        'And every wave is writing your name a little further from the shore than the one that wrote it before', 'Oh, the water knows',
+        'Salt lines, salt lines', 'Drawing where we used to be', 'Salt lines, salt lines', 'Drawing all of it but me', '',
+        'The lighthouse keeps a slower time', 'It counts to nine and starts again', 'I counted with it, line by line', 'And lost the number after ten', 'Oh, the water knows',
+        'Salt lines, salt lines', 'Drawing where we used to be', 'Salt lines, salt lines', 'Drawing all of it but me', '', 'Leave the light on', 'Leave the light on for the sea', ''] * 2
+
+
+def lyrics(lines, timed):
+    at = 9000
+    rows = []
+    for text in lines:
+        rows.append(dict(startTimeMs=str(at if timed else 0), words=text or ('\u266a' if timed else ''), syllables=[], endTimeMs='0'))
+        at += 6000 if not text else 2600 + 36 * len(text)
+    return json.dumps(dict(lyrics=dict(syncType='LINE_SYNCED' if timed else 'UNSYNCED', lines=rows, provider='demo', providerDisplayName='Nobody', language='en')))
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -172,6 +189,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     for i, make in enumerate(COVERS):
         grain(make().convert('RGB')).resize((300, 300), Image.LANCZOS).save(out / f'{i}.jpg', quality=88)
+    (out / 'lyrics-d000.json').write_text(lyrics(SUNG, True))
+    (out / 'lyrics-d001.json').write_text(lyrics(SUNG, False))
     songs = [dict(name=n, sub=a, album=b, cover=f'demo:{c}.jpg', ms=s * 1000) for n, a, b, c, s in SONGS]
     lists = [dict(name=n, sub=f, cover='' if c is None else f'demo:{c}.jpg', **{'from': a, 'size': k}) for n, f, c, a, k in PLAYLISTS]
     (out / 'demo.json').write_text(json.dumps(dict(songs=songs, playlists=lists, playing=0, found=[1, 14, 10])))
