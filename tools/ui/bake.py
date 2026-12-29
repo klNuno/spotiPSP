@@ -1,16 +1,18 @@
 """Draws the interface's fonts and icons into assets/ui, ready for the GE.
 
-    uv run --with pillow --with numpy --with fonttools --with uharfbuzz tools/ui/bake.py
+    uv run --with pillow --with numpy --with fonttools --with uharfbuzz --with resvg-py tools/ui/bake.py
 
 The results are committed, with include/Sheet.h: a build needs neither Python
 packages nor fonts.
 """
+import io
 import math
 import struct
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
+import resvg_py
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -151,19 +153,14 @@ def shrink(im, size):
     return im.resize((size, size), Image.LANCZOS)
 
 
-def logo(size, scale=8):
-    """The mark: a note whose head is the console, on a grid of 24 units."""
-    im, d, p, k = canvas(size, 24, scale)
+def drawing(name, width):
+    """One of the drawings beside this file: mark.svg, icon.svg, picture.svg."""
+    svg = (HERE / f'{name}.svg').read_text()
+    return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width))))
 
-    def box(x0, y0, x1, y1, r, ink=255):
-        d.rounded_rectangle(p(x0, y0, x1, y1), r * k, ink)
-    d.polygon([tuple(p(*xy)) for xy in ((15.6, 1.2), (23.6, 3.8), (23.6, 8.8), (15.6, 6.2))], 255)
-    box(15.6, 1.2, 18.2, 18, .3)
-    box(.4, 13.6, 18.2, 22.8, 4.6)                         # the console, its screen, a button on each side
-    box(4.9, 15.4, 13.7, 21, .6, 0)
-    for x in (2.75, 15.85):
-        d.ellipse(p(x - .85, 17.35, x + .85, 19.05), 0)
-    return shrink(im, size)
+
+def logo(size, scale=8):
+    return shrink(drawing('mark', size * scale).getchannel('A'), size)
 
 
 def icons():
@@ -386,24 +383,11 @@ def icons():
 
 def menu():
     """What the PSP's own menu shows: the icon, and the picture behind it."""
-    def ground(width, height, top, bottom):
-        t = np.linspace(0, 1, height)[:, None, None]
-        a = np.float32(top) * (1 - t) + np.float32(bottom) * t
-        a = np.broadcast_to(a, (height, width, 3)) + np.random.default_rng(1).uniform(-.5, .5, (height, width, 1))
-        return Image.fromarray(a.clip(0, 255).round().astype(np.uint8))
-
     XMB.mkdir(parents=True, exist_ok=True)
-    yellow, ink = (255, 205, 60), (18, 18, 18)
-    icon0 = ground(144, 80, (255, 212, 84), (250, 194, 40))
-    icon0.paste(ink, (12, 18), logo(44))
-    d = ImageDraw.Draw(icon0)
-    for y, text, file in ((40, 'spoti', 'Bold'), (60, 'PSP', 'ExtraBold')):
-        d.text((64, y), text, ink, ImageFont.truetype(str(HERE / f'Figtree-{file}.ttf'), 21), anchor='ls')
-    icon0.save(XMB / 'ICON0.PNG', optimize=True)
-    picture = ground(480, 272, (58, 45, 10), (18, 18, 18))
-    mark = logo(248)
-    picture.paste(yellow, (216, 10), mark.point(lambda v: v * 34 // 255))
-    picture.save(XMB / 'PIC1.PNG', optimize=True)
+    drawing('icon', 144).convert('RGB').save(XMB / 'ICON0.PNG', optimize=True)
+    picture = np.asarray(drawing('picture', 480).convert('RGB'), np.float32)      # a little noise: no bands in the dark
+    picture = picture + np.random.default_rng(1).uniform(-.5, .5, (*picture.shape[:2], 1))
+    Image.fromarray(picture.clip(0, 255).round().astype(np.uint8)).save(XMB / 'PIC1.PNG', optimize=True)
 
 
 RADII = (2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 22)

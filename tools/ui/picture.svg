@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 272">
+  <!-- The picture behind the PSP's menu. White text goes over it: it stays dark. -->
+  <defs>
+    <linearGradient id="ground" x2="-.35" y2="1"><stop stop-color="#5a2ae0"/><stop offset=".45" stop-color="#2a1080"/><stop offset="1" stop-color="#0c0628"/></linearGradient>
+    <linearGradient id="shine" x2=".6" y2="1"><stop stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect width="480" height="272" fill="url(#ground)"/>
+  <path d="M0 0h480v70C340 78 140 130 0 220z" fill="url(#shine)"/>
+  <g opacity=".09" transform="translate(345 150) rotate(-8) scale(1.55) translate(-120 -76)">
+    <path d="M43 62c4-34 36-50 77-50s73 16 77 50" fill="none" stroke="#fff" stroke-width="15"/>
+    <rect x="22" y="62" width="30" height="84" rx="14" fill="#fff"/>
+    <rect x="188" y="62" width="30" height="84" rx="14" fill="#fff"/>
+    <path fill-rule="evenodd" d="M58 69h124v70H58zM79 80v45h82V80z" fill="#fff"/>
+  </g>
+</svg>

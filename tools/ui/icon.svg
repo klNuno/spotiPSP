@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 144 80">
+  <!-- The icon of the PSP's menu: the console wearing headphones. -->
+  <defs>
+    <linearGradient id="ground" x2=".45" y2="1"><stop stop-color="#8a4bff"/><stop offset=".5" stop-color="#4a1fd0"/><stop offset="1" stop-color="#1d0b78"/></linearGradient>
+    <linearGradient id="shine" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/></linearGradient>
+    <linearGradient id="yellow" x2="0" y2="1"><stop stop-color="#fff0a6"/><stop offset=".32" stop-color="#ffc52e"/><stop offset="1" stop-color="#f08a0c"/></linearGradient>
+    <linearGradient id="body" x2="0" y2="1"><stop stop-color="#5c5b6e"/><stop offset=".1" stop-color="#2a2935"/><stop offset=".6" stop-color="#121118"/><stop offset="1" stop-color="#050508"/></linearGradient>
+    <linearGradient id="screen" x2=".7" y2="1"><stop stop-color="#8fe3ff"/><stop offset=".55" stop-color="#3f6bff"/><stop offset="1" stop-color="#6a2bff"/></linearGradient>
+    <linearGradient id="glass" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".5"/><stop offset="1" stop-color="#fff" stop-opacity=".08"/></linearGradient>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="6"/></filter>
+    <g id="cup">
+      <rect x="46" y="66" width="13" height="76" rx="6.5" fill="#0c0b12"/>
+      <rect x="22" y="62" width="30" height="84" rx="14" fill="url(#yellow)"/>
+      <rect x="28" y="72" width="6" height="36" rx="3" fill="#fff" fill-opacity=".7"/>
+    </g>
+  </defs>
+  <rect width="144" height="80" fill="url(#ground)"/>
+  <path d="M0 0h144v20C104 23 44 34 0 62z" fill="url(#shine)"/>
+  <g transform="translate(72 39) rotate(-8) scale(.475) translate(-120 -77)">
+    <rect x="29" y="73" width="192" height="80" rx="26" fill="#08022e" opacity=".5" filter="url(#soft)"/>
+    <path d="M43 78c0-44 33-66 77-66s77 22 77 66" fill="none" stroke="url(#yellow)" stroke-width="15"/>
+    <path d="M57 46c12-18 35-27.5 63-27.5S171 28 183 46" fill="none" stroke="#7a3500" stroke-opacity=".28" stroke-width="3"/>
+    <rect x="40" y="69" width="160" height="70" rx="33" fill="url(#body)"/>
+    <rect x="80" y="79" width="80" height="47" rx="3" fill="#000"/>
+    <rect x="82" y="81" width="76" height="43" rx="2" fill="url(#screen)"/>
+    <path d="M93 105h11v16H93zM107 89h11v32h-11zM121 98h11v23h-11zM135 85h11v36h-11z" fill="#fff"/>
+    <path d="M82 81h76v9c-26 2-55 8-76 21z" fill="url(#glass)"/>
+    <path d="M66.5 87h6v5.5H78v6h-5.5V104h-6v-5.5H61v-6h5.5z" fill="#dcdcea"/>
+    <circle cx="69.5" cy="116" r="4.5" fill="#6d6c80"/>
+    <g fill="#dcdcea"><circle cx="170.5" cy="89.5" r="2.8"/><circle cx="176" cy="95.5" r="2.8"/><circle cx="170.5" cy="101.5" r="2.8"/><circle cx="165" cy="95.5" r="2.8"/></g>
+    <rect x="96" y="130.5" width="48" height="2.5" rx="1.2" fill="#6d6c80"/>
+    <use xlink:href="#cup"/>
+    <use xlink:href="#cup" transform="matrix(-1 0 0 1 240 0)"/>
+  </g>
+</svg>
