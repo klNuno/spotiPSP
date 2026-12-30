@@ -1,0 +1,73 @@
+name: Bug report
+description: Something crashes, stops or does not do what it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        "No songs for this account" is not a bug: Spotify refuses that account, see the [README](https://github.com/klNuno/spotiPSP#readme). You can still tell us in the other form, it shows which accounts are concerned.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you saw or heard, and what you expected. A photo of the screen helps.
+    validations:
+      required: true
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again?
+      options:
+        - Every time
+        - Sometimes
+        - Once
+    validations:
+      required: true
+  - type: dropdown
+    id: console
+    attributes:
+      label: Console
+      options:
+        - PSP-1000
+        - PSP-2000
+        - PSP-3000
+        - PSP Go
+        - PSP Street (E1000)
+        - PS Vita, in Adrenaline
+        - Emulator
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Custom firmware
+      placeholder: ARK-4, 6.61 PRO-C, 6.61 ME
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: spotiPSP version
+      description: Near the end of Settings, or the commit you built.
+      placeholder: 0.1.1
+    validations:
+      required: true
+  - type: dropdown
+    id: wifi
+    attributes:
+      label: Wi-Fi security
+      description: For a problem of connection or of sound that stops.
+      options:
+        - WPA2
+        - WPA2/WPA3
+        - WPA
+        - WEP
+        - Open
+        - I do not know
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Drop spotipsp.log here. If you started spotiPSP again since, add spotipsp.previous.log. They hold the titles played and the local address of your router, never your account. Do not send authBlob.json, it is worth a password.
+    validations:
+      required: true

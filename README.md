@@ -4,6 +4,15 @@ Your Spotify Premium account on a PSP. Your playlists, your liked songs, search,
 
 <img src="docs/demo.webp" width="720" alt="A tour: Home, a playlist, its order, a song's menu, the library, the player, the lyrics, the light colours">
 
+> [!WARNING]
+> spotiPSP is experimental, and it needs Spotify Premium.
+>
+> Even with Premium, your songs may not play. Spotify is closing players like this one to newer accounts, and nobody has found a way around it. You would still sign in and browse, then spotiPSP says that Spotify refuses the songs.
+>
+> Spotify has not approved this program: use it at your own risk.
+
+Tried it? [Tell us how it went](https://github.com/klNuno/spotiPSP/issues/new/choose), even when everything worked. It was made on one PSP-3000, so every other console, router and account teaches us something.
+
 **[Download](https://github.com/klNuno/spotiPSP/releases/latest)** `spotiPSP.zip`, or [build it](#build).
 
 The pictures come from the program running in PPSSPP, with invented songs.
@@ -11,7 +20,7 @@ The pictures come from the program running in PPSSPP, with invented songs.
 ## What you need
 
 - A PSP with custom firmware. ARK is the one it is tested with.
-- A Premium account. Spotify refuses its songs to some of them in this kind of player, for a reason [not found yet](https://github.com/librespot-org/librespot/issues/1649): spotiPSP then says so.
+- A Premium account, and rather an old one. Spotify is retiring the kind of device spotiPSP passes for: it still serves the accounts that played on one within the last year, and [refuses more and more of the others](https://github.com/librespot-org/librespot/issues/1649), the newest first.
 - A 2.4 GHz Wi-Fi, open, WEP, WPA or WPA2. No PSP can do WPA3 alone: choose WPA2/WPA3 on the router. WPA2 needs a firmware that supports it: ARK does, 6.61 PRO needs [wpa2psp](https://github.com/Kethen/wpa2psp).
 
 | Console | |
@@ -21,7 +30,7 @@ The pictures come from the program running in PPSSPP, with invented songs.
 | PSP-1000 | The same, in its 24 MB, with a playlist of 3,764 songs open. Not tried on a real one |
 | PSP Street | No Wi-Fi, so no music: it says so |
 
-The emulator does not show how fast a real PSP is, nor how good its Wi-Fi. The [hardware test](#hardware-test) measures yours in one minute: hold R at the start. If you own one of those, an [issue](https://github.com/klNuno/spotiPSP/issues) with its results helps.
+The emulator does not show how fast a real PSP is, nor how good its Wi-Fi. The [hardware test](#hardware-test) measures yours in one minute: hold R at the start. If you own one of those, [send us its results](https://github.com/klNuno/spotiPSP/issues/new?template=1-feedback.yml).
 
 ## Install
 
@@ -77,9 +86,9 @@ On a console where Circle confirms, as in Japan, Circle and Cross change places 
 
 - Songs stop: turn off WLAN Power Save in the PSP's Power Save Settings, and move closer to the router.
 - The phone does not list `spotiPSP`: a guest network hides devices from each other. Use the main one.
-- "No songs for this account": it is not Premium, or it is one of those Spotify refuses here. Another program built on librespot would get the same answer.
+- "No songs for this account": it is not Premium, or Spotify refuses it [in this kind of player](#what-you-need). Another program built on librespot would get the same answer.
 - "The date is wrong": set the PSP's clock. Secure connections depend on it.
-- Anything else: `spotipsp.log`, beside the program, tells what happened. It never holds your account. The one of the start before is `spotipsp.previous.log`.
+- Anything else: `spotipsp.log`, beside the program, tells what happened. It never holds your account, but it does name the songs you played. The one of the start before is `spotipsp.previous.log`. Attach both to a [bug report](https://github.com/klNuno/spotiPSP/issues/new?template=2-bug.yml).
 
 ### Hardware test
 
@@ -142,6 +151,10 @@ With a signed-in account, and taking over its playback: `tools/login.py --import
 An empty `network-only.flag` beside `EBOOT.PBP` keeps the program to browsing.
 
 </details>
+
+## Contributing
+
+Results from other consoles, bug reports and fixes are all welcome: [CONTRIBUTING.md](.github/CONTRIBUTING.md) says how. For a security problem, see [SECURITY.md](.github/SECURITY.md).
 
 ## Credits and license
 
