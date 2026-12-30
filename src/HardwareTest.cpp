@@ -72,7 +72,7 @@ Decoded decode(const std::vector<uint8_t> &data){
 void frame(){
     Draw::begin();
     Draw::rect(0,0,480,272,Black);Draw::round(4,4,472,264,8,rgb(0x1e3264));Draw::gradient(4,16,472,150,rgb(0x1e3264),Base);Draw::rect(4,166,472,94,Base);Draw::round(4,244,472,24,8,Base);
-    Draw::icon(Draw::Logo,28,26,White);Draw::text(Font::Head,46,32,"Hardware test",White);
+    Draw::icon(Draw::Logo,30,26,White);Draw::text(Font::Head,52,32,"Hardware test",White);
     // While music plays the screen changes at every frame.
     if(angle>0)for(int i=0;i<3;i++)Draw::circle(440+i*9,26,3,alpha(White,.3f+.7f*std::max(0.f,sinf(angle-i*.9f))));
     int y=60,first=std::max(0,int(lines.size())-9);

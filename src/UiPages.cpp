@@ -85,7 +85,7 @@ void Ui::bars(int x,int y){
 void Ui::signIn(){
     int state=runtime.status;auto login=runtime.loginSnapshot();
     Draw::rect(0,0,480,272,Base);
-    Draw::icon(Draw::LogoBig,240,48,Ink);
+    Draw::logo(240,43);
     auto wifi=state==-1?wifiProblem():WifiProblem::None;bool date=state==Runtime::ApiFailed&&clockWrong();
     const char *title=state==0?"Connecting to Wi-Fi":state==1?"Logging in":state==2?"Loading your account":state==Runtime::Pairing?"Log in with your phone":
         state==Runtime::SavedAccount?"Welcome back":wifi==WifiProblem::SwitchOff?"The WLAN switch is off":wifi==WifiProblem::NoProfile?"No Wi-Fi is set up":state==-1?"You're offline":

@@ -153,14 +153,61 @@ def shrink(im, size):
     return im.resize((size, size), Image.LANCZOS)
 
 
-def drawing(name, width):
-    """One of the drawings beside this file: mark.svg, icon.svg, picture.svg."""
-    svg = (HERE / f'{name}.svg').read_text()
-    return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width))))
+def mark(width=28, height=18, scale=8):
+    """The logo in one colour, for the small places."""
+    svg = (HERE / 'mark.svg').read_text()
+    im = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width * scale))))
+    return im.getchannel('A').resize((width, height), Image.LANCZOS)
 
 
-def logo(size, scale=8):
-    return shrink(drawing('mark', size * scale).getchannel('A'), size)
+def console(width):
+    """The logo: a PSP that wears headphones, on nothing. Made from a photograph
+    in the public domain, Sony-PSP-1000-Body by Evan-Amos on Wikimedia Commons."""
+    im = Image.open(HERE / 'console.webp').convert('RGBA')
+    im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+    return im.filter(ImageFilter.UnsharpMask(.6, 50, 0))
+
+
+def ground(width, height, stops, direction):
+    """A slope of colours: (place, colour) along `direction`."""
+    y, x = np.mgrid[0:height, 0:width]
+    t = (x / width * direction[0] + y / height * direction[1]) / sum(direction)
+    places, colours = [p for p, _ in stops], np.array([[int(c[i:i + 2], 16) for i in (0, 2, 4)] for _, c in stops], float)
+    return np.stack([np.interp(t, places, colours[:, i]) for i in range(3)], -1)
+
+
+def lay(pixels, width, x, y, shadow, noise=0.):
+    """The console on a ground, over its shadow."""
+    im = console(width)
+    alpha = Image.new('L', (pixels.shape[1], pixels.shape[0]))
+    alpha.paste(im.getchannel('A'), (x, y + round(shadow)))
+    dark = np.asarray(alpha.filter(ImageFilter.GaussianBlur(shadow)), float)[..., None] / 255 * .55
+    pixels = pixels * (1 - dark) + np.array((40, 8, 20)) * dark
+    pixels += np.random.default_rng(1).uniform(-noise, noise, (*pixels.shape[:2], 1))      # no bands in the dark
+    out = Image.fromarray(pixels.clip(0, 255).round().astype(np.uint8)).convert('RGBA')
+    out.alpha_composite(im, (x, y))
+    return out.convert('RGB')
+
+
+def logo(width=124, colours=256):
+    """The console in the program: a palette, then 128 by 72 texels of 8 bits."""
+    im = Image.new('RGBA', (128, 72))
+    small = console(width)
+    im.paste(small, ((128 - small.width) // 2, (72 - small.height) // 2))
+    a = np.asarray(im, float).reshape(-1, 4)
+    seen = a[:, 3] >= 8
+    points = np.concatenate([a[seen, :3] * a[seen, 3:] / 255, a[seen, 3:]], 1)
+    centres = points[np.random.default_rng(1).choice(len(points), colours - 1, replace=False)]
+    for _ in range(40):
+        near = ((points[:, None] - centres) ** 2).sum(-1).argmin(1)
+        for k in np.unique(near):
+            centres[k] = points[near == k].mean(0)
+    index = np.zeros(len(a), np.uint8)
+    index[seen] = 1 + ((points[:, None] - centres) ** 2).sum(-1).argmin(1)
+    palette = np.zeros((colours, 4))
+    palette[1:, :3], palette[1:, 3] = centres[:, :3] * 255 / centres[:, 3:], centres[:, 3]
+    palette = palette.round().clip(0, 255).astype(np.uint8)
+    (OUT / 'logo.t8').write_bytes(palette.tobytes() + swizzle(index.tobytes(), 128))
 
 
 def icons():
@@ -352,7 +399,7 @@ def icons():
                   Up=one(down).transpose(Image.FLIP_TOP_BOTTOM), Check=one(check), Add=one(add), Minus=one(minus), Mic=one(mic),
                   PlayBig=one(play, 22), PauseBig=one(pause, 22), NextBig=one(following, 24), PreviousBig=flip(one(following, 24)),
                   ShuffleBig=one(shuffle, 20), RepeatBig=one(repeat, 20), RepeatOneBig=one(repeat_one, 20),
-                  HeartLine=one(heart_line), HeartSmall=one(heart, 12), Liked=one(heart, 22), Unliked=one(heart_line, 22), HeartBig=one(heart, 40), NoteBig=one(note, 40), Logo=logo(20), LogoBig=logo(48))
+                  HeartLine=one(heart_line), HeartSmall=one(heart, 12), Liked=one(heart, 22), Unliked=one(heart_line, 22), HeartBig=one(heart, 40), NoteBig=one(note, 40), Logo=mark())
     names = list(images)
     for r in RADII:
         im, d, p, k = canvas(2 * r)
@@ -384,10 +431,11 @@ def icons():
 def menu():
     """What the PSP's own menu shows: the icon, and the picture behind it."""
     XMB.mkdir(parents=True, exist_ok=True)
-    drawing('icon', 144).convert('RGB').save(XMB / 'ICON0.PNG', optimize=True)
-    picture = np.asarray(drawing('picture', 480).convert('RGB'), np.float32)      # a little noise: no bands in the dark
-    picture = picture + np.random.default_rng(1).uniform(-.5, .5, (*picture.shape[:2], 1))
-    Image.fromarray(picture.clip(0, 255).round().astype(np.uint8)).save(XMB / 'PIC1.PNG', optimize=True)
+    warm = ground(144, 80, [(0, 'ffd24a'), (.5, 'ff9a2e'), (1, 'f0562a')], (.5, 1))
+    lay(warm, 132, 6, 4, 2.5).save(XMB / 'ICON0.PNG', optimize=True)
+    # White text goes over its left half: it stays dark there.
+    dark = ground(480, 272, [(0, '2a0d1c'), (.45, '5a1a22'), (.8, 'b8431f'), (1, 'e8792a')], (1, .35))
+    lay(dark, 212, 258, 84, 9, .5).save(XMB / 'PIC1.PNG', optimize=True)
 
 
 RADII = (2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 22)
@@ -395,7 +443,7 @@ RADII = (2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 22)
 if __name__ == '__main__':
     OUT.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor() as pool:
-        jobs = [pool.submit(bake_font, *f) for f in FONTS] + [pool.submit(icons), pool.submit(menu)]
+        jobs = [pool.submit(bake_font, *f) for f in FONTS] + [pool.submit(icons), pool.submit(logo), pool.submit(menu)]
         for job in jobs:
             job.result()
     for f in sorted(OUT.iterdir()):
