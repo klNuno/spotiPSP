@@ -112,14 +112,15 @@ public:
      * @brief Changes playback to next queued track.
      *
      * Will go back to first track if current track is last track in queue.
-     * In that case, it will pause if repeat is disabled.
+     * In that case, it will pause.
+     * @param past leaves the track even when it repeats
      */
-    bool nextTrack();
+    bool nextTrack(bool past = false);
 
     /**
      * @brief The one nextTrack() would lead to, nullptr at the end of the queue unless it wraps.
      */
-    const TrackRef *following(bool wrap) const;
+    const TrackRef *following(bool wrap, bool past = false) const;
 
     /**
      * @brief Changes playback to previous queued track.

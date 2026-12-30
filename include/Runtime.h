@@ -41,7 +41,6 @@ class Runtime {
     // The decoder runs up to three seconds ahead of the ear. What it announces
     // is shown when the sound buffered before it has been heard.
     struct Later { uint32_t mark; std::function<void()> run; };
-    bool skipping=false;                         // the end of this one was cut short
     std::mutex laterMutex;
     std::deque<Later> later;
     void whenHeard(std::function<void()>);
@@ -63,7 +62,8 @@ public:
     std::atomic<int> loadPosition{0};
     std::atomic<bool> ending{false};             // the last song of the queue is decoded, its end still plays
     std::atomic<bool> ended{false};              // the queue played to its end
-    unsigned finished=0;                         // songs heard to their end. GUI thread
+    unsigned finished=0;                         // lists heard to their end. GUI thread
+    std::atomic<bool> lastRound{false};          // the sleep timer waits for that end: whatever repeats, there is one
     std::atomic<bool> credentialsSaved{true};
     enum Trouble { None, NoWifi, NoSpotify, Refused };
     std::atomic<int> trouble{None};              // for more than two seconds

@@ -2,13 +2,20 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <algorithm>
 // Five bands, up to 12 dB each way, on the samples about to be played. The
-// output thread runs it outside of every lock: 3 to 5 % of 333 MHz with all
+// output thread runs it outside of every lock: 3 to 6 % of 333 MHz with all
 // five, by the model of tools/cycles, nothing with none.
+//
+// What a band raises never costs the others anything. Spotify's level for the
+// song leaves most of them room, so it is applied here and not after; where the
+// sum is still too loud for the output, only what was raised is held back.
 class Equalizer {
 public:
     static constexpr int Bands=5,Most=12;
     static constexpr int Centers[Bands]={60,230,910,3600,14000};
+    static constexpr int Ahead=64;              // frames it comes out late, to see a peak before it is played
     using Levels=std::array<int8_t,Bands>;      // dB
     struct Preset { const char *name; Levels levels; };
     static constexpr Preset Presets[]={{"Off",{0,0,0,0,0}},{"Bass booster",{6,3,0,0,0}},{"Bass reducer",{-6,-3,0,0,0}},{"Treble booster",{0,0,0,3,6}},
@@ -16,34 +23,39 @@ public:
     static const char *nameOf(const Levels &l){for(auto &p:Presets)if(p.levels==l)return p.name;return "Custom";}
 
     explicit Equalizer(const Levels &levels={}){
-        for(int i=0;i<Bands;i++){
-            if(!levels[i])continue;
+        // What is turned down comes first: it makes room for the rest.
+        for(int up=0;up<2;up++)for(int i=0;i<Bands;i++){
+            if(!levels[i]||(levels[i]>0)!=bool(up))continue;
             // Peaking filters of the Audio EQ Cookbook, 1.1 wide.
             float a=powf(10,levels[i]/40.f),w=2*float(M_PI)*Centers[i]/44100,alpha=sinf(w)/2.2f,d=1+alpha/a;
             filters_[used_++]={(1+alpha*a)/d,-2*cosf(w)/d,(1-alpha*a)/d,(1-alpha/a)/d,{}};
+            if(!up)cuts_=used_;
         }
-        // Turned down by the most the bands add up to, so that nothing clips.
-        float top=1;
-        auto look=[&](float f){float gain=1;for(int i=0;i<used_;i++)gain*=filters_[i].at(2*float(M_PI)*f/44100);top=fmaxf(top,gain);};
-        if(used_){for(float f=20;f<22000;f*=1.06f)look(f);for(int f:Centers)look(f);}
-        volume_=1/top;
     }
     bool on() const {return used_>0;}
-    float volume() const {return volume_;}
     // A song that starts after a silence owes nothing to the one before.
-    void rest(){for(auto &f:filters_)f.memory[0]=f.memory[1]={};}
-    void run(int16_t (*pcm)[2],int frames){
-        if(!used_)return;
-        float work[64][2];
-        for(int from=0;from<frames;from+=64){
-            int n=frames-from<64?frames-from:64;auto out=pcm+from;
-            for(int i=0;i<n;i++){work[i][0]=out[i][0]*volume_;work[i][1]=out[i][1]*volume_;}
+    void rest(){for(auto &f:filters_)f.memory[0]=f.memory[1]={};held_={};room_=share_=1;}
+    // `frames`: a multiple of Ahead. `volume`: 1 at most.
+    void run(int16_t (*pcm)[2],int frames,float volume=1){
+        for(int from=0;from<frames;from+=Ahead){
+            auto out=pcm+from;
+            if(!used_){if(volume!=1)for(int i=0;i<Ahead;i++)for(int c=0;c<2;c++)out[i][c]=int16_t(out[i][c]*volume);continue;}
+            Slice next;
+            for(int i=0;i<Ahead;i++){next.raised[i][0]=out[i][0]*volume;next.raised[i][1]=out[i][1]*volume;}
             // Both sides in one go: one fills the time the other waits for its sums.
-            for(int k=0;k<used_;k++)filters_[k].run(work,n);
-            for(int i=0;i<n;i++)for(int c=0;c<2;c++){float v=work[i][c];out[i][c]=int16_t(v>32767?32767:v<-32768?-32768:v);}
+            for(int k=0;k<cuts_;k++)filters_[k].run(next.raised,Ahead);
+            memcpy(next.plain,next.raised,sizeof(next.plain));
+            for(int k=cuts_;k<used_;k++)filters_[k].run(next.raised,Ahead);
+            float room=roomIn(next),before=share_;
+            // Down in time for the peak that comes, up again in half a second.
+            share_=std::min({room_,room,before+(1-before)*.004f});room_=room;
+            if(before<1||share_<1)hold(before,(share_-before)/Ahead);
+            for(int i=0;i<Ahead;i++)for(int c=0;c<2;c++){float v=held_.raised[i][c];out[i][c]=int16_t(v>32767?32767:v<-32768?-32768:v);}
+            held_=next;
         }
     }
 private:
+    struct Slice { float plain[Ahead][2],raised[Ahead][2]; };
     struct Filter {
         float b0,b1,b2,a2;struct { float s,t; } memory[2];      // a1 is b1 in this family
         __attribute__((noinline)) void run(float (*work)[2],int n){
@@ -59,11 +71,21 @@ private:
             if(u*u+v*v<1e-12f)u=v=0;
             memory[0]={s,t};memory[1]={u,v};
         }
-        float at(float w) const {
-            float c=cosf(w),s=sinf(w),c2=cosf(2*w),s2=sinf(2*w);
-            float nr=b0+b1*c+b2*c2,ni=b1*s+b2*s2,dr=1+b1*c+a2*c2,di=b1*s+a2*s2;
-            return sqrtf((nr*nr+ni*ni)/(dr*dr+di*di));
-        }
     };
-    std::array<Filter,Bands> filters_={};int used_=0;float volume_=1;
+    // How much of what was raised fits in this slice: 1 for all of it.
+    static float roomIn(const Slice &s){
+        float share=1;
+        for(int i=0;i<Ahead;i++)for(int c=0;c<2;c++){
+            float v=s.raised[i][c];if(v<=Full&&v>=-Full)continue;
+            float a=s.plain[i][c],most=v>0?Full:-Full;
+            share=std::min(share,v>0?(a<most?(most-a)/(v-a):0):(a>most?(most-a)/(v-a):0));
+        }
+        return share;
+    }
+    __attribute__((noinline)) void hold(float share,float step){
+        for(int i=0;i<Ahead;i++,share+=step)for(int c=0;c<2;c++){float a=held_.plain[i][c];held_.raised[i][c]=a+share*(held_.raised[i][c]-a);}
+    }
+    static constexpr float Full=32700;
+    std::array<Filter,Bands> filters_={};int cuts_=0,used_=0;
+    Slice held_={};float room_=1,share_=1;      // of the slice held back, and what the last one ended on
 };

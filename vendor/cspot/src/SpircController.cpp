@@ -48,7 +48,7 @@ void SpircController::update() {
     }
     for (auto &event : ready) event();
     player->update();
-    if (!loading) player->prepare(stopped ? nullptr : state->following(repeatQueue && !queueContinues));
+    if (!loading) player->prepare(stopped ? nullptr : state->following(repeatQueue && !queueContinues && !lastRound, lastRound));
 
     // Not while the last word is still waiting for the network.
     auto now = std::chrono::steady_clock::now();
@@ -66,17 +66,31 @@ void SpircController::songEnded() {
 
 void SpircController::goOn() {
     // nextTrack() wraps to index 0 and pauses at the end of the queue.
-    if (state->nextTrack()) {
+    if (state->nextTrack(lastRound)) {
         loadTrack(0, pauseAsked, true);
     } else if (queueContinues) {
-        queueEnded();   // the app sends the next part of a long list
-    } else if (repeatQueue) {
+        askMore();
+    } else if (repeatQueue && !lastRound) {
         loadTrack(0, pauseAsked, true);
     } else {
         stopped = true;
         sendEvent(CSpotEventType::QUEUE_END);
         notify();
     }
+}
+
+// The app sends the next part of a long list, or says endQueue().
+void SpircController::askMore() {
+    asksMore = true;
+    queueEnded();
+}
+
+void SpircController::endQueue() {
+    if (!asksMore) return;   // a song was asked for since
+    asksMore = false;
+    stopped = true;
+    sendEvent(CSpotEventType::QUEUE_END);
+    notify();
 }
 
 void SpircController::loadFailed(int code) {
@@ -199,23 +213,22 @@ void SpircController::moveQueue(int by) {
 
 void SpircController::nextSong() {
     if (queueMoving) return moveQueue(1);
+    if (asksMore) return;   // a skip already led to the end, the app says what comes in a moment
     skipTo();
     backToShown();
     // "Repeat this track" holds at its end, not against a skip.
-    bool repeatTrack = state->innerFrame.state.repeat;
-    state->setRepeat(false);
     int left = state->innerFrame.state.playing_track_index;
-    bool more = state->nextTrack();
-    state->setRepeat(repeatTrack);
-    if (more) {
+    if (state->nextTrack(true)) {
         loadTrack();
-    } else if (queueContinues) {
+        return notify();
+    }
+    previousIndex = left;   // still the song shown
+    if (queueContinues) {
         pauseAsked = false;
-        queueEnded();
-    } else if (repeatQueue) {
+        askMore();
+    } else if (repeatQueue && !lastRound) {
         loadTrack();
     } else {
-        previousIndex = left;   // still the song shown
         stopped = true;
         sendEvent(CSpotEventType::QUEUE_END);
     }
@@ -515,7 +528,7 @@ void SpircController::loadTrack(uint32_t position_ms, bool isPaused, bool follow
     sendEvent(CSpotEventType::LOAD, (int) position_ms);
     state->setPlaybackState(PlaybackState::Loading);
     pauseAsked = isPaused;
-    stopped = false;
+    stopped = asksMore = false;
     followsSong = follows;
     loading = true;
     loadPositionMs = position_ms;

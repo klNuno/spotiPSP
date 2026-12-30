@@ -382,6 +382,114 @@ def modes():
         check(c.state()['underruns'] == 0, 'no gap was counted')
 
 
+def reach(c, key, wanted, button):
+    """Presses until the state is as wanted: one press shows in it a frame after it is taken."""
+    for _ in range(12):
+        before = c.state()[key]
+        if before == wanted:
+            return
+        c.press(button(before) if callable(button) else button)
+        c.until(lambda s: s[key] != before, 2)
+    raise RuntimeError(f'{key} is {c.state()[key]}, never {wanted}')
+
+
+def setting(c, row):
+    """Opens Settings on a line, with the buttons."""
+    if c.state()['section'] != 4:
+        reach(c, 'menu_open', True, 'left')
+        reach(c, 'menu', 4, 'down')
+        reach(c, 'section', 4, 'cross')
+    reach(c, 'setting', row, lambda at: 'down' if at < row else 'up')
+
+
+def timer(c, choice):
+    """Sets the sleep timer: 0 is Off, 5 the end of the playlist."""
+    setting(c, 3)
+    c.press('cross')
+    c.until(lambda s: s['choices'], 2)
+    reach(c, 'choice', choice, lambda at: 'down' if at < choice else 'up')
+    reach(c, 'choices', [], 'cross')
+    return c.state()
+
+
+def bedtime():
+    """The sleep timer at the end of a list, whatever repeats."""
+    from access_point import REPEAT
+    with Console() as c:
+        def repeat(mode):
+            reach(c, 'player_open', True, 'select')
+            reach(c, 'repeat', mode, 'triangle')
+            reach(c, 'player_open', False, 'select')
+
+        def near(n):
+            c.do('seek_to', 177000)
+            return c.hears(n, 'near its end', at=177, by=2)
+
+        def over(what, mode):
+            s = c.until(lambda s: s['paused'], 6)
+            check(s['paused'] and c.quiet() and not s['playback_error'], what)
+            s = c.until(lambda s: not s['sleep_timer'], 1)
+            check(s['sleep_timer'] == 0 and s['repeat'] == mode, 'the timer is spent, and what he repeats is as he left it')
+        c.list(1)
+        c.play(4, 1004, 'the last song but one')
+        repeat(2)
+        check(timer(c, 5)['sleep_timer'] == -1, 'the timer, with this song on repeat')
+        near(1004)
+        c.hears(1005, 'the last one follows all the same', at=0)
+        near(1005)
+        over('and there the music stops', 2)
+        c.press('start')
+        c.hears(1000, 'Start plays the list again', at=0)
+        c.exact('that song repeats once more', near(1000), 1000, 1000, seconds=5)
+        repeat(1)
+        c.list(1)
+        c.play(5, 1005, 'the last song, in a list on repeat')
+        timer(c, 5)
+        timer(c, 0)
+        c.exact('the timer put off again: the first follows the last', near(1005), 1005, 1000, seconds=5)
+        c.list(1)
+        c.play(5, 1005, 'the last song again')
+        timer(c, 5)
+        near(1005)
+        over('with the timer the music stops there', 1)
+        repeat(0)
+        c.list(1)
+        c.play(5, 1005, 'the last song, nothing on repeat here')
+        c.ap.phone(REPEAT, repeat=True)
+        c.exact('a phone puts it on repeat', near(1005), 1005, 1005, seconds=5)
+        timer(c, 5)
+        c.ap.phone(REPEAT, repeat=True)
+        near(1005)
+        over('the timer stops it all the same', 0)
+        check(c.state()['underruns'] == 0, 'no gap was counted')
+
+
+def tones():
+    """The equalizer on the console's own sound: what it raises, and what it leaves alone."""
+    with Console() as c:
+        def loud(levels):
+            reach(c, 'tones', levels, 'square')
+            c.wait(1)
+            return c.sound.hear()[2]
+        c.list(1)
+        c.play(0, 1000, 'a song starts')
+        setting(c, 2)
+        reach(c, 'tuning', True, 'cross')
+        flat = loud([0] * 5)
+        bass = loud([6, 3, 0, 0, 0])
+        check(abs(bass / flat - 1) < .02, f'more bass leaves a high note as loud as it was ({20 * np.log10(bass / flat):+.2f} dB)')
+        treble = loud([0, 0, 0, 3, 6])
+        check(1.15 < treble / flat < 1.23, f'more treble raises it as the curve says, 1.5 dB at 6,800 Hz ({20 * np.log10(treble / flat):+.2f} dB)')
+        loud([0] * 5)
+        c.exact('none again: the sound untouched', c.sound.now(), 1000)
+        loud([6, 3, 0, 0, 0])
+        reach(c, 'tuning', False, 'circle')
+        c.press('r')
+        now = c.hears(1001, 'a curve does not hold a skip back', at=0)
+        c.wait(2)
+        c.smooth('and leaves no hole', now)
+
+
 def files():
     """The three qualities, and songs that lack something."""
     with Console() as c:
@@ -478,19 +586,22 @@ def keys():
     with Console() as c:
         c.list(1)
         c.ap.refuse.extend([3, 3])
+        # Those two before their turn: the player asks for the next key as soon as a song plays.
+        c.ap.refuse_song = {1001: 3, 1002: 1}
         c.play(0, 1000, 'a key refused twice (3), then given', 6)
-        c.ap.refuse.extend([3] * 4)
         c.do('play', 1)
         c.error('Audio key refused (3). Press Start to retry.')
         check(c.quiet() and c.state()['paused'], 'in silence, paused')
+        del c.ap.refuse_song[1001]
         c.press('start')
         c.hears(1001, 'Start asks again', at=0)
+        c.until(lambda s: 1002 in dict(c.ap.keys), 5)       # in advance, refused too
         asked = len(c.ap.keys)
-        c.ap.refuse.append(1)
         c.do('play', 2)
         c.error('No songs for this account: it is not Premium, or too new for this player.')
         c.wait(1)
-        check(len(c.ap.keys) == asked + 1, 'a refusal for good (1) is not asked again')
+        check(len(c.ap.keys) <= asked + 1, 'a refusal for good (1) is not asked again')
+        c.ap.refuse_song.clear()
         c.ap.key_delay = 4
         began = c.clock()
         c.play(3, 1003, 'a key that takes 4 s', 9)
@@ -750,7 +861,7 @@ def long(minutes=15):
         check(min(f for _, f in seen) > 512, f'{min(f for _, f in seen):.0f} KB free at the least')
 
 
-PARTS = {f.__name__: f for f in (rests, modes, lost, torn, files, cuts, slow, queue, loads, thousands, start, keys, sizes, disorder, phone, mute, refused)}
+PARTS = {f.__name__: f for f in (rests, modes, bedtime, tones, lost, torn, files, cuts, slow, queue, loads, thousands, start, keys, sizes, disorder, phone, mute, refused)}
 
 
 def number(uri):

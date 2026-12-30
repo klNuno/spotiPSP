@@ -212,7 +212,7 @@ def level(k):
 
 # --- The links.
 
-HELLO, NOTIFY, LOAD, PLAY, PAUSE, SEEK, PREVIOUS, NEXT, VOLUME = 1, 10, 20, 21, 22, 24, 25, 26, 27
+HELLO, NOTIFY, LOAD, PLAY, PAUSE, SEEK, PREVIOUS, NEXT, VOLUME, REPEAT = 1, 10, 20, 21, 22, 24, 25, 26, 27, 29
 
 
 class Link:
@@ -339,7 +339,7 @@ class Link:
         _, n, rate = struct.unpack('>12sII', file)
         ap.keys.append((n, rate))
         # The key goes with the version that holds the file.
-        code = ap.refuse.popleft() if ap.refuse else 0 if int.from_bytes(body[20:36], 'big') == FIRST + n else 1
+        code = ap.refuse_song[n] if n in ap.refuse_song else ap.refuse.popleft() if ap.refuse else 0 if int.from_bytes(body[20:36], 'big') == FIRST + n else 1
         reply = (0x0e, sequence + struct.pack('>H', code)) if code else (0x0d, sequence + key_of(file))
         if ap.key_delay:
             threading.Timer(ap.key_delay, self.send, reply).start()
@@ -405,6 +405,7 @@ class AccessPoint:
 
     def __init__(self):
         self.refuse = deque()       # codes for the next keys, 0 gives the key
+        self.refuse_song = {}       # the code for one song, however often it is asked for
         self.refuse_login = False
         self.key_delay = 0          # seconds
         self.kbps = 0               # of the songs, 0 for no limit
@@ -482,10 +483,10 @@ class AccessPoint:
                          index=s.get(26, [0])[0], songs=[int.from_bytes(fields(t)[1][0], 'big') - FIRST for t in s.get(27, [])],
                          shuffle=bool(s.get(13, [0])[0]), repeat=bool(s.get(14, [0])[0]))
 
-    def phone(self, kind, songs=(), at=0, position=0, playing=True, volume=65535, active=False):
+    def phone(self, kind, songs=(), at=0, position=0, playing=True, volume=65535, active=False, repeat=False):
         """A frame from an invented phone of the same account, for the player."""
         self.said += 1
-        state = pb((2, 'spotify:playlist:phone'), (4, position), (5, 1 if playing else 2), (26, at),
+        state = pb((2, 'spotify:playlist:phone'), (4, position), (5, 1 if playing else 2), (14, int(repeat)), (26, at),
                    *[(27, pb((1, (FIRST + n).to_bytes(16, 'big')), (2, song(n)))) for n in songs])
         frame = pb((1, 1), (2, 'phone'), (3, '2.0.0'), (4, self.said), (5, kind), (7, pb((1, 'invented'), (10, int(active)), (11, 1), (12, volume), (13, 'Phone'), (15, int(time.time() * 1000)))),
                    (12, state), (13, position), (14, volume), (18, self.told['ident']))

@@ -691,9 +691,13 @@ void Browser::rememberPlayed(){
     libraryVersion++;saveSettings();
 }
 void Browser::continueQueue(){
-    queueOffset+=100;
-    if(queueOffset>=int(playingQueue.size())){if(repeat!=RepeatAll)return;queueOffset=0;}
-    lastIndex=queueOffset;sendQueue(Send::After);
+    int next=queueOffset+100;
+    if(next>=int(playingQueue.size())){
+        // The player waits for an answer, be it no.
+        if(repeat!=RepeatAll||runtime.lastRound){runtime.command([](SpircController &p){p.endQueue();});return;}
+        next=0;
+    }
+    lastIndex=queueOffset=next;sendQueue(Send::After);
 }
 // The player holds the songs from queueOffset on: only it knows that the song
 // left is the first of them, after skips whose titles are not shown yet.

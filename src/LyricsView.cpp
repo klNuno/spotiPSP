@@ -38,7 +38,7 @@ void LyricsView::lay(int w){
 bool LyricsView::step(float dt,const PlayerModel::Snapshot &song,bool wanted,bool shown){
     if(song.uri!=uri){
         uri=song.uri;words=std::make_shared<Lyrics>();at=uri.empty()?None:Waiting;tries=0;askAt=nowMicros()+600000;   // not for each song skipped
-        rows.clear();middles.clear();width=0;active=before=picked=-1;scroll=target=0;lit=1;
+        rows.clear();middles.clear();width=0;active=before=picked=-1;scroll=target=0;lit=1;placed=false;
     }
     if(!wanted)return false;
     bool calm=!runtime.audio||runtime.model.isPaused()||runtime.audio->buffered()>=128*1024;
@@ -51,9 +51,11 @@ bool LyricsView::step(float dt,const PlayerModel::Snapshot &song,bool wanted,boo
     if(at==Waiting&&shown){angle+=dt*5;moving=true;}
     if(at!=Ready||!view||middles.empty())return moving;
     if(picked>=0&&nowMicros()>rest){picked=-1;moving=true;}
-    int last=std::max(0,tall-view+Gap);
-    if(words->timed){int to=picked>=0?picked:active;target=to<0?0:std::clamp(middles[to]-view*2/5,0,last);}
-    else target=std::clamp(target,0.f,float(last));
+    // The line sung is always at the same height, the first and the last too: at
+    // the ends of the page they would fade. The first one waits there for its turn.
+    if(words->timed)target=middles[std::max(0,picked>=0?picked:active)]-view*2/5;
+    else target=placed?std::clamp(target,float(-Top),float(std::max(-Top,tall-view+Top))):-Top;
+    if(!placed){placed=true;scroll=target;}
     if(scroll!=target){
         // Slower for one line than for a jump, and never behind the singer.
         float far=fabsf(target-scroll);

@@ -38,7 +38,10 @@ void Ui::ask(){
     at=Search;browser.search(words,browser.searchKind);
 }
 void Ui::change(){
-    if(setting==Quality)runtime.quality(runtime.bitrate==96?160:runtime.bitrate==160?320:96);
+    if(setting==Quality){
+        int next=runtime.bitrate==96?160:runtime.bitrate==160?320:96;runtime.quality(next);
+        say(std::to_string(next)+" kbit/s from the next song on");
+    }
     else if(setting==Look){browser.light=!browser.light;setDay(browser.light);browser.saveSettings();}
     else if(setting==Tones)tuning=true;
     else if(setting==SleepTimer)openTimer();
@@ -108,7 +111,7 @@ void Ui::openSort(){
 }
 void Ui::openTimer(){
     offer=Timer;choices.clear();int now=sleep.timer();
-    for(auto &c:{std::pair<const char*,int>{"Off",0},{"15 minutes",15},{"30 minutes",30},{"45 minutes",45},{"1 hour",60},{"End of song",Sleep::EndOfSong}})
+    for(auto &c:{std::pair<const char*,int>{"Off",0},{"15 minutes",15},{"30 minutes",30},{"45 minutes",45},{"1 hour",60},{"End of playlist",Sleep::EndOfList}})
         choices.push_back({c.first,c.second,0,c.second==now});
     choice=0;for(size_t i=0;i<choices.size();i++)if(choices[i].on)choice=int(i);
 }
@@ -128,7 +131,7 @@ void Ui::choose(const Choice &c){
     if(offer==Orders){if(nested())browser.sortBy(TrackSort(c.id));else browser.sortLibraryBy(LibrarySort(c.id));return;}
     if(offer==Timer){
         sleep.set(c.id,nowMicros());
-        say(!c.id?"The sleep timer is off":c.id<0?"The music stops after this song":"The music stops in "+std::to_string(c.id)+" minutes");return;
+        say(!c.id?"The sleep timer is off":c.id<0?"The music stops at the end of the playlist":"The music stops in "+std::to_string(c.id)+" minutes");return;
     }
     if(c.id==AddToQueue){browser.enqueue(chosen.uri);say("Added to your queue");}
     else if(c.id==Like)browser.like(chosen.uri);

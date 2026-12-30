@@ -89,29 +89,26 @@ bool PlayerState::isActive()
     return innerFrame.device_state.is_active;
 }
 
-bool PlayerState::nextTrack()
+bool PlayerState::nextTrack(bool past)
 {
-    if (innerFrame.state.repeat) return true;
+    if (innerFrame.state.repeat && !past) return true;
 
     innerFrame.state.playing_track_index++;
 
     if (innerFrame.state.playing_track_index >= innerFrame.state.track_count)
     {
         innerFrame.state.playing_track_index = 0;
-        if (!innerFrame.state.repeat)
-        {
-            setPlaybackState(PlaybackState::Paused);
-            return false;
-        }
+        setPlaybackState(PlaybackState::Paused);
+        return false;
     }
 
     return true;
 }
 
-const TrackRef *PlayerState::following(bool wrap) const
+const TrackRef *PlayerState::following(bool wrap, bool past) const
 {
     auto &s = innerFrame.state;
-    uint32_t next = s.playing_track_index + (s.repeat ? 0 : 1);
+    uint32_t next = s.playing_track_index + (s.repeat && !past ? 0 : 1);
     if (next >= s.track_count && wrap) next = 0;
     return next < s.track_count ? &s.track[next] : nullptr;
 }

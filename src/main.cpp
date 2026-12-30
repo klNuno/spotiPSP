@@ -67,11 +67,8 @@ static void rest(bool touched){
     bool sounds=heard!=blocks,over=finished!=runtime.finished;blocks=heard;finished=runtime.finished;
     int status=runtime.status;touched|=(status>=0&&status<3)||status==Runtime::Pairing||status==Runtime::SavedAccount||scePowerIsPowerOnline()>0;
     auto what=ui.sleep.step(now,sounds,touched,over);
-    if(what==Sleep::Stop&&runtime.audio){
-        // Now, before the first note of the next song.
-        if(over)runtime.audio->setPaused(true);
-        logLine("sleep timer");stop();
-    }
+    runtime.lastRound=ui.sleep.timer()==Sleep::EndOfList;
+    if(what==Sleep::Stop&&runtime.audio){logLine("sleep timer");if(!over)stop();}
     if(what==Sleep::Suspend){logLine("nothing plays: sleep");logFlush();scePowerRequestSuspend();}
     else scePowerTick(PSP_POWER_TICK_SUSPEND);
 }
@@ -88,6 +85,7 @@ static void likeTheConsole(pspUtilityDialogCommon &c,int size){
 static void showWindow(int (*status)(),int (*update)(int),int (*shut)()){
     bool seen=false;uint64_t began=nowMicros();
     for(;;){
+        if(runtime.queueEnded.exchange(false))browser.continueQueue();     // a long list plays on behind it
         Draw::begin();ui.draw();Draw::rect(0,0,480,272,0xd8000000);Draw::under();
         int s=status();
         if(s==PSP_UTILITY_DIALOG_VISIBLE)update(1);
