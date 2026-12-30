@@ -5,7 +5,7 @@ class NetWorker;
 // Is there a release of spotiPSP newer than this one? GitHub is asked once, by
 // the address its page of the latest release leads to. GUI thread only.
 #ifndef SPOTIPSP_VERSION
-#define SPOTIPSP_VERSION "0.1.0"
+#define SPOTIPSP_VERSION "0.1.1"
 #endif
 class Update {
 public:
