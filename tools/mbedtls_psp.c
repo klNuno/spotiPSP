@@ -1,4 +1,10 @@
-/* The random numbers are in src/Random.cpp. */
+/*
+ *  Copyright The Mbed TLS Contributors
+ *  SPDX-License-Identifier: Apache-2.0 OR GPL-2.0-or-later
+ *
+ *  Adapted from library/net_sockets.c of Mbed TLS 2.28.10 for the PSP by
+ *  meetsu, 2026. The random numbers are in src/Random.cpp.
+ */
 #include "mbedtls/config.h"
 #include "mbedtls/net_sockets.h"
 #include "mbedtls/ssl.h"

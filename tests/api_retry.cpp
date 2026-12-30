@@ -1,6 +1,6 @@
 #include "API.h"
 #include "Utils.h"
-#include <BellLogger.h>
+#include "Log.h"
 #include <cassert>
 #include <cstdlib>
 #include <cstdio>
@@ -18,7 +18,7 @@ int spclient_get(const char *, const std::string &token, uint8_t **out, long *st
 }
 
 int main() {
-    bell::setDefaultLogger();
+    logOutput = logToScreen;
     API api;
     api.set_user("synthetic-user");
     int refreshes = 0;

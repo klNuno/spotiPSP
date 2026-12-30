@@ -6,7 +6,7 @@
 #include <string>
 #include <algorithm>
 #include "pthread.h"
-#include "platform/WrappedSemaphore.h"
+#include "WrappedSemaphore.h"
 #include "Crypto.h"
 #include "Utils.h"
 #include <mutex>

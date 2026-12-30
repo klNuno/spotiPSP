@@ -1,20 +1,12 @@
 #include <PlayerState.h>
-#include <BellLogger.h>
 #include <cassert>
 #include <fstream>
 #include <iterator>
 #include <cstdio>
 std::shared_ptr<ConfigJSON> configMan;
 char deviceId[]="test-device";
-class QuietLogger:public bell::AbstractLogger{
-public:
- void debug(const char*,int,const char*,const char*,...)override{}
- void info(const char*,int,const char*,const char*,...)override{}
- void error(const char*,int,const char*,const char*,...)override{}
-};
 static std::vector<uint8_t> read(const char *path){std::ifstream f(path,std::ios::binary);assert(f);return {std::istreambuf_iterator<char>(f),{}};}
 int main(int argc,char **argv){
-    bell::bellGlobalLogger=std::make_shared<QuietLogger>();
     configMan=std::make_shared<ConfigJSON>("",nullptr);
     auto clock=std::make_shared<TimeProvider>();
     PlayerState state(clock);

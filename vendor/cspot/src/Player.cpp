@@ -8,8 +8,7 @@
 // ov_read returns at most one Vorbis block, 1024 frames at 44.1 kHz.
 static constexpr size_t PCM_BLOCK = 4096;
 
-Player::Player(std::shared_ptr<MercuryManager> manager, std::shared_ptr<AudioSink> audioSink): bell::Task("player", 10 * 1024, -2, 1)
-{
+Player::Player(std::shared_ptr<MercuryManager> manager, std::shared_ptr<AudioSink> audioSink) {
     this->audioSink = audioSink;
     this->manager = manager;
     startTask();
@@ -92,8 +91,7 @@ void Player::feedPCM(uint8_t *data, size_t len)
 
 void Player::runTask()
 {
-    // bell::Task ignores priorities off ESP32. The PCM output then lowers this
-    // one while its buffer is comfortable.
+    // The PCM output lowers it while its buffer is comfortable.
     setTaskPriority(TaskPriority::Decode);
     uint8_t *pcmOut = (uint8_t *) malloc(PCM_BLOCK);
     std::scoped_lock lock(this->runningMutex);

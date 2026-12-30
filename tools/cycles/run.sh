@@ -6,7 +6,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 audio=${1:-build/audio}
 out=${OUT:-build/cycles}
-tremor=${TREMOR:-vendor/cspot/bell/tremor}
+tremor=${TREMOR:-vendor/tremor}
 mkdir -p "$out"
 sim=build/cycles/sim; mkdir -p build/cycles
 [ "$sim" -nt tools/cycles/sim.cpp ] || g++ -std=c++17 -O2 -o "$sim" tools/cycles/sim.cpp

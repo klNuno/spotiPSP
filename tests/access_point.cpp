@@ -2,7 +2,7 @@
 // only the first one, a server that was down kept the player away.
 #include "Session.h"
 #include "ConfigJSON.h"
-#include <BellLogger.h>
+#include "Log.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -22,7 +22,7 @@ static std::string tried(bool login=false){
     return PlainConnection::last;
 }
 int main(){
-    bell::setDefaultLogger();
+    logOutput = logToScreen;
     configMan=std::make_shared<ConfigJSON>("",nullptr);
     check(tried()=="a.test:4070"&&tried()=="b.test:443"&&lists==1,"after a failure the next one, from the same list");
     check(tried(true)=="c.test:80"&&tried()=="c.test:80"&&lists==1,"the one that worked comes first");

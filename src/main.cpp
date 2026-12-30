@@ -139,7 +139,7 @@ static Ui::Pad readPad(){
 static void hardwareTest(){HardwareTest::run();takePresses();}
 
 int main(){
-    bell::calmFloats();
+    calmFloats();
     start_pthread(systemThread,nullptr,32*1024);
     remove("spotipsp.previous.log");rename("spotipsp.log","spotipsp.previous.log");
     scePowerSetClockFrequency(333,333,166);

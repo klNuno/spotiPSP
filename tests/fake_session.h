@@ -1,7 +1,7 @@
 #pragma once
 // The link to Spotify, for tests/link.cpp: the test plays the server. It holds
 // what is sent, answers by hand, and takes the network away.
-#include "platform/WrappedMutex.h"
+#include "WrappedMutex.h"
 #include "LoginBlob.h"
 #include "Packet.h"
 #include "Utils.h"

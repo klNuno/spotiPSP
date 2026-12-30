@@ -1,5 +1,4 @@
 #include "AudioChunkManager.h"
-#include "BellUtils.h"
 #include "Logger.h"
 #include "TaskPriority.h"
 
@@ -13,7 +12,7 @@ void spotipsp_test_drop_chunk(int nth) { testDropNth = nth < 0 ? 0 : nth > 8 ? 8
 #endif
 
 AudioChunkManager::AudioChunkManager()
-    : bell::Task("AudioChunkManager", 4 * 1024, 0, 1) {
+     {
     this->chunks = std::vector<std::shared_ptr<AudioChunk>>();
     startTask();
 }

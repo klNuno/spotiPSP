@@ -1,4 +1,4 @@
-# Prints vendor/cspot/bell/tremor/synthesis_tables.h: python3 tools/synthesis_tables.py
+# Prints vendor/tremor/synthesis_tables.h: python3 tools/synthesis_tables.py
 import math
 from struct import pack,unpack
 def f(x):

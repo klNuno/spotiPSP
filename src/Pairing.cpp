@@ -43,7 +43,7 @@ int recv(int fd,void* data,size_t size,int flags){int n=sceNetInetRecv(fd,data,s
 int send(int fd,const void* data,size_t size,int flags){return sceNetInetSend(fd,data,size,flags);}
 int sendto(int fd,const void* data,size_t size,int flags,const sockaddr* addr,socklen_t length){return sceNetInetSendto(fd,data,size,flags,addr,length);}
 int select(int count,fd_set* read,fd_set* write,fd_set* error,timeval* timeout){
-    SceNetInetTimeval wait{int(timeout->tv_sec),int(timeout->tv_usec)};
+    SceNetInetTimeval wait{uint32_t(timeout->tv_sec),uint32_t(timeout->tv_usec)};
     return sceNetInetSelect(count,read,write,error,&wait);
 }
 #else

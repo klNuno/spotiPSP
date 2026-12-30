@@ -21,8 +21,6 @@ body:
         - Every time
         - Sometimes
         - Once
-    validations:
-      required: true
   - type: dropdown
     id: console
     attributes:
@@ -35,8 +33,6 @@ body:
         - PSP Street (E1000)
         - PS Vita, in Adrenaline
         - Emulator
-    validations:
-      required: true
   - type: input
     id: firmware
     attributes:

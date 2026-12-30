@@ -2,8 +2,7 @@
 #define CSPOT_TASKPRIORITY_H
 
 // A PSP runs the ready thread with the lowest number and never shares the CPU
-// between equals, so every thread states its place. bell::Task cannot: it only
-// knows ESP32 priorities.
+// between equals, so every thread states its place.
 enum class TaskPriority : int {
     Output = 0x12,      // feeds the audio hardware, every 23 ms
     Stack = 0x15,       // the firmware's own network threads: whoever waits for them comes after

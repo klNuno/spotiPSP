@@ -165,7 +165,7 @@ bool start_pthread(void *(*fn)(void *), void *arg, size_t stack) {
     pthread_attr_setdetachstate(&attr,PTHREAD_CREATE_DETACHED);
     pthread_t t; int r=pthread_create(&t,&attr,[](void *p)->void*{
         Start s=*static_cast<Start*>(p);delete static_cast<Start*>(p);
-        bell::calmFloats();return s.fn(s.arg);
+        calmFloats();return s.fn(s.arg);
     },first);
     pthread_attr_destroy(&attr); if(r)delete first; return r==0;
 }

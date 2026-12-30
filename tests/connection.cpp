@@ -2,7 +2,7 @@
 // 130 calls to the network, each a packet of its own on the Wi-Fi, on the
 // thread that answers the buttons.
 #include "ShannonConnection.h"
-#include "BellLogger.h"
+#include "Log.h"
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -28,7 +28,7 @@ static std::shared_ptr<PlainConnection> link(int own) {
 
 int main() {
     alarm(20);
-    bell::setDefaultLogger();
+    logOutput = logToScreen;
     int pair[2];
     check(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0, "two ends");
     int room = 16 * 1024;

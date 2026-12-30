@@ -144,7 +144,7 @@ struct hostent *__wrap_gethostbyname(const char *name){
 // from the very threads that receive its answer. And it puts the firmware's own
 // socket numbers, up to 255, in sets of 64 bits: from 64 on it writes beside
 // them. This one names the sockets it asks for, less and less often.
-// The descriptors of libcglue (fdman.h, not installed), as SDK v20260901 has them.
+// The descriptors of libcglue (fdman.h, not installed), as SDK v20261203 has them.
 struct Descriptor{uint32_t id,flags,users;char *file;uint8_t type;};
 extern Descriptor *__descriptormap[];
 int __wrap_select(int n,fd_set *in,fd_set *out,fd_set *bad,timeval *limit){

@@ -3,6 +3,7 @@
 #include <cJSON.h>
 #include <algorithm>
 #include <cstring>
+#include <mbedtls/base64.h>
 #include <stdexcept>
 
 namespace {
@@ -126,10 +127,10 @@ std::shared_ptr<LoginBlob> PairingProtocol::decode(const std::map<std::string, s
     auto user = fields.at("userName");
     if (user.empty() || user.size() >= sizeof(LoginCredentials{}.username))
         throw std::invalid_argument("username size");
-    auto peer = unbase64(fields.at("clientKey"), DH_KEY_SIZE);
-    peer.insert(peer.begin(), DH_KEY_SIZE - peer.size(), 0);
-    Bytes minimum(DH_KEY_SIZE, 0); minimum.back() = 1;
-    Bytes maximum(DHPrime, DHPrime + sizeof(DHPrime)); --maximum.back();
+    auto peer = unbase64(fields.at("clientKey"), Crypto::DhSize);
+    peer.insert(peer.begin(), Crypto::DhSize - peer.size(), 0);
+    Bytes minimum(Crypto::DhSize, 0); minimum.back() = 1;
+    Bytes maximum(Crypto::DhPrime, Crypto::DhPrime + Crypto::DhSize); --maximum.back();
     if (!(minimum < peer && peer < maximum)) throw std::invalid_argument("public key range");
     auto wire = unbase64(fields.at("blob"), 8192);
     if (wire.size() <= 36) throw std::invalid_argument("encrypted blob size");

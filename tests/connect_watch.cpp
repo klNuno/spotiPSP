@@ -3,7 +3,7 @@
 #include "ConnectWatch.h"
 #include "WebSocket.h"
 #include "API.h"
-#include <BellLogger.h>
+#include "Log.h"
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
@@ -17,7 +17,7 @@ static void run(uint64_t seconds){
     Clock::end=Clock::now+seconds*Second;Dealer::hosts.clear();Dealer::sent.clear();resolved=0;
 }
 int main(){
-    bell::setDefaultLogger();
+    logOutput = logToScreen;
     API api;
     API::cluster="{\"active_device_id\":\"phone\",\"server_timestamp_ms\":\"110000\",\"devices\":{\"phone\":{\"name\":\"Phone\"}},"
         "\"player_state\":{\"track\":{\"uri\":\"spotify:track:1\"},\"timestamp\":\"100000\",\"position_as_of_timestamp\":\"5000\",\"duration\":\"200000\",\"is_playing\":true}}";

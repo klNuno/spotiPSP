@@ -51,7 +51,7 @@ extern "C" int mbedtls_hardware_poll(void *, unsigned char *out, size_t size, si
     if (first) start();
     ready = true;
     // Since the console was switched on, and the clock on its wall.
-    u64 now[2] = {sceKernelGetSystemTimeWide(), 0};
+    u64 now[2] = {u64(sceKernelGetSystemTimeWide()), 0};
     sceRtcGetCurrentTick(&now[1]);
     stir(now, sizeof(now));
     unsigned char block[64];

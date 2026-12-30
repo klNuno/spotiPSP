@@ -3,7 +3,7 @@
 // seek near the start of a file must not ask for a position below zero.
 #include "fake_mercury.h"
 #include "ChunkedByteStream.h"
-#include "BellLogger.h"
+#include "Log.h"
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -13,7 +13,7 @@ static void check(bool ok, const char *message) { if (!ok) { std::fprintf(stderr
 
 int main() {
     alarm(40);   // a lost chunk must not hang the test either
-    bell::setDefaultLogger();
+    logOutput = logToScreen;
     std::vector<uint8_t> id(20, 1), key(16, 0x42);
     auto manager = std::make_shared<MercuryManager>(MercuryManager::noise(10 * AUDIO_CHUNK_SIZE + 4321), key);
     ChunkedByteStream stream(manager);

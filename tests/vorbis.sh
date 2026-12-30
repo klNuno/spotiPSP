@@ -1,9 +1,9 @@
 #!/bin/sh
 set -eu
 mkdir -p build/native
-tremor=vendor/cspot/bell/tremor
+tremor=vendor/tremor
 gcc -g -O2 -w -fsanitize=address,undefined -fno-sanitize-recover=all -fno-sanitize=shift,signed-integer-overflow -I"$tremor" \
-  tests/vorbis.c $(ls "$tremor"/*.c | grep -v -e example -e framing) -lm -Wl,--wrap=malloc,--wrap=calloc -o build/native/vorbis
+  tests/vorbis.c $(ls "$tremor"/*.c | grep -v framing) -lm -Wl,--wrap=malloc,--wrap=calloc -o build/native/vorbis
 files=$(sed -n 's/.*{96,.*{320.*/&/p' src/HardwareTest.cpp | grep -o '"[^"]*.ogg",0x[0-9a-f]*' | tr -d '"' | tr , ' ')
 # Close to the console: its player has a stack of 128 KB, which the sanitizers widen, and no block of 16 MB.
 export ASAN_OPTIONS=allocator_may_return_null=1:max_allocation_size_mb=16

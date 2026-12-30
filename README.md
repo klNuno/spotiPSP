@@ -106,7 +106,7 @@ Without a phone, `python3 tools/login.py --out /path/to/authBlob.json` signs in 
 
 ## Build
 
-The toolchain is [PSPDEV v20260901](https://github.com/pspdev/pspdev/releases/tag/v20260901), with CMake.
+The toolchain is [PSPDEV v20261203](https://github.com/pspdev/pspdev/releases/tag/v20261203), with CMake.
 
 ```sh
 export PSPDEV=/path/to/pspdev
@@ -158,6 +158,8 @@ Results from other consoles, bug reports and fixes are all welcome: [CONTRIBUTIN
 
 ## Credits and license
 
-The player is a port of [cspot](https://github.com/feelfreelinux/cspot), by way of [Spotivita](https://github.com/klNuno/spotivita). GPL-3.0-or-later: see [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md).
+The player is a port of [cspot](https://github.com/feelfreelinux/cspot), by way of [Spotivita](https://github.com/klNuno/spotivita).
+
+Copyright (C) 2026 meetsu. cspot: Copyright (C) 2020 feelfreelinux & alufers. GPL-3.0-or-later: see [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md).
 
 Not affiliated with Spotify or Sony. The addresses it uses are not public: they can change, and stop it from working.
