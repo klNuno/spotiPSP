@@ -22,7 +22,7 @@ void LyricsView::fetch(){
             else if(status==404||(status>=200&&status<300))at=None;
             else{at=Failed;askAt=nowMicros()+std::max<uint64_t>(rest,tries<4?5000000ULL<<tries:600000000ULL);}
         });
-    });
+    },false,[this,uri=uri]{busy=false;if(uri==this->uri){at=Failed;askAt=nowMicros()+60000000;}});
 }
 void LyricsView::lay(int w){
     width=w;rows.clear();middles.clear();int y=0,n=0;
@@ -74,7 +74,7 @@ void LyricsView::draw(int x,int y,int w,int h,float a){
     if(at!=Ready){
         if(at==Waiting){for(int i=0;i<3;i++)Draw::circle(x+4+i*9,y+h/2-4,3,Theme::alpha(White,a*(.35f+.65f*std::max(0.f,sinf(angle-i*.9f)))));return;}
         Draw::text(Font::Title,x-1,y+h/2-14,at==None?"No lyrics for this song":"The lyrics did not come",Theme::alpha(White,a),w);
-        Draw::text(Font::Body,x,y+h/2+10,at==None?"Spotify has none for it.":"Spotify did not answer. Trying again.",Theme::alpha(Soft,a),w);return;
+        Draw::text(Font::Body,x,y+h/2+10,at==None?"Some songs come without them.":"No answer. Trying again.",Theme::alpha(Soft,a),w);return;
     }
     if(width!=w)lay(w);
     Draw::clip(y,y+h);

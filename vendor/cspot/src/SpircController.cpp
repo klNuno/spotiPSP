@@ -191,7 +191,14 @@ void SpircController::backToShown() {
     if (stopped && previousIndex >= 0) state->innerFrame.state.playing_track_index = previousIndex;
 }
 
+void SpircController::moveQueue(int by) {
+    queueMoving = true;
+    pauseAsked = false;
+    queueMoves(by);
+}
+
 void SpircController::nextSong() {
+    if (queueMoving) return moveQueue(1);
     skipTo();
     backToShown();
     // "Repeat this track" holds at its end, not against a skip.
@@ -219,6 +226,7 @@ void SpircController::prevSong() {
     backToShown();
     auto &s = state->innerFrame.state;
     uint32_t left = s.playing_track_index;
+    if (queueMoving || (left == 0 && queueFollows)) return moveQueue(-1);
     state->prevTrack();
     if (s.playing_track_index == left && s.track_count && aboutToPlay(s.track[left].gid)) return;
     skipTo();
@@ -235,8 +243,10 @@ void SpircController::seekPrevious(uint32_t positionMs, bool paused) {
     notify();
 }
 
-void SpircController::queueReplaced(bool continues) {
+void SpircController::queueReplaced(bool continues, bool before) {
     queueContinues = continues;
+    queueFollows = before;
+    queueMoving = false;
     previousIndex = -1;
 }
 
@@ -313,7 +323,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
 
         state->setActive(true);
         skipTo();
-        queueReplaced(false);   // a phone's queue, not the app's long list
+        queueReplaced(false, false);   // a phone's queue, not the app's long list
 
         // Every sane person on the planet would expect std::move to work here.
         // And it does... on every single platform EXCEPT for ESP32 for some
@@ -334,7 +344,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
     case MessageType_kMessageTypeReplace: {
         CSPOT_LOG(debug, "Got replace frame!");
         state->updateTracks();
-        queueReplaced(false);
+        queueReplaced(false, false);
         reportQueue();
         this->notify();
         break;
@@ -342,7 +352,7 @@ void SpircController::handleFrame(std::vector<uint8_t> &data) {
     case MessageType_kMessageTypeShuffle: {
         CSPOT_LOG(debug, "Got shuffle frame");
         state->setShuffle(state->remoteFrame.state.shuffle);
-        queueReplaced(false);
+        queueReplaced(false, false);
         reportQueue();
         this->notify();
         break;
@@ -431,7 +441,7 @@ bool SpircController::queueTracks(const std::vector<std::string> &uris,
 }
 
 void SpircController::updateQueue(const std::vector<std::string> &uris,
-                                  const std::string &contextUri, bool continues) {
+                                  const std::string &contextUri, bool continues, bool before) {
     auto &s = state->innerFrame.state;
     if (s.track_count == 0 || s.playing_track_index >= s.track_count) return;
     auto playing = s.track[s.playing_track_index].gid;
@@ -441,16 +451,16 @@ void SpircController::updateQueue(const std::vector<std::string> &uris,
         if (gid.size() == playing->size && memcmp(gid.data(), playing->bytes, gid.size()) == 0) { index = i; break; }
     }
     if (!queueTracks(uris, contextUri, index)) return;
-    queueReplaced(continues);
+    queueReplaced(continues, before);
     state->updateTracks();
     notify();
 }
 
 void SpircController::playTracks(const std::vector<std::string> &uris,
                                  const std::string &contextUri, uint32_t index,
-                                 bool continues, bool follows) {
+                                 bool continues, bool follows, bool before) {
     if (!queueTracks(uris, contextUri, index)) return;
-    queueReplaced(continues);
+    queueReplaced(continues, before);
     state->setActive(true);
     auto &asked = state->remoteFrame.state;
     if (!follows && aboutToPlay(asked.track[asked.playing_track_index].gid)) {

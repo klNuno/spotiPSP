@@ -1,6 +1,8 @@
 #include "PspAudio.h"
 #include <pspthreadman.h>
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -22,10 +24,12 @@ int sceKernelChangeThreadPriority(int thread,int priority){if(thread==7)decoderP
 int sceKernelGetThreadId(){return 7;}
 int sceAudioChReserve(int,int,int){return 0;}
 static std::vector<int16_t> *recorded=nullptr;
+static std::function<void(size_t)> changes;
 static std::vector<int> *mixed=nullptr;   // what is heard: samples at the output volume
 int sceAudioOutputBlocking(int,int volume,void *data){
     if(mixed){
         for(int i=0;i<2048;i++)mixed->push_back(static_cast<int16_t*>(data)[i]*volume>>15);
+        if(changes)changes(mixed->size()/2048);
         if(mixed->size()==20*2048)throw Finished{};
         return 0;
     }
@@ -91,5 +95,16 @@ int main(){
     songs.setPaused(false);
     try{worker(argument);}catch(const Finished&){}
     for(size_t i=512;i<out.size();i++)check(std::abs(out[i]-expected[i])<=1,"each song is heard at its own volume, to the sample");
-    std::puts("PASS audio: a volume for each song, starvation rebuffering, diagnostics and blocked-producer flush");
+    // The equalizer changed in the middle of a low tone, from its loudest to
+    // nothing and back: no step a flat curve would not have.
+    PspAudio tuned;std::vector<int> tone;mixed=&tone;
+    std::vector<int16_t> wave(24*2048);for(size_t i=0;i<wave.size();i++)wave[i]=int16_t(12000*sinf(2*float(M_PI)*100*(i/2)/44100));
+    tuned.feedPCMFrames(reinterpret_cast<uint8_t*>(wave.data()),wave.size()*2);tuned.setPaused(false);
+    changes=[&](size_t block){if(block==5)tuned.equalize({12,6,0,0,0});if(block==10)tuned.equalize({});if(block==15)tuned.equalize({-12,-12,0,0,12});};
+    try{worker(argument);}catch(const Finished&){}
+    int step=0;for(size_t i=1026;i<tone.size();i++)step=std::max(step,std::abs(tone[i]-tone[i-2]));
+    check(step<12000*2*3.1416f*100/44100*1.4f,"a curve that changes does not click");
+    auto loudest=[&](int from,int to){int m=0;for(int i=from*2048;i<to*2048;i++)m=std::max(m,std::abs(tone[i]));return m;};
+    check(loudest(3,5)>11900&&loudest(12,15)>11900&&loudest(18,20)<7000,"each curve is heard, and flat again gives the sound untouched");
+    std::puts("PASS audio: an equalizer that does not click, a volume for each song, starvation rebuffering, diagnostics and blocked-producer flush");
 }

@@ -25,12 +25,17 @@ static void listen(ChunkedAudioStream &stream, Heard &heard) {
     stream.streamFinishedCallback = [&heard] { heard.finished++; };
 }
 
+static std::vector<uint8_t> load(const char *path) {
+    std::ifstream file(path, std::ios::binary);
+    std::vector<uint8_t> song(167);   // Spotify puts 167 bytes before the Ogg
+    song.insert(song.end(), std::istreambuf_iterator<char>(file), {});
+    return song;
+}
+
 int main(int, char **argv) {
     alarm(50);
     bell::setDefaultLogger();
-    std::ifstream file(argv[1], std::ios::binary);
-    std::vector<uint8_t> song(167), id(20, 1), key(16, 0x42), pcm(4096);   // Spotify puts 167 bytes before the Ogg
-    song.insert(song.end(), std::istreambuf_iterator<char>(file), {});
+    std::vector<uint8_t> song = load(argv[1]), id(20, 1), key(16, 0x42), pcm(4096);
     check(song.size() > 200000, "the song is there");
     {
         auto manager = std::make_shared<MercuryManager>(song, key);
@@ -154,6 +159,70 @@ int main(int, char **argv) {
         stream.cancel();
         stream.startPlaybackLoop(pcm.data(), pcm.size());
         check(heard.bytes == 0 && heard.finished == 0, "a track skipped before it starts stays silent");
+    }
+    // The console plays 44.1 kHz stereo and nothing else: 441 Hz of one channel
+    // come out of both, at their speed.
+    {
+        auto manager = std::make_shared<MercuryManager>(load("tests/mono.ogg"), key);
+        ChunkedAudioStream stream(id, key, 2000, manager, 0, false);
+        std::vector<int16_t> heard;
+        int finished = 0;
+        stream.pcmCallback = [&](uint8_t *data, size_t size) { heard.insert(heard.end(), (int16_t *) data, (int16_t *) (data + size)); };
+        stream.streamFinishedCallback = [&] { finished++; };
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        int rises = 0;
+        bool same = true;
+        for (size_t i = 0; i + 3 < heard.size(); i += 2) { same &= heard[i] == heard[i + 1]; rises += heard[i] < 0 && heard[i + 2] >= 0; }
+        std::printf("mono: %zu frames, %d periods\n", heard.size() / 2, rises);
+        check(heard.size() == 2 * 2 * 44100 && same && std::abs(rises - 882) <= 1 && finished == 1, "a mono song plays on both sides, at its speed");
+    }
+    // Another rate ends without a sound, rather than played slower: the next song comes.
+    {
+        auto manager = std::make_shared<MercuryManager>(load("tests/48000.ogg"), key);
+        ChunkedAudioStream stream(id, key, 2000, manager, 0, false);
+        Heard heard; listen(stream, heard);
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        check(!heard.bytes && heard.finished == 1 && !stream.sounded, "a song at 48 kHz is passed over");
+    }
+    // A skip throws the sound ahead away, then the next song comes. The block
+    // being decoded meanwhile followed it: a scrap of the old song before the new
+    // one, and the next press of R dropped that scrap instead of a song.
+    int scraps = 0;
+    for (int i = 0; i < 40; i++) {
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        ChunkedAudioStream stream(id, key, 8000, manager, 0, false);
+        std::atomic<int> blocks{0};
+        std::atomic<bool> skipped{false};
+        stream.pcmCallback = [&](uint8_t *, size_t) { scraps += skipped; blocks++; };
+        stream.streamFinishedCallback = [] {};
+        std::thread player([&] { stream.startPlaybackLoop(pcm.data(), pcm.size()); });
+        while (blocks < 10) {}
+        stream.cancel();
+        skipped = true;
+        player.join();
+    }
+    std::printf("%d blocks after 40 skips\n", scraps);
+    check(scraps < 10, "nothing of a song comes after it was skipped");
+    // Half a chunk under the ear or ahead of it: the other half is asked for too.
+    for (int64_t torn : {int64_t(0x10000), int64_t(AUDIO_CHUNK_SIZE)}) {
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        manager->tearStart = torn;
+        ChunkedAudioStream stream(id, key, 8000, manager, 0, false);
+        Heard heard; listen(stream, heard);
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        check(manager->tearStart == -1, "a chunk came torn");
+        check(heard.bytes == 8 * 44100 * 4 && heard.finished == 1, "a song outlives a chunk cut short");
+    }
+    // Nothing is caught above the decoder, which is C: an exception that got
+    // that far ended the program.
+    {
+        auto manager = std::make_shared<MercuryManager>(song, key);
+        ChunkedAudioStream stream(id, key, 8000, manager, 0, false);
+        Heard heard; listen(stream, heard);
+        auto feed = stream.pcmCallback;
+        stream.pcmCallback = [&](uint8_t *data, size_t size) { feed(data, size); manager->noMemory = true; };
+        stream.startPlaybackLoop(pcm.data(), pcm.size());
+        check(heard.bytes > 0 && heard.finished == 1, "a song without memory for its next chunk ends there");
     }
     // A range the server refuses, met by the reader or by a jump: the song ends
     // there, once, and is not asked for again every 1024 bytes back to its start.

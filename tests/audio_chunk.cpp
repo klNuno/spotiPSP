@@ -28,5 +28,19 @@ int main() {
     try { chunk.readData(actual.data(), plain.size() + 1, 1); }
     catch (const std::out_of_range &) { rejected = true; }
     assert(rejected);
-    puts("PASS audio chunk: partial AES block, split reads, bounds rejection");
+    // Half of what was asked for: filed at the end of its range, it was read
+    // from below its start, and as the wrong part of the song.
+    AudioChunk torn(2, key, 64, 64 + 2 * encrypted.size());
+    torn.appendData(encrypted);
+    torn.finalize();
+    assert(torn.isLoaded && torn.isFailed && torn.startPosition == 64 && "a chunk cut short is one to ask for again");
+    assert(!chunk.isFailed);
+    // The size of a file comes in words: its last chunk may miss up to three bytes.
+    for (int missing = 1; missing <= 4; missing++) {
+        AudioChunk last(3, key, 0, encrypted.size());
+        last.appendData(encrypted.data(), encrypted.size() - missing);
+        last.finalize();
+        assert(last.isFailed == (missing == 4));
+    }
+    puts("PASS audio chunk: partial AES block, split reads, bounds rejection, chunk cut short");
 }

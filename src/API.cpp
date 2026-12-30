@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -140,6 +141,12 @@ std::string API::bearer(bool forceRefresh) {
     return fresh;
 }
 
+// The answer changes hands, and is freed even when there is no memory for it.
+static void take(std::string *body, uint8_t *buf, int len) {
+    std::unique_ptr<uint8_t, decltype(&free)> owned(buf, free);
+    body->assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "", (buf != NULL && len > 0) ? len : 0);
+}
+
 ApiResult API::web(const char *method, const std::string &url, const std::string &body) {
     ApiResult r;
     for (int attempt = 0; attempt < 2; attempt++) {
@@ -150,9 +157,7 @@ ApiResult API::web(const char *method, const std::string &url, const std::string
                             "Authorization: Bearer " + tok };
         uint8_t *buf = NULL;
         int len = download(url.c_str(), &buf, method, body, headers, &r.status);
-        r.body.assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "",
-                      (buf != NULL && len > 0) ? static_cast<size_t>(len) : 0);
-        free(buf);
+        take(&r.body, buf, len);
         if (r.status != 401) {
             break;
         }
@@ -172,9 +177,7 @@ ApiResult API::spclient(const std::string &url, const char *accept,
         if (tok.empty()) return r;
         uint8_t *buf = NULL;
         int len = spclient_get(url.c_str(), tok, &buf, &r.status, accept, body, contentType);
-        r.body.assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "",
-                      (buf != NULL && len > 0) ? static_cast<size_t>(len) : 0);
-        free(buf);
+        take(&r.body, buf, len);
         if (r.status != 0 && r.status != 401) {
             break;
         }
@@ -197,9 +200,7 @@ ApiResult API::connect_state(const char *method, const std::string &path, const 
         uint8_t *buf = NULL;
         std::string url = SPCLIENT_BASE "/connect-state/v1/" + path;
         int len = download(url.c_str(), &buf, method, body, headers, &r.status);
-        r.body.assign(buf != NULL ? reinterpret_cast<const char *>(buf) : "",
-                      (buf != NULL && len > 0) ? static_cast<size_t>(len) : 0);
-        free(buf);
+        take(&r.body, buf, len);
         if (r.status != 401) {
             break;
         }
@@ -265,6 +266,35 @@ ApiResult API::get_liked_page(const std::string &pageToken, int limit) {
     pbPutVarint(&body, static_cast<uint64_t>(limit));
     const char *type = "application/vnd.collection-v2.spotify.proto";
     return spclient(SPCLIENT_BASE "/collection/v2/paging", type, &body, type);
+}
+
+ApiResult API::get_recently_played() {
+    std::string u = user();
+    return u.empty() ? ApiResult() : spclient(SPCLIENT_BASE "/recently-played/v3/user/" + u +
+        "/recently-played?format=json&offset=0&limit=20&filter=default", "application/json");
+}
+
+// collection2v2 WriteRequest { username=1, set=2, items=3 { uri=1, added_at=2,
+// is_removed=3 } }.
+ApiResult API::set_liked(const std::string &uri, bool liked, uint32_t addedAt) {
+    std::string u = user();
+    if (u.empty()) {
+        return ApiResult();
+    }
+    std::string item;
+    pbPutString(&item, 1, uri);
+    pbPutVarint(&item, (2 << 3) | 0);
+    pbPutVarint(&item, addedAt);
+    if (!liked) {
+        pbPutVarint(&item, (3 << 3) | 0);
+        pbPutVarint(&item, 1);
+    }
+    std::string body;
+    pbPutString(&body, 1, u);
+    pbPutString(&body, 2, "collection");
+    pbPutString(&body, 3, item);
+    const char *type = "application/vnd.collection-v2.spotify.proto";
+    return spclient(SPCLIENT_BASE "/collection/v2/write", type, &body, type);
 }
 
 // One playlist (protobuf): attributes carry the name, contents the item URIs.

@@ -19,6 +19,8 @@ public:
     std::vector<uint8_t> plain;
     int64_t loseStart = -1;
     bool loseForever = false;
+    int64_t tearStart = -1;   // half of that chunk comes, once
+    std::atomic<bool> noMemory{false};
     std::atomic<int> lost{0};
     std::atomic<int64_t> refuseFrom{INT64_MAX};   // the server says no, at once, from there on
     std::atomic<int> refused{0};
@@ -45,6 +47,7 @@ public:
     }
     std::shared_ptr<AudioChunk> fetchAudioChunk(std::vector<uint8_t>, std::vector<uint8_t> &key, uint32_t start, uint32_t end) {
         while (!connected) std::this_thread::yield();
+        if (noMemory) throw std::bad_alloc();
         std::lock_guard<std::mutex> guard(mutex);
         auto chunk = std::make_shared<AudioChunk>(sequence++, key, start * 4, end * 4);
         asked.push_back(chunk);
@@ -54,6 +57,7 @@ public:
         if (size_t(start) * 4 >= encrypted.size()) return chunk;   // the server does not answer either
         auto begin = std::max(linkFree, std::chrono::steady_clock::now());
         size_t stop = std::min(size_t(end) * 4, encrypted.size());
+        if (int64_t(start) * 4 == tearStart) { tearStart = -1; stop = (start * 4 + stop) / 2; }
         const int packets = 16;
         auto step = std::chrono::microseconds(slowMs ? int64_t(slowMs) * 1000 * (stop - start * 4) / AUDIO_CHUNK_SIZE / packets : 10000);
         if (slowMs) linkFree = begin + step * packets;

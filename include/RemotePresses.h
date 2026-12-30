@@ -37,6 +37,8 @@ public:
         // Signed: a press may come between the reading of the clock and the lock.
         out.late=int64_t(now-out.at)>int64_t(TooOld);return true;
     }
+    // Whoever carried them out is gone: the next press finds another.
+    void lost(){std::lock_guard<std::mutex> g(mutex);running=false;}
 private:
     std::mutex mutex;
     std::deque<Press> waiting;

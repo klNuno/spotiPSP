@@ -41,7 +41,9 @@ struct Face {
     uint16_t latin[0x180]={};                // index + 1
     uint16_t kernFirst[0x180]={},kernNum[0x180]={};
 } faces[int(Font::Count)];
-Texture icons;
+Texture icons,logos;
+alignas(16) uint32_t logoColors[256];
+constexpr int LogosHeight=104;
 
 uint8_t *load(const char *path,long *size){
     FILE *f=fopen(path,"rb");if(!f){logLine("missing %s",path);return nullptr;}
@@ -220,9 +222,22 @@ void init(){
     char path[40];long size=0;
     for(int i=0;i<int(Font::Count);i++){snprintf(path,sizeof(path),"assets/ui/%s.fnt",names[i]);loadFace(faces[i],path);}
     if(auto data=load("assets/ui/icons.t4",&size)){icons={place(data,size),256,SheetHeight,256,GU_PSM_T4,false,false,nullptr};::free(data);}
+    // A palette, then the rows in use of a texture of 128 by 128.
+    if(auto data=load("assets/ui/logo.t8",&size)){
+        if(size==long(sizeof(logoColors))+128*LogosHeight){memcpy(logoColors,data,sizeof(logoColors));logos={place(data+sizeof(logoColors),128*LogosHeight),128,128,128,GU_PSM_T8,false,false,logoColors};}
+        ::free(data);
+    }
     sceKernelDcacheWritebackAll();
 }
-void begin(){started=sceKernelGetSystemTimeWide();spriteCount=cornerCount=batchCount=0;clipTop=0;clipBottom=272;layer(1);SystemFont::frame();}
+#ifdef SPOTIPSP_DEVKIT
+static std::string texts;
+std::string written(){return texts;}
+#endif
+void begin(){
+#ifdef SPOTIPSP_DEVKIT
+    texts.clear();
+#endif
+    started=sceKernelGetSystemTimeWide();spriteCount=cornerCount=batchCount=0;clipTop=0;clipBottom=272;layer(1);SystemFont::frame();}
 static bool finish(bool force){
     uint32_t hash=mix(2166136261u^version,sprites,spriteCount*sizeof(Sprite));
     hash=mix(hash,corners,cornerCount*sizeof(Corner));hash=mix(hash,batches,batchCount*sizeof(Batch));
@@ -279,12 +294,21 @@ void gradient(int x,int y,int w,int h,uint32_t top,uint32_t bottom){
     k[0]={u,v,top,float(x),float(y),0};k[1]={u,v,top,float(x+w),float(y),0};
     k[2]={u,v,bottom,float(x),float(y+h),0};k[3]={u,v,bottom,float(x+w),float(y+h),0};
 }
-void icon(Icon i,int cx,int cy,uint32_t color){auto &c=iconCells[i];put(&icons,cx-c.w/2,cy-c.h/2,c.w,c.h,c.u,c.v,c.w,c.h,color);}
+static bool circleFirst=false;
+void circleConfirms(bool yes){circleFirst=yes;}
+void icon(Icon i,int cx,int cy,uint32_t color){
+    if(circleFirst&&(i==Cross||i==Circle))i=i==Cross?Circle:Cross;
+    auto &c=iconCells[i];put(&icons,cx-c.w/2,cy-c.h/2,c.w,c.h,c.u,c.v,c.w,c.h,color);}
+void logo(int cx,int cy){put(&logos,cx-64,cy-36,128,72,0,0,128,72,0xffffffff);}
+void mark(int cx,int cy){put(&logos,cx-17,cy-13,35,26,0,73,35,26,0xffffffff);}
 void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque){put(&t,x,y,w,h,u,v,uw,vh,color,opaque);}
 
 namespace {
 struct Placed { const Texture *texture; int16_t u,v,uw,vh,dx,dy,w,h; int pen; };
 int textCore(Font font,int x,int baseline,const char *data,size_t len,uint32_t color,int room,int scroll,int align){
+#ifdef SPOTIPSP_DEVKIT
+    if(color>>24)texts.append(data,len)+='\n';
+#endif
     auto &f=faces[int(font)];
     constexpr int StackCap=128;
     Placed placed[StackCap];

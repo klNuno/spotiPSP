@@ -13,17 +13,18 @@ constexpr const char *Path="thumbs.bin";
 constexpr uint32_t Magic=0x32424854;            // "THB2"
 constexpr int Bytes=Pixels*3,Data=8+Count*4;
 struct { uint32_t magic,written,keys[Count]; } head;
-FILE *file=nullptr;bool opened=false;
+FILE *file=nullptr;bool opened=false;uint64_t again=0;
 // Files opened before the console slept are dead after: read or write fails,
 // and the next picture opens the cache again.
 void close(){fclose(file);file=nullptr;opened=false;}
 bool open(){
-    if(opened)return file!=nullptr;
+    // A memory stick that was out, or not ready after a sleep, may be back.
+    if(opened&&(file||nowMicros()<again))return file!=nullptr;
     opened=true;file=fopen(Path,"r+b");
     if(file&&(fread(&head,1,sizeof(head),file)!=sizeof(head)||head.magic!=Magic)){fclose(file);file=nullptr;}
     if(!file){
         memset(&head,0,sizeof(head));head.magic=Magic;
-        file=fopen(Path,"w+b");if(!file){logLine("no thumbnail cache");return false;}
+        file=fopen(Path,"w+b");if(!file){logLine("no thumbnail cache");again=nowMicros()+30000000;return false;}
         fwrite(&head,1,sizeof(head),file);fflush(file);
     }
     return true;

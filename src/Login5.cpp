@@ -130,7 +130,8 @@ struct PbReader {
 size_t writeCb(void *ptr, size_t sz, size_t nm, void *up) {
     size_t n = sz * nm;
     auto *out = (std::vector<uint8_t> *)up;
-    out->insert(out->end(), (uint8_t *)ptr, (uint8_t *)ptr + n);
+    // curl is C: what is thrown here would end the program, not the request.
+    try { out->insert(out->end(), (uint8_t *)ptr, (uint8_t *)ptr + n); } catch (const std::exception &) { return 0; }
     return n;
 }
 
@@ -145,7 +146,11 @@ bool httpPost(const std::string &url, const std::string &body,
     for (const auto &s : headers) hl = curl_slist_append(hl, s.c_str());
 
     out.clear();
+#ifdef SPOTIPSP_DEVKIT
+    curl_easy_setopt(h, CURLOPT_URL, served(url.c_str()).c_str());
+#else
     curl_easy_setopt(h, CURLOPT_URL, url.c_str());
+#endif
     curl_easy_setopt(h, CURLOPT_POST, 1L);
     curl_easy_setopt(h, CURLOPT_POSTFIELDS, body.data());
     curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE, (long)body.size());  // NOLINT(runtime/int)

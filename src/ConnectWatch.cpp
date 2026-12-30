@@ -69,8 +69,9 @@ std::string imageUrl(const std::string &s) {
 
 }  // namespace
 
-void ConnectWatch::start() {
+void ConnectWatch::start(const std::string &me) {
     if (started_.exchange(true)) return;
+    view_.mine(me);
     char id[41];
     unsigned int seed = static_cast<unsigned int>(nowUs());
     for (int i = 0; i < 40; i++) id[i] = "0123456789abcdef"[rand_r(&seed) % 16];

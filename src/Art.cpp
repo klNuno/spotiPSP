@@ -190,6 +190,7 @@ void Art::missed(uint32_t key){
     if(m==misses.end()){m=misses.begin()+nextMiss++%misses.size();*m={key,0,0};}
     m->until=nowMicros()+(2000000ULL<<std::min(m->tries++,7));
 }
+void Art::jobLost(){busy=false;rest=nowMicros()+10000000;}
 bool Art::step(float dt){
     now++;
     bool moving=worker.drainResults();

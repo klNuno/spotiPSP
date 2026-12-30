@@ -6,6 +6,29 @@
 PPSSPP_HEADLESS names the emulator (tools/build_emulator.sh builds it). The memory stick is a folder of its own, so
 runs with different --app can go in parallel. Emulated time, not real time:
 this shows what the program does, never how fast an Allegrex does it.
+
+Another console, its settings, and what happens to it while the program runs
+(needs tools/ppsspp/consoles.patch, whose ConsoleSim.h and .cpp say more):
+
+    --console 1000|2000|3000|go|street
+    --set memory=24|52          24: a custom firmware that refuses the extra memory of a 2000 and later
+    --set ef0=only|empty        a Go, the program in ef0:, without ms0: or beside an empty one
+    --set firmware=660          661, 660, 620, 550
+    --set clock=2004-01-01      as after a flat battery
+    --set connections=none      saved in the console, in order: ok, wpa (with a real one's delays), fail, drop
+                                connections=fail+fail+ok
+    --set wifi=on|off           the WLAN switch
+    --set wlan-power-save=0|1
+    --set dead-sockets=error|silent     what a socket does once the Wi-Fi is gone
+    --set headphones=in|out|remote
+    --set battery=N             percent, on battery
+    --set stick=in|out  stick-room=KB  stick-write-ms=N  stick-open-ms=N
+          stick-besides=NAME+NAME       files that take no room and no time there
+    --set confirm=circle|cross  language=N (0 Japanese, 1 English, 2 French)
+    --events 2:headphones-out,4:remote-play,6:sleep,9:wifi-off
+        headphones-in -out, remote-play -next -previous -volup -voldown -hold[=seconds], hold-on -off,
+        wifi-off -on -lost -silent, sleep[=seconds asleep], battery=N, charger-in -out,
+        stick-full, stick-room=KB, stick-out -in, stick-slow=MS, quit (HOME, then Yes)
 """
 import argparse
 import json
@@ -27,14 +50,36 @@ def emulator():
     return path
 
 
-def install(eboot, app):
-    """Copies the program to the memory stick folder `app`. Returns its folder there."""
-    game = Path(app) / 'PSP/GAME/spotiPSP'
+def install(eboot, app, setup=None):
+    """Copies the program to the memory stick folder `app`, or beside it for a Go. Returns its folder there."""
+    game = storage(app, setup) / 'PSP/GAME/spotiPSP'
     game.mkdir(parents=True, exist_ok=True)
     shutil.copy2(eboot, game / 'EBOOT.PBP')
     source = Path(eboot).resolve().parent / 'assets'
     shutil.copytree(source if source.is_dir() else ROOT / 'assets', game / 'assets', dirs_exist_ok=True)
     return game
+
+
+def storage(app, setup=None):
+    """The folder behind the device that holds the program: ms0:, or ef0: when the settings ask for it."""
+    return Path(f'{app}-ef0') if (setup or {}).get('ef0') else Path(app)
+
+
+def simulate(app, console=None, setup=None, events=()):
+    """The flags for another console. setup: a dictionary, keys as in the header. events: ['2:sleep'], or the path of
+    a file: each line added to it happens at once."""
+    setup, args = dict(setup or {}), []
+    if setup.get('ef0'):
+        if setup['ef0'] == 'only':
+            setup['stick'] = 'out'
+        setup['ef0'] = str(storage(app, setup).resolve())
+    if console:
+        args += ['--console', str(console)]
+    if setup:
+        args += ['--setup', ','.join(f'{k}={v}' for k, v in setup.items())]
+    if events:
+        args += ['--events', f'@{events}' if isinstance(events, Path) else ','.join(events)]
+    return args
 
 
 def arguments(app, seconds, timeout):
@@ -53,9 +98,12 @@ def settings(network=False, fat=False):
             f'[Network]\nEnableWlan = {network}\n')
 
 
-def run(eboot, app, seconds, press=(), shots=(), flags=(), files=(), timeout=110, realtime=False, network=False, extra=(), fat=False):
-    """app: folder used as the memory stick. fat: the 32 MB of a PSP-1000. Returns the program's folder."""
-    game = install(eboot, app)
+def run(eboot, app, seconds, press=(), shots=(), flags=(), files=(), timeout=110, realtime=False, network=False, extra=(), fat=False,
+        console=None, setup=None, events=()):
+    """app: folder used as the memory stick. fat: the 32 MB of a PSP-1000. console, setup, events: see simulate.
+    Returns the program's folder."""
+    game = install(eboot, app, setup)
+    Path(app).mkdir(parents=True, exist_ok=True)
     config = Path(app) / 'network.ini'
     config.write_text(settings(network, fat))
     for name in flags:
@@ -65,7 +113,7 @@ def run(eboot, app, seconds, press=(), shots=(), flags=(), files=(), timeout=110
             shutil.copytree(ROOT / 'build/demo', game / 'demo', dirs_exist_ok=True)
     for source in files:
         shutil.copy2(source, game / Path(source).name)
-    args = [*arguments(app, seconds, timeout), f'--appendconfig={config}']
+    args = [*arguments(app, seconds, timeout), f'--appendconfig={config}', *simulate(app, console, setup, events)]
     if realtime:
         args.append('--realtime')
     if press:
@@ -100,8 +148,12 @@ def main():
     r.add_argument('--network', action='store_true')
     r.add_argument('--fat', action='store_true', help='a PSP-1000 and its 32 MB')
     r.add_argument('--extra', action='append', default=[])
+    r.add_argument('--console', choices=['1000', '2000', '3000', 'go', 'street'])
+    r.add_argument('--set', action='append', default=[], metavar='KEY=VALUE')
+    r.add_argument('--events', default='', metavar='SECONDS:NAME[=VALUE],...')
     a = p.parse_args()
-    game = run(a.eboot, a.app, a.seconds, [x for x in a.press.split(',') if x], a.shot, a.flag, a.file, a.timeout, a.realtime, a.network, a.extra, a.fat)
+    game = run(a.eboot, a.app, a.seconds, [x for x in a.press.split(',') if x], a.shot, a.flag, a.file, a.timeout, a.realtime, a.network, a.extra, a.fat,
+               a.console, dict(x.split('=', 1) for x in a.set), [x for x in a.events.split(',') if x])
     print(game)
     state = game / 'state.json'
     if state.exists():

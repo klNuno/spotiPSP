@@ -1,6 +1,8 @@
 #include "Catalog.h"
 #include "Proto.h"
 #include <cJSON.h>
+#include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -387,6 +389,45 @@ bool parseAlbumMeta(const std::string &msg, AlbumMeta *out) {
     }
     out->type = type < 5 ? kTypes[type] : "Album";
     return true;
+}
+
+// Read by its addresses: "uri":"spotify:playlist:...", then, before the next
+// one, "lastPlayedTime" in milliseconds, as a number or as text.
+std::vector<Played> parseRecentlyPlayed(const std::string &json) {
+    std::vector<Played> out;
+    static const char kUri[] = "\"uri\"", kTime[] = "\"lastPlayedTime\"";
+    for (size_t at = json.find(kUri); at != std::string::npos;) {
+        size_t next = json.find(kUri, at + 1), from = json.find('"', at + sizeof(kUri) - 1);
+        size_t to = from == std::string::npos ? from : json.find('"', from + 1);
+        if (to == std::string::npos) break;
+        Played p;
+        p.uri = json.substr(from + 1, to - from - 1);
+        bool user = p.uri.compare(0, 13, "spotify:user:") == 0;
+        if (user && p.uri.size() > 11 && p.uri.compare(p.uri.size() - 11, 11, ":collection") == 0) p.uri = "spotify:collection:tracks";
+        // Eight of them are kept in the settings: nothing long, nothing to escape.
+        bool plain = p.uri.size() <= 64 && std::all_of(p.uri.begin(), p.uri.end(), [](unsigned char c) { return isalnum(c) || c == ':'; });
+        size_t time = json.find(kTime, to);
+        if (time != std::string::npos && time < next) {
+            time = json.find_first_of("0123456789", time + sizeof(kTime) - 1);
+            if (time != std::string::npos) p.at = static_cast<uint32_t>(strtoull(json.c_str() + time, nullptr, 10) / 1000);
+        }
+        for (const char *kind : {"spotify:playlist:", "spotify:album:", "spotify:artist:", "spotify:collection:tracks"}) {
+            if (plain && p.uri.compare(0, strlen(kind), kind) == 0) { out.push_back(p); break; }
+        }
+        at = next;
+    }
+    return out;
+}
+
+std::vector<Played> mergePlayed(std::vector<Played> a, const std::vector<Played> &b, size_t most) {
+    a.insert(a.end(), b.begin(), b.end());
+    std::stable_sort(a.begin(), a.end(), [](const Played &x, const Played &y) { return x.at > y.at; });
+    std::vector<Played> out;
+    for (auto &p : a) {
+        if (out.size() >= most) break;
+        if (std::none_of(out.begin(), out.end(), [&](const Played &o) { return o.uri == p.uri; })) out.push_back(std::move(p));
+    }
+    return out;
 }
 
 bool parseSearch(SearchKind kind, const std::string &json, ItemList *out) {

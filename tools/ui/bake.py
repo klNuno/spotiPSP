@@ -1,21 +1,21 @@
 """Draws the interface's fonts and icons into assets/ui, ready for the GE.
 
-    uv run --with pillow --with numpy --with fonttools --with uharfbuzz tools/ui/bake.py
+    uv run --with pillow --with numpy --with fonttools --with uharfbuzz --with resvg-py tools/ui/bake.py
 
 The results are committed, with include/Sheet.h: a build needs neither Python
 packages nor fonts.
 """
+import io
 import math
 import struct
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import numpy as np
+import resvg_py
 import uharfbuzz as hb
-from fontTools.pens.recordingPen import DecomposingRecordingPen
-from fontTools.svgLib.path import parse_path
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = Path(__file__).parent
 OUT = HERE.parents[1] / 'assets/ui'
@@ -153,36 +153,68 @@ def shrink(im, size):
     return im.resize((size, size), Image.LANCZOS)
 
 
-# The mark Spotify asks for beside its content, from its own published shape.
-LOGO = ('M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101'
-        '-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44'
-        '-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 '
-        '10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18'
-        '-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z')
+def drawing(name, width):
+    """One of the drawings beside this file: mark.svg, console.svg."""
+    svg = (HERE / f'{name}.svg').read_text()
+    return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width)))).convert('RGBA')
 
 
-def logo(size, scale=8):
-    pen = DecomposingRecordingPen({})
-    parse_path(LOGO, pen)
-    k, shapes, points = size * scale / 24, [], []
-    for name, args in pen.value:
-        if name == 'moveTo':
-            points = [args[0]]
-        elif name == 'lineTo':
-            points.append(args[0])
-        elif name == 'curveTo':
-            p0, (p1, p2, p3) = points[-1], args
-            for t in np.linspace(0, 1, 25)[1:]:
-                points.append(tuple((1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d
-                                    for a, b, c, d in zip(p0, p1, p2, p3)))
-        elif name in ('closePath', 'endPath'):
-            shapes.append(points)
-    out = Image.new('L', (size * scale, size * scale))
-    for shape in shapes:                                  # the waves are holes in the circle
-        one = Image.new('L', out.size)
-        ImageDraw.Draw(one).polygon([(x * k, y * k) for x, y in shape], 255)
-        out = ImageChops.difference(out, one)
-    return shrink(out, size)
+def mark(width=35, height=26, scale=8):
+    """The logo for the small places: fewer parts, on a violet tile."""
+    return drawing('mark', width * scale).resize((width, height), Image.LANCZOS)
+
+
+def console(width):
+    """The logo: a PSP that wears headphones, on nothing."""
+    im = drawing('console', 1920)
+    im = im.crop(im.getbbox())
+    im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
+    return im.filter(ImageFilter.UnsharpMask(.6, 50, 0))
+
+
+def ground(width, height, stops, direction):
+    """A slope of colours: (place, colour) along `direction`."""
+    y, x = np.mgrid[0:height, 0:width]
+    t = (x / width * direction[0] + y / height * direction[1]) / sum(direction)
+    places, colours = [p for p, _ in stops], np.array([[int(c[i:i + 2], 16) for i in (0, 2, 4)] for _, c in stops], float)
+    return np.stack([np.interp(t, places, colours[:, i]) for i in range(3)], -1)
+
+
+def lay(pixels, width, cx, cy, shadow, noise=0.):
+    """The console on a ground, over its shadow."""
+    im = console(width)
+    x, y = cx - im.width // 2, cy - im.height // 2
+    alpha = Image.new('L', (pixels.shape[1], pixels.shape[0]))
+    alpha.paste(im.getchannel('A'), (x, y + round(shadow)))
+    dark = np.asarray(alpha.filter(ImageFilter.GaussianBlur(shadow)), float)[..., None] / 255 * .55
+    pixels = pixels * (1 - dark) + np.array((14, 4, 60)) * dark
+    pixels += np.random.default_rng(1).uniform(-noise, noise, (*pixels.shape[:2], 1))      # no bands in the dark
+    out = Image.fromarray(pixels.clip(0, 255).round().astype(np.uint8)).convert('RGBA')
+    out.alpha_composite(im, (x, y))
+    return out.convert('RGB')
+
+
+def logo(width=124, colours=256):
+    """Both sizes in the program: a palette, then 128 by 104 texels of 8 bits.
+    The console fills the first 72 rows, the mark starts at row 73."""
+    im = Image.new('RGBA', (128, 104))
+    small = console(width)
+    im.paste(small, ((128 - small.width) // 2, (72 - small.height) // 2))
+    im.paste(mark(), (0, 73))
+    a = np.asarray(im, float).reshape(-1, 4)
+    seen = a[:, 3] >= 8
+    points = np.concatenate([a[seen, :3] * a[seen, 3:] / 255, a[seen, 3:]], 1)
+    centres = points[np.random.default_rng(1).choice(len(points), colours - 1, replace=False)]
+    for _ in range(40):
+        near = ((points[:, None] - centres) ** 2).sum(-1).argmin(1)
+        for k in np.unique(near):
+            centres[k] = points[near == k].mean(0)
+    index = np.zeros(len(a), np.uint8)
+    index[seen] = 1 + ((points[:, None] - centres) ** 2).sum(-1).argmin(1)
+    palette = np.zeros((colours, 4))
+    palette[1:, :3], palette[1:, 3] = centres[:, :3] * 255 / centres[:, 3:], centres[:, 3]
+    palette = palette.round().clip(0, 255).astype(np.uint8)
+    (OUT / 'logo.t8').write_bytes(palette.tobytes() + swizzle(index.tobytes(), 128))
 
 
 def icons():
@@ -267,6 +299,11 @@ def icons():
         poly(d, p, [(8 + 6.6 * (math.sin(t) ** 3), 7.4 - .41 * (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t)))
                     for t in np.linspace(0, 2 * math.pi, 120)])
 
+    def heart_line(d, p, k):
+        heart(d, p, k)
+        d.polygon([tuple(p(8 + 5 * (math.sin(t) ** 3), 7.5 - .31 * (13 * math.cos(t) - 5 * math.cos(2 * t) - 2 * math.cos(3 * t) - math.cos(4 * t))))
+                   for t in np.linspace(0, 2 * math.pi, 120)], 0)
+
     def note(d, p, k):
         line(d, p, [(5.6, 12), (5.6, 2.6), (13.4, 1.5), (13.4, 10.6)], 1.4)
         for x, y in ((3.8, 12.2), (11.6, 10.9)):
@@ -318,6 +355,10 @@ def icons():
         line(d, p, [(8, 4.9), (8, 11.1)], 1.4)
         line(d, p, [(4.9, 8), (11.1, 8)], 1.4)
 
+    def minus(d, p, k):
+        ring(d, p, 8, 8, 6.4, 1.4)
+        line(d, p, [(4.9, 8), (11.1, 8)], 1.4)
+
     def mic(d, p, k):
         ring(d, p, 10.7, 5.3, 3.5, 1.5)
         line(d, p, [(7.6, 6.2), (2.4, 13), (3.4, 13.8), (9.9, 8.5)], 1.4)
@@ -362,10 +403,10 @@ def icons():
                   KeyL=one(key('L')), KeyR=one(key('R')), Play=one(play), Pause=one(pause), Next=one(following), Previous=flip(one(following)),
                   Shuffle=one(shuffle), Repeat=one(repeat), RepeatOne=one(repeat_one), Heart=one(heart), Note=one(note), Person=one(person),
                   Disc=one(disc), Device=one(device), Pin=one(pin, 12), Order=one(order), Expand=one(expand), Back=one(back), Down=one(down),
-                  Up=one(down).transpose(Image.FLIP_TOP_BOTTOM), Check=one(check), Add=one(add), Mic=one(mic),
+                  Up=one(down).transpose(Image.FLIP_TOP_BOTTOM), Check=one(check), Add=one(add), Minus=one(minus), Mic=one(mic),
                   PlayBig=one(play, 22), PauseBig=one(pause, 22), NextBig=one(following, 24), PreviousBig=flip(one(following, 24)),
                   ShuffleBig=one(shuffle, 20), RepeatBig=one(repeat, 20), RepeatOneBig=one(repeat_one, 20),
-                  HeartBig=one(heart, 40), NoteBig=one(note, 40), Logo=logo(20), LogoBig=logo(48))
+                  HeartLine=one(heart_line), HeartSmall=one(heart, 12), Liked=one(heart, 22), Unliked=one(heart_line, 22), HeartBig=one(heart, 40), NoteBig=one(note, 40))
     names = list(images)
     for r in RADII:
         im, d, p, k = canvas(2 * r)
@@ -396,24 +437,12 @@ def icons():
 
 def menu():
     """What the PSP's own menu shows: the icon, and the picture behind it."""
-    def ground(width, height, top, bottom):
-        t = np.linspace(0, 1, height)[:, None, None]
-        a = np.float32(top) * (1 - t) + np.float32(bottom) * t
-        a = np.broadcast_to(a, (height, width, 3)) + np.random.default_rng(1).uniform(-.5, .5, (height, width, 1))
-        return Image.fromarray(a.clip(0, 255).round().astype(np.uint8))
-
     XMB.mkdir(parents=True, exist_ok=True)
-    green, white = (30, 215, 96), (255, 255, 255)
-    icon0 = ground(144, 80, (31, 31, 31), (18, 18, 18))
-    icon0.paste(green, (12, 20), logo(40))
-    d = ImageDraw.Draw(icon0)
-    for y, text, file, size, ink in ((40, 'spoti', 'Bold', 19, white), (60, 'PSP', 'ExtraBold', 19, green)):
-        d.text((61, y), text, ink, ImageFont.truetype(str(HERE / f'Figtree-{file}.ttf'), size), anchor='ls')
-    icon0.save(XMB / 'ICON0.PNG', optimize=True)
-    picture = ground(480, 272, (24, 74, 44), (18, 18, 18))
-    mark = logo(300)
-    picture.paste((30, 96, 56), (270, -6), mark.point(lambda v: v * 150 // 255))
-    picture.save(XMB / 'PIC1.PNG', optimize=True)
+    violet = ground(144, 80, [(0, '9a5cff'), (.5, '5a28e0'), (1, '261090')], (.45, 1))
+    lay(violet, 132, 72, 40, 2.5).save(XMB / 'ICON0.PNG', optimize=True)
+    # White text goes over its left half: it stays dark there.
+    dark = ground(480, 272, [(0, '0c0628'), (.45, '26107a'), (.8, '5426d8'), (1, '8a4dff')], (1, .35))
+    lay(dark, 212, 362, 146, 9, .5).save(XMB / 'PIC1.PNG', optimize=True)
 
 
 RADII = (2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 22)
@@ -421,7 +450,7 @@ RADII = (2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 22)
 if __name__ == '__main__':
     OUT.mkdir(parents=True, exist_ok=True)
     with ProcessPoolExecutor() as pool:
-        jobs = [pool.submit(bake_font, *f) for f in FONTS] + [pool.submit(icons), pool.submit(menu)]
+        jobs = [pool.submit(bake_font, *f) for f in FONTS] + [pool.submit(icons), pool.submit(logo), pool.submit(menu)]
         for job in jobs:
             job.result()
     for f in sorted(OUT.iterdir()):

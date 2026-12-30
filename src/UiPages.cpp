@@ -85,15 +85,15 @@ void Ui::bars(int x,int y){
 void Ui::signIn(){
     int state=runtime.status;auto login=runtime.loginSnapshot();
     Draw::rect(0,0,480,272,Base);
-    Draw::icon(Draw::LogoBig,240,48,Ink);
+    Draw::logo(240,43);
     auto wifi=state==-1?wifiProblem():WifiProblem::None;bool date=state==Runtime::ApiFailed&&clockWrong();
-    const char *title=state==0?"Connecting to Wi-Fi":state==1?"Logging in":state==2?"Loading your account":state==Runtime::Pairing?"Log in to Spotify":
+    const char *title=state==0?"Connecting to Wi-Fi":state==1?"Logging in":state==2?"Loading your account":state==Runtime::Pairing?"Log in with your phone":
         state==Runtime::SavedAccount?"Welcome back":wifi==WifiProblem::SwitchOff?"The WLAN switch is off":wifi==WifiProblem::NoProfile?"No Wi-Fi is set up":state==-1?"You're offline":
-        state==Runtime::PairingExpired?"Nobody logged in":date?"The date is wrong":state==Runtime::ApiFailed?"Spotify did not answer":
-        state==Runtime::LoginFailed?"Spotify refused the account":"Something went wrong";
+        state==Runtime::PairingExpired?"Nobody logged in":date?"The date is wrong":state==Runtime::ApiFailed?"The server did not answer":
+        state==Runtime::LoginFailed?"The account was refused":state==Runtime::NoServer?"The server did not answer":"Something went wrong";
     Draw::textCenter(Font::Title,240,108,title,Ink,440);
     if(state==Runtime::Pairing){
-        const char *steps[]={"Connect your phone to the same Wi-Fi.","Play a song in the Spotify app.","Open its list of devices and choose spotiPSP."};
+        const char *steps[]={"Connect your phone to the same Wi-Fi.","Play a song in your music app.","Open its list of devices and choose spotiPSP."};
         int left=240-(24+Draw::width(Font::Body,steps[2]))/2;
         for(int i=0,y=138;i<3;i++,y+=24){
             Draw::circle(left+8,y-5,8,High);Draw::textCenter(Font::Small,left+8,y-1,std::to_string(i+1),Ink);
@@ -103,9 +103,9 @@ void Ui::signIn(){
     }else{
         auto name=wifiName();
         std::string text=state==0||state==1||state==2?"":state==Runtime::SavedAccount?"Connecting to Wi-Fi.":
-            wifi==WifiProblem::SwitchOff?"Slide it towards the ON mark on the side of the PSP.":wifi==WifiProblem::NoProfile?"Add your network in the PSP's own Network Settings, in Infrastructure Mode.":
-            state==-1?"None of the networks saved on this PSP answered. It only sees 2.4 GHz Wi-Fi: move closer to the router.":state==Runtime::PairingExpired?"The PSP waited ten minutes for a phone.":
-            date?"Set the date and time in the PSP's settings: secure connections depend on it.":state==Runtime::ApiFailed?login.error:state==Runtime::LoginFailed?"Try again, or log in again with your phone.":
+            wifi==WifiProblem::SwitchOff?"Slide it towards the ON mark on the side of the PSP. A PSP Street has no Wi-Fi.":wifi==WifiProblem::NoProfile?"Add your network in the PSP's own Network Settings, in Infrastructure Mode.":
+            state==-1?"None of your saved networks answered. The PSP needs 2.4 GHz Wi-Fi with WPA2 or older: it cannot use WPA3.":state==Runtime::PairingExpired?"The PSP waited ten minutes for a phone.":
+            date?"Set the date and time in the PSP's settings: secure connections depend on it.":state==Runtime::ApiFailed?login.error:state==Runtime::LoginFailed?"Try again, or log in again with your phone.":state==Runtime::NoServer?"Your account is not to blame. Check the Wi-Fi, then try again.":
             state==Runtime::PairingFailed?"The PSP could not open its login service. Check Wi-Fi.":"Close spotiPSP with the HOME button and start it again.";
         if(text.empty()){dots(240,144,Ink);if(state<=1&&!name.empty())Draw::textCenter(Font::Small,240,168,name,Faint,300);}
         else{std::string line[4];int n=Draw::wrap(Font::Body,text,320,line,4);for(int i=0;i<n;i++)Draw::textCenter(Font::Body,240,134+i*18,line[i],Grey,320);}
@@ -114,8 +114,8 @@ void Ui::signIn(){
     struct { Draw::Icon key; const char *label; } keys[2];int n=0;
     if(state==Runtime::Pairing){keys[n++]={Draw::Cross,"Start again"};if(login.saved)keys[n++]={Draw::Circle,"Use the saved account"};}
     else if(state==Runtime::SavedAccount)keys[n++]={Draw::Square,"Use another account"};
-    else if(state<0&&state!=Runtime::WorkerFailed){keys[n++]={Draw::Cross,"Try again"};if(state==Runtime::LoginFailed)keys[n++]={Draw::Square,"Log in with the phone"};}
-    if(!n){Draw::textCenter(Font::Small,240,250,"spotiPSP needs Spotify Premium.",Faint);return;}
+    else if(state<0&&state!=Runtime::WorkerFailed){keys[n++]={Draw::Cross,"Try again"};if(state==Runtime::LoginFailed)keys[n++]={Draw::Square,"Log in with the phone"};if(state==-1&&wifi!=WifiProblem::SwitchOff)keys[n++]={Draw::Square,"Choose a network"};}
+    if(!n){Draw::textCenter(Font::Small,240,250,"spotiPSP needs a Premium account.",Faint);return;}
     int total=-12;for(int i=0;i<n;i++)total+=hintWidth(keys[i].label)+24+12;
     for(int i=0,x=240-total/2;i<n;i++){
         int w=hintWidth(keys[i].label)+24;bool first=i==0&&keys[i].key==Draw::Cross&&state!=Runtime::Pairing;
@@ -126,8 +126,8 @@ void Ui::signIn(){
 void Ui::sidebar(){
     float t=ease(wide);int w=40+int(112*t);
     if(t>0){Draw::rect(X,Y,W,H,alpha(Theme::colors.veil,t));Draw::rect(4,0,w+4,BarY,Ground);}
-    Draw::icon(Draw::Logo,24,20,Ink);
-    if(t>0)Draw::text(Font::Head,44,26,"spotiPSP",alpha(Ink,2*t-1));
+    Draw::mark(24,20);
+    if(t>0)Draw::text(Font::Head,49,26,"spotiPSP",alpha(Ink,2*t-1));
     Draw::round(4,40,w,H-36,8,Base);
     if(t>0)Draw::round(8,45+menuAt*36,w-8,30,4,alpha(Held,t));
     for(int i=0;i<Sections;i++){
@@ -171,7 +171,7 @@ void Ui::homePage(){
         float in=std::clamp(enter*2-i*.12f,0.f,1.f);Draw::layer(tiles.empty()?1:in,0);
         Draw::round(x,y,TileW,TileH,4,on?day?rgb(0x000000,40):rgb(0xffffff,64):Theme::colors.tile);
         if(tiles.empty()){skeleton(y,i,.5f);continue;}
-        auto &r=browser.libraryRows[tiles[i]];
+        auto &r=tiles[i];
         picture(pictureOf(r),r,x,y,TileH,abs(i-tile));
         bool here=r.uri==browser.playingContext&&!now.elsewhere&&!now.nothing();
         int room=TileW-TileH-16-(here?18:0);
@@ -262,7 +262,10 @@ void Ui::row(const CatalogItem &r,int index,int y,bool selected){
     if(r.name.empty()){skeleton(y,r.uri.empty()?index:unsigned(r.uri.back()),1);return;}
     if(!song||browser.about.kind!=CatalogItem::ALBUM||!nested()){picture(pictureOf(r),r,x,y+2,Art::ThumbSize,abs(index-browser.selected));x+=Art::ThumbSize+10;}
     if(song&&r.durationMs>0){char dur[16];Draw::textRight(Font::Small,right,y+22,formatClock(dur,sizeof(dur),r.durationMs),Grey);right-=42;}
-    if(song&&selected&&choices.empty()){Draw::icon(Draw::Triangle,right-4,y+18,Grey);right-=22;}
+    // In Liked Songs they all are.
+    if(SongId id;song&&r.uri!=LikedUri&&browser.context!=LikedUri&&songId(r.uri,id)&&browser.likes.has(id)){Draw::icon(Draw::HeartSmall,right-6,y+18,Leaf);right-=20;}
+    if(selected&&carried>=0){Draw::icon(Draw::Up,right-26,y+18,Leaf);Draw::icon(Draw::Down,right-8,y+18,Leaf);right-=44;}
+    else if(song&&selected&&choices.empty()){Draw::icon(Draw::Triangle,right-4,y+18,Grey);right-=22;}
     if(playing&&!(nested()&&song)){bars(right-12,y+23);right-=22;}
     int room=right-x;
     std::string described;
@@ -296,6 +299,7 @@ void Ui::rows(){
     }
     Draw::clip(Y+fixed,Y+H);
     if(!button&&!menu)Draw::round(X+8,Y+top+int(cursor+.5f),W-16,Pitch,4,Held);
+    if(carried>=0)Draw::round(X+8,Y+top+int(cursor+.5f),3,Pitch,2,Leaf);
     // A new list rises into place.
     float in=ease(enter);Draw::layer(in,int((1-in)*10));
     for(int i=std::max(0,(fixed-top)/Pitch);i<size&&top+i*Pitch<H;i++)row(browser.rows[i],i,Y+top+i*Pitch,i==browser.selected&&!button&&!menu);
@@ -322,11 +326,17 @@ void Ui::rows(){
 }
 void Ui::settings(){
     std::string speed=std::to_string(runtime.bitrate.load())+" kbit/s";auto known=update.state();
-    struct Item { const char *name; std::string note,value; } items[]={
+    int timer=sleep.timer(),left=sleep.left(nowMicros()),idle=browser.idleMinutes;
+    auto minutes=[](int n){return std::to_string(n)+" min";};
+    struct Item { const char *name; std::string note,value; } items[SettingCount]={
         {"Streaming quality",speed+", from the next song on",runtime.bitrate==320?"Very high":runtime.bitrate==160?"High":"Normal"},
         {"Appearance","The full player keeps the colours of the cover",day?"Light":"Dark"},
+        {"Equalizer","Five bands, or a ready-made curve",Equalizer::nameOf(browser.tones)},
+        {"Sleep timer",timer<0?"The music stops after this song":timer?"The music stops, then the PSP sleeps":"Stops the music after a while",timer<0?"This song":timer?minutes(left)+" left":"Off"},
+        {"Sleep when nothing plays",idle?"Without a button pressed either, off the charger":"The PSP stays awake until you put it to sleep",idle?minutes(idle):"Never"},
         {"Play on this PSP",now.elsewhere?"Listening on "+now.device:"Brings the music here from another device",now.elsewhere?"Connect":"Connected"},
-        {"Reload your library","Reads your playlists from Spotify again","Reload"},
+        {"Wi-Fi network",wifiName().empty()?"Choose one, or add one":"On "+wifiName(),"Choose"},
+        {"Reload your library","Reads your playlists again","Reload"},
         {"spotiPSP " SPOTIPSP_VERSION,known==Update::Newer?"Version "+update.version()+" is out: github.com/klNuno/spotiPSP":known==Update::Latest?"This is the latest version":
             known==Update::Failed?"GitHub did not answer":known==Update::Asking?"Asking GitHub":"Is there a newer version?",known==Update::Newer?"New":"Check"},
         {"Hardware test","Measures sound and display, one minute","Start"}};
@@ -335,10 +345,10 @@ void Ui::settings(){
     if(!menu)Draw::round(X+8,top+int(cursor+.5f),W-16,Pitch,4,Held);
     float in=ease(enter);Draw::layer(in,int((1-in)*10));
     for(int i=0;i<entries();i++){
-        bool on=i==setting&&!menu,here=i==2&&!now.elsewhere,fresh=i==4&&known==Update::Newer;int y=top+i*Pitch;auto &t=items[i];
+        bool on=i==setting&&!menu,here=i==Here&&!now.elsewhere,fresh=i==Release&&known==Update::Newer;int y=top+i*Pitch;auto &t=items[i];
         int w=Draw::width(Font::Small,t.value)+20,right=X+W-16;
         if(here)Draw::text(Font::Small,right-w+10,y+22,t.value,Leaf);
-        else{Draw::round(right-w,y+8,w,20,i<2?4:10,fresh?Green:on?Ink:Empty);Draw::text(Font::Small,right-w+10,y+22,t.value,fresh?Black:on?Base:Ink);}
+        else{Draw::round(right-w,y+8,w,20,i<=Idle?4:10,fresh?Green:on?Ink:Empty);Draw::text(Font::Small,right-w+10,y+22,t.value,fresh?Black:on?Base:Ink);}
         int room=right-w-10-(X+16);
         Draw::text(Font::Body,X+16,y+16,t.name,Ink,room);Draw::text(Font::Small,X+16,y+30,t.note,fresh?Leaf:Grey,room);
     }
@@ -353,9 +363,9 @@ void Ui::settings(){
 void Ui::choicesPage(){
     if(unfold<=0||folding.empty())return;
     float t=ease(unfold);int n=int(folding.size());
-    if(foldingSort){
+    if(folded!=Song){
         constexpr int Line=26,Wide=164;
-        int right=X+W-12,top=nested()?std::clamp(Y+HeadHeight+34-int(scroll+.5f),Y+Fixed+4,Y+H-n*Line-14):Y+36,tall=n*Line+8;
+        int right=X+W-12,top=folded==Timer?std::clamp(Y+head()-int(scroll+.5f)+setting*Pitch-n*Line/2+14,Y+38,Y+H-n*Line-14):nested()?std::clamp(Y+HeadHeight+34-int(scroll+.5f),Y+Fixed+4,Y+H-n*Line-14):Y+36,tall=n*Line+8;
         Draw::rect(X,Y,W,H,alpha(Theme::colors.veil,.5f*t));
         Draw::layer(t,int((t-1)*8));
         Draw::round(right-Wide-1,top-1,Wide+2,tall+2,6,alpha(Black,day?.16f:.35f));Draw::round(right-Wide,top,Wide,tall,6,day?Base:High);
@@ -374,10 +384,30 @@ void Ui::choicesPage(){
     picture(chosen.imageUrl,chosen,x+14,14,Art::ThumbSize,0);
     Draw::text(Font::Strong,x+56,28,chosen.name,Ink,Wide-68);Draw::text(Font::Small,x+56,43,chosen.subtitle,Grey,Wide-68);
     Draw::rect(x+14,58,Wide-28,1,alpha(Ink,.12f));
-    Draw::round(x+8,66+foldingAt*34,Wide-16,34,4,Held);
+    int line=std::min(34,(BarY-72)/n);
+    Draw::round(x+8,66+foldingAt*line,Wide-16,line,4,Held);
     for(int i=0;i<n;i++){
-        bool on=i==foldingAt;int y=66+i*34;
-        Draw::icon(folding[i].icon,x+28,y+17,on?Ink:Grey);Draw::text(Font::Body,x+50,y+22,folding[i].name,on?Ink:Grey,Wide-60);
+        bool on=i==foldingAt;int y=66+i*line;
+        Draw::icon(folding[i].icon,x+28,y+line/2,on?Ink:Grey);Draw::text(Font::Body,x+50,y+line/2+5,folding[i].name,on?Ink:Grey,Wide-60);
+    }
+}
+// The curve of the equalizer, its five knobs at the height they have.
+void Ui::tonesPage(){
+    if(tune<=0)return;
+    float t=ease(tune);constexpr int Wide=248,Middle=122,Tall=5;int x=480-int(Wide*t);uint32_t back=day?Base:rgb(0x1a1a1a);
+    Draw::rect(X,0,480-X,BarY,alpha(Theme::colors.veil,t));Draw::rect(x,0,Wide,BarY,back);Draw::rect(x,0,1,BarY,alpha(Ink,.18f));
+    auto &levels=browser.tones;
+    Draw::text(Font::Head,x+16,29,"Equalizer",Ink);Draw::textRight(Font::Body,x+Wide-16,28,Equalizer::nameOf(levels),Leaf);
+    auto column=[&](int i){return x+40+i*42;};auto height=[&](int i){return Middle-levels[i]*Tall;};
+    static const char *const names[]={"60","230","910","3.6k","14k"};
+    Draw::rect(x+24,Middle,Wide-48,1,alpha(Ink,.16f));
+    for(int i=0;i<Equalizer::Bands;i++){
+        int cx=column(i),cy=height(i);bool on=i==band;char db[8];snprintf(db,sizeof(db),"%+d",levels[i]);
+        Draw::round(cx-2,Middle-12*Tall-4,4,24*Tall+8,2,alpha(Ink,on?.26f:.14f));
+        if(cy!=Middle)Draw::rect(cx-2,std::min(cy,Middle),4,abs(cy-Middle),Green);
+        if(on)Draw::circle(cx,cy,11,alpha(Ink,.22f));
+        Draw::circle(cx,cy,on?7:5,Ink);
+        Draw::textCenter(Font::Small,cx,50,levels[i]?db:"0",on?Ink:Faint);Draw::textCenter(Font::Small,cx,206,names[i],on?Ink:Grey);
     }
 }
 // Spotify's white message at the bottom of the panel.
@@ -418,12 +448,14 @@ void Ui::bar(){
     }
     // What the buttons do here. On another device, its name takes the second line.
     int left=354;
-    if(menu||!choices.empty()){left=hint(Draw::Cross,left,245,"Choose",Grey)+8;hint(Draw::Circle,left,245,"Close",Grey);}
+    if(tuning){left=hint(Draw::Square,left,245,"Next",Grey)+8;hint(Draw::Circle,left,245,"Close",Grey);}
+    else if(carried>=0)hint(Draw::Cross,left,245,"Put it here",Grey);
+    else if(menu||!choices.empty()){left=hint(Draw::Cross,left,245,"Choose",Grey)+8;hint(Draw::Circle,left,245,"Close",Grey);}
     else{
         bool empty=onHome()?tiles.empty():at!=Settings&&browser.rows.empty();
         // In Settings, the word of the chosen line; none where the music is here already.
-        static const char *const words[]={"Change","Change","","Reload","Check","Start"};
-        const char *does=at==Settings?(setting==2?(now.elsewhere?"Connect":""):words[setting]):at==Search&&empty&&!browser.busy?"Search":empty?"":song()||button?"Play":"Open";
+        static const char *const words[]={"Change","Change","Open","Set","Change","","Choose","Reload","Check","Start"};
+        const char *does=at==Settings?(setting==Here?(now.elsewhere?"Connect":""):words[setting]):at==Search&&empty&&!browser.busy?"Search":empty?"":song()||button?"Play":"Open";
         if(*does)left=hint(Draw::Cross,left,245,does,Grey)+8;
         hint(Draw::Circle,left,245,nested()?"Back":"Menu",Grey);
     }
@@ -440,7 +472,7 @@ void Ui::draw(const Playing &state){
     float t=player?ease(open):1-ease(1-open);
     if(t<1){
         Draw::rect(0,0,480,BarY,Ground);
-        panel();message();sidebar();choicesPage();bar();
+        panel();message();sidebar();choicesPage();tonesPage();bar();
     }
     if(t>0){int dy=int(272*(1-t));Draw::layer(1,dy);track(dy);Draw::layer(1);}
 }

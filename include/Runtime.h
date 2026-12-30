@@ -41,12 +41,13 @@ class Runtime {
     // The decoder runs up to three seconds ahead of the ear. What it announces
     // is shown when the sound buffered before it has been heard.
     struct Later { uint32_t mark; std::function<void()> run; };
+    bool skipping=false;                         // the end of this one was cut short
     std::mutex laterMutex;
     std::deque<Later> later;
     void whenHeard(std::function<void()>);
 public:
     static constexpr int Pairing = -2, LoginFailed = -3, WorkerFailed = -4,
-        PairingFailed = -5, SavedAccount = -6, PairingExpired = -7, ApiFailed = -8;
+        PairingFailed = -5, SavedAccount = -6, PairingExpired = -7, ApiFailed = -8, NoServer = -9;
     API api;
     ConnectWatch connect{&api};
     PlayerModel model;
@@ -56,21 +57,24 @@ public:
     std::atomic<bool> queueEnded{false};
     // Another device sent its queue. Called on the GUI thread.
     std::function<void(std::vector<std::string>,int)> queueTaken;
+    // Skips to a song before those the player holds. The same.
+    std::function<void(int)> queueMoves;
     std::atomic<int> bitrate{320};
     std::atomic<int> loadPosition{0};
     std::atomic<bool> ending{false};             // the last song of the queue is decoded, its end still plays
     std::atomic<bool> ended{false};              // the queue played to its end
+    unsigned finished=0;                         // songs heard to their end. GUI thread
     std::atomic<bool> credentialsSaved{true};
-    enum Trouble { None, NoWifi, NoSpotify };
+    enum Trouble { None, NoWifi, NoSpotify, Refused };
     std::atomic<int> trouble{None};              // for more than two seconds
     std::atomic<bool> wifiSaving{false};         // the PSP's "WLAN Power Save" is on
     std::atomic<bool> browsingOnly{false};
     void start();
     void command(std::function<void(SpircController&)>);
     // `more`: the list goes on after these. `follows`: they go on from the last ones.
-    void play(std::vector<std::string>,std::string,bool more,bool follows);
+    void play(std::vector<std::string>,std::string,bool more,bool follows,bool before=false);
     // Changes what follows the playing track.
-    void requeue(std::vector<std::string>,std::string,bool);
+    void requeue(std::vector<std::string>,std::string,bool more,bool before);
     // GUI thread, every frame. True if the shown track changed.
     bool followSound();
     // The end of a track is still playing while the decoder is on the next one.
@@ -83,6 +87,7 @@ public:
     LoginState loginSnapshot();
 #ifdef SPOTIPSP_DEVKIT
     void showPairing(){loginState.discoverable=true;}   // for captures
+    std::string rehearsal;                      // address of a silent access point, instead of an account
 #endif
     void login(LoginAction);
 };

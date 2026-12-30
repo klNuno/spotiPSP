@@ -13,8 +13,9 @@ bool read(const std::string &file,std::vector<Song>&,TrackOrder&);
 bool write(const std::string &file,const std::vector<Song>&,TrackOrder);
 void setOrder(const std::string &file,TrackOrder);
 
-bool readLibrary(const std::string &user,std::vector<CatalogItem>&);
-void writeLibrary(const std::string &user,const std::vector<CatalogItem>&);
+// "library", or "home" for what Home shows beside it.
+bool readLibrary(const std::string &user,std::vector<CatalogItem>&,const char *which="library");
+void writeLibrary(const std::string &user,const std::vector<CatalogItem>&,const char *which="library");
 
 // Titles, on the network worker only. `found` gets those of the wanted songs,
 // some at a time.

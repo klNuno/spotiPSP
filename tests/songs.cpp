@@ -1,5 +1,6 @@
 // Lists of songs: their addresses, the memory they take, their orders, and what
 // the memory stick gives back, a file cut short included.
+#include "Likes.h"
 #include "ListStore.h"
 #include "API.h"
 #include <cassert>
@@ -15,7 +16,19 @@ static void title(std::string &out,int n,const char *name,const char *artist,con
 }
 static std::string order(const std::vector<Song> &songs,const Titles &t,TrackOrder o){std::string s;for(auto i:sortSongs(songs,t,o))s+=char('a'+i);return s;}
 
+// A song that changes place in a list, or leaves it.
+static void moves(){
+    Titles titles;Rows rows;std::vector<Song> list;for(int i=0;i<40;i++)list.push_back(song(i));
+    rows.show(list,titles,{});auto at=[&](int row){for(int i=0;i<40;i++)if(rows[row].uri==uriOf(i))return i;return -1;};
+    for(int i=0;i<40;i++)assert(at(i)==i);
+    rows.move(3,7);assert(at(3)==4&&at(6)==7&&at(7)==3&&at(8)==8);
+    rows.move(7,3);for(int i=0;i<40;i++)assert(at(i)==i);
+    rows.move(39,0);assert(at(0)==39&&at(39)==38);rows.move(0,39);
+    rows.remove(39);rows.remove(5);assert(rows.size()==38&&at(5)==6&&at(37)==38&&rows.ids().size()==38);
+}
+
 int main(){
+    moves();
     // Addresses, there and back, and what is not a song.
     SongId id;
     for(auto s:{"spotify:track:7N3PAbqfTjSEU1edb2tY8j","spotify:track:0000000000000000000001","spotify:track:4uLU6hMCjMI75M1A2tKUQC"}){assert(songId(s,id));assert(songUri(id)==s);}
@@ -69,6 +82,10 @@ int main(){
     assert(!ListStore::read(file,back,o));assert(ListStore::write(file,list,{}));
     ListStore::setOrder(file,{TrackSort::Artist,true});
     assert(ListStore::read(file,back,o)&&back==list&&(o==TrackOrder{TrackSort::Artist,true}));
+    // No room left on the card: the list kept before is still there.
+    auto fewer=list;fewer.pop_back();assert(symlink("/dev/full","lists/new.tmp")==0);
+    assert(!ListStore::write(file,fewer,{}));assert(ListStore::read(file,back,o)&&back==list);
+    assert(access("lists/new.tmp",F_OK)!=0&&ListStore::write(file,fewer,{})&&ListStore::read(file,back,o)&&back==fewer);
     assert(truncate(file.c_str(),40)==0);assert(!ListStore::read(file,back,o)&&back.empty());
 
     std::vector<CatalogItem> library(2),again;library[0].uri=LIKED_SONGS_URI;library[0].name="Liked Songs";library[1].uri="spotify:playlist:a";library[1].name="\u00c9t\u00e9";library[1].size=3764;library[1].largeUrl="large";
@@ -92,5 +109,23 @@ int main(){
     sortLibrary(l,LibrarySort::Ascending);assert(l[0].name=="Liked Songs"&&l[1].name=="\u00c0"&&l[3].name=="C");
     sortLibrary(l,LibrarySort::Descending);assert(l[1].name=="C");
     sortLibrary(l,LibrarySort::Folder);assert(l[3].name=="b");
-    puts("PASS songs: addresses, titles, orders, rows, memory stick");
+    // Hearts: shown at once, one request at a time, taken back on a failure.
+    {
+        Likes likes;auto a=song(1).id,b=song(2).id,c=song(3).id;assert(!likes.known());
+        std::vector<Song> all={song(3,30),song(2,20)};likes.set(all);assert(likes.known()&&!likes.has(a)&&likes.has(b)&&likes.has(c));
+        assert(likes.press(a,true,40)&&likes.has(a));assert(likes.answer(a,true,1000)==Likes::Done&&likes.has(a));
+        assert(likes.press(b,false,41)&&!likes.has(b));assert(likes.answer(b,false,2000)==Likes::Failed&&likes.has(b));
+        // Pressed twice before the first answer, then three times.
+        assert(likes.press(c,false,42)&&!likes.press(c,true,43));assert(likes.answer(c,true,3000)==Likes::Again&&likes.answer(c,true,4000)==Likes::Done&&likes.has(c));
+        assert(likes.press(b,false,44)&&!likes.press(b,true,45)&&!likes.press(b,false,46)&&likes.answer(b,true,5000)==Likes::Done&&!likes.has(b));
+        // Taken back before the answer, and the request failed: nothing to say.
+        assert(likes.press(b,true,47)&&!likes.press(b,false,48)&&likes.answer(b,false,6000)==Likes::Done&&!likes.has(b));
+        // Spotify's list was asked for just after, and does not know yet.
+        likes.correct(all,7000);assert(all.size()==2&&all[0].id==a&&all[0].added==40&&all[1].id==c);likes.set(all);assert(likes.has(a)&&!likes.has(b));
+        // Much later the list is right, whatever was pressed here before.
+        std::vector<Song> later={song(2,20)};likes.correct(later,4000000000ull);assert(later.size()==1);likes.set(later);assert(!likes.has(a)&&likes.has(b));
+        // The heart does not jump back when a list arrives before the answer.
+        assert(likes.press(a,true,50));likes.set(later);assert(likes.has(a));assert(likes.answer(a,false,1)==Likes::Failed&&!likes.has(a));
+    }
+    puts("PASS songs: addresses, titles, orders, rows, hearts, memory stick");
 }

@@ -19,6 +19,11 @@ void fadeOut(Block &pcm,const int16_t last[2]){
 void fadeIn(Block &pcm){
     for(int i=0;i<FadeFrames;i++)for(int c=0;c<2;c++)pcm[i][c]=int16_t(pcm[i][c]*i/FadeFrames);
 }
+// From one curve to another within a block: at once, it would click.
+void turn(Block &pcm,Equalizer &before,Equalizer &after){
+    Block old;memcpy(old,pcm,sizeof(old));before.run(old,PspAudio::Frames);after.run(pcm,PspAudio::Frames);
+    for(int i=0;i<PspAudio::Frames;i++)for(int c=0;c<2;c++)pcm[i][c]=int16_t(old[i][c]+(pcm[i][c]-old[i][c])*i/PspAudio::Frames);
+}
 }
 
 PspAudio::PspAudio(){softwareVolumeControl=false;start_pthread(run,this,64*1024);}
@@ -31,6 +36,10 @@ void PspAudio::dropUntil(uint32_t mark){
     readAt=(readAt+n)%Capacity;used-=n;heard+=n;cut=true;
     if(used<Low)decoderAhead(false);
     cv.notify_all();
+}
+void PspAudio::equalize(const Equalizer::Levels &levels){
+    Equalizer made(levels);
+    std::lock_guard<std::mutex> g(mutex);tones=made;retuned=true;
 }
 void PspAudio::volumeChanged(uint16_t volume){
     // The logarithmic curve cspot applied to every sample, now once per change.
@@ -91,6 +100,7 @@ void *PspAudio::run(void *arg){
     // played must stay untouched while the next one is prepared.
     alignas(64) ::Block pcm[2];
     int next=0,level=0x8000;int16_t last[2]={};
+    Equalizer sound,older;bool turning=false;
     bool started=false,starved=false,silent=true;unsigned generation=0;
     while(true){
         auto &block=pcm[next];auto raw=reinterpret_cast<uint8_t*>(block);
@@ -114,12 +124,18 @@ void *PspAudio::run(void *arg){
                 level=s.nextLevel(s.heard,block);
                 s.readAt=(s.readAt+Block)%Capacity;s.used-=Block;s.heard+=Block;s.cv.notify_all();
                 if(s.used<Low)s.decoderAhead(false);
+                if(s.retuned){s.retuned=false;older=sound;sound=s.tones;turning=true;}
                 real=true;
             }else if(started){started=false;if(!ending){starved=true;s.rebufferings++;}}
             if(starved)s.underruns++;
             s.buffering=!started&&!ending;
         }
-        if(real){if(silent)fadeIn(block);}
+        if(real){
+            // After a silence nothing is left of the song before.
+            if(silent)sound.rest();
+            if(turning&&!silent)turn(block,older,sound);else sound.run(block,Frames);
+            turning=false;if(silent)fadeIn(block);
+        }
         else if(silent)memset(raw,0,Block);
         else fadeOut(block,last);
         silent=!real;

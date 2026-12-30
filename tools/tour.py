@@ -32,6 +32,7 @@ PICTURES = {   # scene, buttons, when
     'player': ('play', [(1.5, 'select')], 1.6),
     'lyrics': ('play', [(1.5, 'select'), (.8, 'down')], 1.6),
     'library': ('play,library', [(1.5, 'down'), (.3, 'down')], 1.2),
+    'equalizer': ('play', [(1.5, 'left'), *[(.2, 'down')] * 4, (.3, 'cross'), (.5, 'down'), (.2, 'down'), (.3, 'cross'), *[(.4, 'square')] * 5], 1),
     'song': ('play', [(1.5, 'right'), (.4, 'cross'), (1, 'down'), (.3, 'down'), (.4, 'triangle')], .8),
     'search': ('play,search', [], 2.4),
     'light': ('play,day', [(1.5, 'right'), (.4, 'cross'), (1, 'down'), (.3, 'down')], 1.4),
