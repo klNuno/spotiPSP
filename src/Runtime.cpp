@@ -9,7 +9,7 @@
 #include <Session.h>
 #include <LoginBlob.h>
 #include <ConfigJSON.h>
-#include <BellLogger.h>
+#include "Log.h"
 #include <curl/curl.h>
 #include <cJSON.h>
 #include <cstdio>
@@ -51,19 +51,7 @@ public:
         return ok;
     }
 };
-class FileLogger : public bell::AbstractLogger {
-    void emit(const char *level,const char *fmt,va_list ap){char b[768];vsnprintf(b,sizeof(b),fmt,ap);logLine("%s %s",level,b);}
-public:
-    void debug(const char *,int,const char *,const char *fmt,...) override {
-#ifndef SPOTIPSP_NO_DEBUG_LOG
-        va_list ap;va_start(ap,fmt);emit("D",fmt,ap);va_end(ap);
-#else
-        (void)fmt;
-#endif
-    }
-    void info(const char *,int,const char *,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("I",fmt,ap);va_end(ap);}
-    void error(const char *,int,const char *,const char *fmt,...) override {va_list ap;va_start(ap,fmt);emit("E",fmt,ap);va_end(ap);}
-};
+static void toFile(char level,const char *,int,const char *fmt,va_list ap){char b[768];vsnprintf(b,sizeof(b),fmt,ap);logLine("%c %s",level,b);}
 // Two consoles on one account took each other's music for their own, and every
 // copy of the program was the same device to Spotify.
 static void ownIdentity(FileHelper &files,bool saved){
@@ -89,7 +77,7 @@ static std::unique_ptr<Session> rehearse(const std::string &accessPoint,std::sha
 }
 #endif
 void Runtime::start(){
-    bell::bellGlobalLogger=std::make_shared<FileLogger>();
+    logOutput=toFile;
     if(!start_pthread(run,this,512*1024))status=-4;
 }
 LoginState Runtime::loginSnapshot(){

@@ -16,7 +16,7 @@
 #include "AudioSink.h"
 #include "Task.h"
 
-class Player : public bell::Task {
+class Player : public Task {
 private:
     std::shared_ptr<MercuryManager> manager;
     SpotifyTrack *currentTrack = nullptr;

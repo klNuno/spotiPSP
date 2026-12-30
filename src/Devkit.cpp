@@ -148,7 +148,7 @@ static void waits(const char *line){
 // "link <address:port>": the kind of socket cspot reads, which must wait for an
 // answer. "socket <address:port>": a websocket, for as long as it lives, 8 s at most.
 static void readLink(const char *address){
-    bell::setDefaultLogger();uint64_t t=nowMicros();unsigned size=0;
+    logOutput=logToScreen;uint64_t t=nowMicros();unsigned size=0;
     try{PlainConnection c;c.connectToAp(address);size=c.recvPacket().size();}catch(const std::exception &e){logLine("link: %s",e.what());}
     logLine("link bytes=%u ms=%u",size,unsigned((nowMicros()-t)/1000));
 }

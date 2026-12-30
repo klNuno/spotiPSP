@@ -17,7 +17,7 @@
 #include "AudioChunkManager.h"
 #include <atomic>
 #include "Task.h"
-#include "platform/WrappedSemaphore.h"
+#include "WrappedSemaphore.h"
 #include "TimeProvider.h"
 #include "Session.h"
 #include <NanoPBHelper.h>
@@ -70,7 +70,7 @@ enum class MercuryType : uint8_t
 
 extern std::map<MercuryType, std::string> MercuryTypeMap;
 
-class MercuryManager : public bell::Task
+class MercuryManager : public Task
 {
 public:
   // The Wi-Fi goes away while the console sleeps and nothing brings it back.

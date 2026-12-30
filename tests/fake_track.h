@@ -6,7 +6,7 @@
 #include "TrackReference.h"
 #include "ConfigJSON.h"
 #include "AudioSink.h"
-#include "platform/WrappedMutex.h"
+#include "WrappedMutex.h"
 #include "ConstantParameters.h"
 #include <atomic>
 #include <cmath>
@@ -44,7 +44,8 @@ struct MercuryManager {
     static inline bool active = false;      // what this one last told them: it has the sound
     uint64_t execute(MercuryType, std::string, mercuryCallback &, mercuryParts &parts) {
         onCommandThread();
-        auto frame = pbDecode<Frame>(Frame_fields, parts[0]);
+        Frame frame = Frame_init_zero;
+        pbDecode(frame, Frame_fields, parts[0]);
         active = frame.device_state.is_active;
         told++;
         index = int(frame.state.playing_track_index);

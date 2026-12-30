@@ -12,7 +12,7 @@
 #include "MercuryManager.h"
 #include "AudioSink.h"
 #include "AudioChunk.h"
-#include "platform/WrappedMutex.h"
+#include "WrappedMutex.h"
 #include "ChunkedByteStream.h"
 
 #define SPOTIFY_HEADER_SIZE 167

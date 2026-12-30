@@ -13,9 +13,9 @@
 #define DATA_SIZE_HEADER 24
 #define DATA_SIZE_FOOTER 2
 
-class AudioChunkManager : public bell::Task {
+class AudioChunkManager : public Task {
     std::vector<std::shared_ptr<AudioChunk>> chunks;
-    bell::Queue<std::pair<std::vector<uint8_t>, bool>> audioChunkDataQueue;
+    Queue<std::pair<std::vector<uint8_t>, bool>> audioChunkDataQueue;
     void runTask();
 public:
     AudioChunkManager();

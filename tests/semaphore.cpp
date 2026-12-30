@@ -1,6 +1,6 @@
 // WrappedSemaphore::twait must wait the full timeout, including whole seconds,
 // and never fail at once. Chunk waits rely on it to notice lost replies.
-#include "platform/WrappedSemaphore.h"
+#include "WrappedSemaphore.h"
 #include <chrono>
 #include <cstdio>
 #include <thread>

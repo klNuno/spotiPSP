@@ -50,7 +50,7 @@ struct Song {
 
 int main() {
     alarm(60);
-    bell::setDefaultLogger();
+    logOutput = logToScreen;
     configMan = std::make_shared<ConfigJSON>("", nullptr);
     configMan->format = AudioFormat_OGG_VORBIS_320;
     auto manager = std::make_shared<MercuryManager>(std::make_unique<Session>());

@@ -68,8 +68,8 @@ jobs:
         shell: bash
         run: |
           curl --fail --location --retry 3 -o "$RUNNER_TEMP/pspdev.tar.gz" \
-            https://github.com/pspdev/pspdev/releases/download/v20260901/pspdev-debian-latest.tar.gz
-          echo "90303df823b790b302868e8fd9930cba6f325a5904a662a05d6b4d8d0490004a  $RUNNER_TEMP/pspdev.tar.gz" | sha256sum --check
+            https://github.com/pspdev/pspdev/releases/download/v20261203/pspdev-debian-latest.tar.gz
+          echo "63ace3d6269e5ab213dcb787237f4904ffc01a91c5dbedbc83cf616cf4ec892b  $RUNNER_TEMP/pspdev.tar.gz" | sha256sum --check
           tar -xzf "$RUNNER_TEMP/pspdev.tar.gz" -C "$RUNNER_TEMP"
           echo "PSPDEV=$RUNNER_TEMP/pspdev" >> "$GITHUB_ENV"
       - name: Cache trimmed mbedTLS and libcurl
@@ -78,7 +78,7 @@ jobs:
           path: |
             build/deps/install
             build/deps/tarballs
-          key: psp-deps-${{ hashFiles('tools/mbedtls_config.h', 'tools/mbedtls_psp.c', 'tools/build_deps.sh') }}
+          key: psp-deps-${{ hashFiles('.github/workflows/build.yml', 'tools/mbedtls_config.h', 'tools/mbedtls_psp.c', 'tools/build_deps.sh') }}
       - name: Build release and package
         run: |
           sh tools/build.sh release

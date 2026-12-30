@@ -1,13 +1,12 @@
 #ifndef CSPOT_CHUNKEDBYTESTREAM_H
 #define CSPOT_CHUNKEDBYTESTREAM_H
 
-#include "ByteStream.h"
-#include "BellLogger.h"
+#include "Logger.h"
 #include <memory>
 #include "MercuryManager.h"
 #include "stdint.h"
 
-class ChunkedByteStream : public bell::ByteStream {
+class ChunkedByteStream {
 private:
     // AES key used for data decryption
     std::vector<uint8_t> audioKey;
@@ -113,7 +112,6 @@ public:
      */
     void setFileInfo(std::vector<uint8_t>& fileId, std::vector<uint8_t>& audioKey);
 
-    // ---- ByteStream methods ----
     /**
      * Reads given amount of bytes from stream. Data is OPUS encoded.
      * @param buffer buffer to read into

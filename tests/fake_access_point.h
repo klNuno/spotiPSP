@@ -1,7 +1,7 @@
 #pragma once
 // A server that takes the connection and hangs up, for tests/access_point.cpp.
 #include "Packet.h"
-#include "platform/WrappedMutex.h"
+#include "WrappedMutex.h"
 #include <memory>
 #include <stdexcept>
 #include <string>

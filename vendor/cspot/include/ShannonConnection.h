@@ -9,7 +9,7 @@
 #include <netdb.h>
 #include <memory>
 #include <cstdint>
-#include "platform/WrappedMutex.h"
+#include "WrappedMutex.h"
 #include "Utils.h"
 #include "Shannon.h"
 #include "PlainConnection.h"

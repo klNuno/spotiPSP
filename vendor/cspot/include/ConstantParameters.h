@@ -3,7 +3,6 @@
 
 #define MAX_VOLUME 65536
 
-// variable weakly set in ZeroconfAuthentificator.cpp
 extern char deviceId[];
 
 // Hardcoded information sent to spotify servers

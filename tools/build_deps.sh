@@ -19,7 +19,7 @@ CURL_URL="https://github.com/curl/curl/releases/download/curl-7_64_1/curl-${CURL
 CURL_SHA="432d3f466644b9416bc5b649d344116a753aeaa520c8beaf024a90cba9d3d35d"
 
 STAMP="$PREFIX/.stamp"
-WANT_STAMP="$(sha256sum "$ROOT/tools/mbedtls_config.h" "$ROOT/tools/mbedtls_psp.c" "$ROOT/tools/build_deps.sh" | sha256sum | awk '{print $1}')"
+WANT_STAMP="$(sha256sum "$ROOT/tools/mbedtls_config.h" "$ROOT/tools/mbedtls_psp.c" "$ROOT/tools/build_deps.sh" "$PSPDEV/build.txt" | sha256sum | awk '{print $1}')"
 if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$WANT_STAMP" ] && [ -f "$PREFIX/lib/libcurl.a" ] && [ -f "$PREFIX/lib/libmbedtls.a" ]; then
   exit 0
 fi

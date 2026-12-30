@@ -2,17 +2,11 @@
 // already buffered, a jump back reaches the song still heard, and skipping fast
 // neither crashes nor ends in silence.
 #include "SpircController.h"
-#include "BellLogger.h"
 #include <cstdio>
 #include <cstdlib>
 
 std::shared_ptr<ConfigJSON> configMan;
 char deviceId[] = "test-device";
-struct Quiet : bell::AbstractLogger {
-    void debug(const char *, int, const char *, const char *, ...) override {}
-    void info(const char *, int, const char *, const char *, ...) override {}
-    void error(const char *, int, const char *, const char *, ...) override {}
-};
 struct Sink : AudioSink { void feedPCMFrames(const uint8_t *, size_t) override {} };
 static void check(bool ok, const char *message) { if (!ok) { std::fprintf(stderr, "FAIL: %s\n", message); std::_Exit(1); } }
 using Stream = ChunkedAudioStream;
@@ -53,7 +47,6 @@ static void phone(MessageType type, bool active, bool on = false, int64_t since 
 
 int main() {
     alarm(50);
-    bell::bellGlobalLogger = std::make_shared<Quiet>();
     configMan = std::make_shared<ConfigJSON>("", nullptr);
     SpircController player(std::make_shared<MercuryManager>(), "someone", std::make_shared<Sink>());
     controller = &player;

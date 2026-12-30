@@ -1,6 +1,8 @@
 #ifndef SPOTIPSP_MBEDTLS_CONFIG_H
 #define SPOTIPSP_MBEDTLS_CONFIG_H
 
+/* Options of Mbed TLS 2.28.10, chosen for the PSP. */
+
 /* System & platform */
 #define MBEDTLS_HAVE_ASM
 #define MBEDTLS_HAVE_TIME

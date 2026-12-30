@@ -4,7 +4,7 @@
 #include "PspAudio.h"
 #include "Theme.h"
 #include "Utils.h"
-#include <CryptoMbedTLS.h>
+#include <Crypto.h>
 #include <TaskPriority.h>
 #include <ivorbisfile.h>
 #include <mbedtls/ecdh.h>
@@ -110,7 +110,7 @@ void decoding(){
 void other(){
     show("Decrypting, decoding a cover");
     {
-        std::vector<uint8_t> data(128*1024,0x5a),key(16,7),iv(16,9);CryptoMbedTLS crypto;
+        std::vector<uint8_t> data(128*1024,0x5a),key(16,7),iv(16,9);Crypto crypto;
         uint64_t t=nowMicros();crypto.aesCTRXcrypt(key,iv,data.data(),data.size());double ms=(nowMicros()-t)/1000.;
         // 40 KB of a 320 kbit/s song last one second.
         double load=ms/(data.size()/40000.)/10;

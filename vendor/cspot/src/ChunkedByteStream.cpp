@@ -75,13 +75,13 @@ void ChunkedByteStream::fetchFileInformation(bool withEnd) {
         headerLoaded = false;
         if (beginChunk->linkLost) attempt--;   // the next request waits for the link
         beginChunk = nullptr;
-        BELL_LOG(error, "cspot", "Header chunk failed or timed out, retrying");
+        CSPOT_LOG(error, "Header chunk failed or timed out, retrying");
     }
     if (!headerLoaded) {
         // An empty stream makes the decoder open fail, which ends the track
         // and lets the queue continue instead of hanging the player.
         this->fileSize = 0;
-        BELL_LOG(error, "cspot", "Header chunk unavailable, skipping track");
+        CSPOT_LOG(error, "Header chunk unavailable, skipping track");
         return;
     }
     this->fileSize = beginChunk->headerFileSize;
@@ -156,25 +156,25 @@ size_t ChunkedByteStream::read(uint8_t *buf, size_t nbytes) {
 
         // Request chunk if does not exist
         if (chunk == nullptr) {
-            BELL_LOG(info, "cspot", "Chunk not found, requesting %d", chunkIndex);
+            CSPOT_LOG(info, "Chunk not found, requesting %d", chunkIndex);
             chunk = this->requestChunk(chunkIndex);
         }
 
         // Wait for chunk if not loaded yet
         if (!chunk->isLoaded && !chunk->isFailed) {
-            BELL_LOG(info, "cspot", "Chunk not loaded, waiting for %d", chunkIndex);
+            CSPOT_LOG(info, "Chunk not loaded, waiting for %d", chunkIndex);
             if (!waitForChunk(chunk)) {
                 if (aborted) return 0;
                 // Drop the unanswered request; the next pass asks for the
                 // regular chunk covering this position.
-                BELL_LOG(error, "cspot", "Chunk %d timed out, requesting it again", chunkIndex);
+                CSPOT_LOG(error, "Chunk %d timed out, requesting it again", chunkIndex);
                 chunks.erase(std::remove(chunks.begin(), chunks.end(), chunk), chunks.end());
                 continue;
             }
         }
 
         if (chunk->isFailed) {
-            BELL_LOG(error, "cspot", "Chunk %d failed, requesting it again", chunkIndex);
+            CSPOT_LOG(error, "Chunk %d failed, requesting it again", chunkIndex);
             // Four links lost in a row on a weak Wi-Fi ended the song. The next
             // request waits for the link: this does not spin.
             if (chunk->linkLost) attempt--;
@@ -189,7 +189,7 @@ size_t ChunkedByteStream::read(uint8_t *buf, size_t nbytes) {
 
         return read;
     }
-    BELL_LOG(error, "cspot", "Chunk %d kept failing, giving up", chunkIndex);
+    CSPOT_LOG(error, "Chunk %d kept failing, giving up", chunkIndex);
     return 0;
 }
 

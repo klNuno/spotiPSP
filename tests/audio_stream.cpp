@@ -3,7 +3,7 @@
 // used to skip a second one when the link was slow.
 #include "fake_mercury.h"
 #include "ChunkedAudioStream.h"
-#include "BellLogger.h"
+#include "Log.h"
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -34,7 +34,7 @@ static std::vector<uint8_t> load(const char *path) {
 
 int main(int, char **argv) {
     alarm(50);
-    bell::setDefaultLogger();
+    logOutput = logToScreen;
     std::vector<uint8_t> song = load(argv[1]), id(20, 1), key(16, 0x42), pcm(4096);
     check(song.size() > 200000, "the song is there");
     {
