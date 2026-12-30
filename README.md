@@ -4,7 +4,7 @@ Your Spotify Premium account on a PSP. Your playlists, your liked songs, search,
 
 <img src="docs/demo.webp" width="720" alt="A tour: Home, a playlist, its order, a song's menu, the library, the player, the lyrics, the light colours">
 
-**[Download](https://github.com/klNuno/spotiPSP/releases)** or [build it](#build). There is no release yet. Until the first one, `spotiPSP.zip` is attached to each [finished build](https://github.com/klNuno/spotiPSP/actions/workflows/build.yml), for those signed in to GitHub.
+**[Download](https://github.com/klNuno/spotiPSP/releases/latest)** `spotiPSP.zip`, or [build it](#build).
 
 The pictures come from the program running in PPSSPP, with invented songs.
 
@@ -25,7 +25,7 @@ The emulator does not show how fast a real PSP is, nor how good its Wi-Fi. The [
 
 ## Install
 
-1. Copy the `spotiPSP` folder to `PSP/GAME/` on the memory stick.
+1. Unzip `spotiPSP.zip` and copy the `spotiPSP` folder to `PSP/GAME/` on the memory stick. To update, copy it over the old one: the account and the settings stay.
 2. Start spotiPSP from the Game menu. If the PSP knows no Wi-Fi yet, Square opens its own window to add one.
 3. On a phone on the same Wi-Fi, play a song, open the list of devices and choose `spotiPSP`.
 
