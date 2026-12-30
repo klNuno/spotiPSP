@@ -100,7 +100,7 @@ void state(Runtime &runtime,Browser &browser,Ui &ui,Art &art){
     auto tones=cJSON_AddArrayToObject(root,"tones");for(int level:browser.tones)cJSON_AddItemToArray(tones,cJSON_CreateNumber(level));
     auto home=cJSON_AddArrayToObject(root,"home");for(auto &name:ui.tileNames())cJSON_AddItemToArray(home,cJSON_CreateString(name.c_str()));
     num("choice",ui.choiceIndex());auto offered=cJSON_AddArrayToObject(root,"choices");for(auto &name:ui.choiceNames())cJSON_AddItemToArray(offered,cJSON_CreateString(name.c_str()));
-    yes("lyrics_open",ui.lyricsOpen());num("lyrics_state",ui.lyrics.state());num("lyrics_line",ui.lyrics.line());num("lyrics_count",ui.lyrics.count());num("lyrics_chosen",ui.lyrics.chosen());
+    yes("lyrics_open",ui.lyricsOpen());num("lyrics_state",ui.lyrics.state());num("lyrics_line",ui.lyrics.line());num("lyrics_height",ui.lyrics.height());num("lyrics_count",ui.lyrics.count());num("lyrics_chosen",ui.lyrics.chosen());
     yes("button",ui.onButton());yes("player_open",ui.playerOpen());yes("shuffle",browser.shuffled);num("repeat",browser.repeat);num("queue_size",browser.playingQueue.size());num("queue_at",browser.playingIndex());
     num("titles_bytes",browser.titles.bytes());num("selected",browser.selected);num("rows",browser.rows.size());
     if(browser.selected>=0&&browser.selected<int(browser.rows.size())){str("selected_uri",browser.rows[browser.selected].uri);num("selected_source",browser.rows[browser.selected].sourceIndex);}

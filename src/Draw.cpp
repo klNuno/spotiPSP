@@ -43,7 +43,7 @@ struct Face {
 } faces[int(Font::Count)];
 Texture icons,logos;
 alignas(16) uint32_t logoColors[256];
-constexpr int LogosHeight=104;
+constexpr int LogosHeight=72;
 
 uint8_t *load(const char *path,long *size){
     FILE *f=fopen(path,"rb");if(!f){logLine("missing %s",path);return nullptr;}
@@ -299,8 +299,8 @@ void circleConfirms(bool yes){circleFirst=yes;}
 void icon(Icon i,int cx,int cy,uint32_t color){
     if(circleFirst&&(i==Cross||i==Circle))i=i==Cross?Circle:Cross;
     auto &c=iconCells[i];put(&icons,cx-c.w/2,cy-c.h/2,c.w,c.h,c.u,c.v,c.w,c.h,color);}
-void logo(int cx,int cy){put(&logos,cx-64,cy-36,128,72,0,0,128,72,0xffffffff);}
-void mark(int cx,int cy){put(&logos,cx-17,cy-13,35,26,0,73,35,26,0xffffffff);}
+void logo(int cx,int cy){put(&logos,cx-36,cy-36,72,72,0,0,72,72,0xffffffff);}
+void mark(int cx,int cy){put(&logos,cx-16,cy-16,32,32,76,0,32,32,0xffffffff);}
 void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque){put(&t,x,y,w,h,u,v,uw,vh,color,opaque);}
 
 namespace {

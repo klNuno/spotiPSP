@@ -47,6 +47,7 @@ private:
     bool queueContinues = false;   // the app has more of the list after this queue
     bool queueFollows = false;     // and songs before it
     bool queueMoving = false;      // it was asked for them
+    bool asksMore = false;         // or for more, no answer yet
     std::atomic<int> previousIndex{-1};   // last song heard to its end, or left at the end of the queue; -1 once the queue is replaced
     // PlayerState reports "paused" for every loading track, so a toggle during a
     // load reads these instead. What was asked last also holds for the songs that
@@ -80,6 +81,7 @@ private:
     void post(uint32_t load, std::function<void()> event);
     void songEnded();
     void goOn();
+    void askMore();
     void backToShown();
     void moveQueue(int by);
     void loadFailed(int code);
@@ -106,6 +108,17 @@ public:
      * next part of its list. Repeat-all does not wrap such a queue.
      */
     std::function<void()> queueEnded = []() {};
+
+    /**
+     * @brief The app's other answer to queueEnded: there is no more, the queue ends
+     */
+    void endQueue();
+
+    /**
+     * @brief The queue plays to its end and stops there, whatever repeats and
+     * whoever asked for it, this app or a phone. Of the thread of the commands.
+     */
+    bool lastRound = false;
 
     /**
      * @brief The other way: back (-1) from the first track of a queue that has

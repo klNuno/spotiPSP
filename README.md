@@ -49,7 +49,7 @@ The account is saved: this is done once. For another account, hold Square while 
 - 320, 160 or 96 kbit/s.
 - Liked Songs: add one or take it out, from the player or from any list.
 - A queue with shuffle, repeat list and repeat song. Triangle moves a song in it, or removes it.
-- A sleep timer, by minutes or at the end of the song. The console also goes to sleep when nothing plays: after 10 minutes, or what you choose.
+- A sleep timer, by minutes or at the end of the playlist. The console also goes to sleep when nothing plays: after 10 minutes, or what you choose.
 - See and drive what plays on another device, or bring it to the PSP.
 - Japanese and Korean titles, with the PSP's own fonts.
 - Joins the Wi-Fi again when it drops, and goes on with the song.

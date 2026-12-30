@@ -38,6 +38,10 @@ int main(int argc,char **argv){
         auto &s=state.innerFrame.state;auto next=[&](unsigned at,bool repeat,bool wrap){s.playing_track_index=at;s.repeat=repeat;auto t=state.following(wrap);return t?int(t-s.track):-1;};
         assert(next(3,false,false)==4&&next(3,true,false)==3);
         assert(next(29,false,false)==-1&&next(29,false,true)==0);
+        assert(state.following(false,true)==nullptr);s.playing_track_index=3;s.repeat=true;assert(state.following(false,true)==s.track+4);
+        assert(state.nextTrack()&&s.playing_track_index==3);
+        assert(state.nextTrack(true)&&s.playing_track_index==4&&s.repeat);
+        s.playing_track_index=29;assert(!state.nextTrack(true)&&s.playing_track_index==0&&s.repeat);
         s.repeat=false;s.playing_track_index=0;
     }
     if(argc==3){

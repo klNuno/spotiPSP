@@ -325,21 +325,21 @@ void Ui::rows(){
     Draw::clip(Y,Y+H);
 }
 void Ui::settings(){
-    std::string speed=std::to_string(runtime.bitrate.load())+" kbit/s";auto known=update.state();
-    int timer=sleep.timer(),left=sleep.left(nowMicros()),idle=browser.idleMinutes;
+    auto known=update.state();int timer=sleep.timer(),idle=browser.idleMinutes;
     auto minutes=[](int n){return std::to_string(n)+" min";};
-    struct Item { const char *name; std::string note,value; } items[SettingCount]={
-        {"Streaming quality",speed+", from the next song on",runtime.bitrate==320?"Very high":runtime.bitrate==160?"High":"Normal"},
-        {"Appearance","The full player keeps the colours of the cover",day?"Light":"Dark"},
-        {"Equalizer","Five bands, or a ready-made curve",Equalizer::nameOf(browser.tones)},
-        {"Sleep timer",timer<0?"The music stops after this song":timer?"The music stops, then the PSP sleeps":"Stops the music after a while",timer<0?"This song":timer?minutes(left)+" left":"Off"},
-        {"Sleep when nothing plays",idle?"Without a button pressed either, off the charger":"The PSP stays awake until you put it to sleep",idle?minutes(idle):"Never"},
-        {"Play on this PSP",now.elsewhere?"Listening on "+now.device:"Brings the music here from another device",now.elsewhere?"Connect":"Connected"},
-        {"Wi-Fi network",wifiName().empty()?"Choose one, or add one":"On "+wifiName(),"Choose"},
-        {"Reload your library","Reads your playlists again","Reload"},
-        {"spotiPSP " SPOTIPSP_VERSION,known==Update::Newer?"Version "+update.version()+" is out: github.com/klNuno/spotiPSP":known==Update::Latest?"This is the latest version":
-            known==Update::Failed?"GitHub did not answer":known==Update::Asking?"Asking GitHub":"Is there a newer version?",known==Update::Newer?"New":"Check"},
-        {"Hardware test","Measures sound and display, one minute","Start"}};
+    // A second line only where it says what the first and the value do not.
+    struct Item { const char *name; std::string value,note; } items[SettingCount]={
+        {"Streaming quality",runtime.bitrate==320?"Very high":runtime.bitrate==160?"High":"Normal",""},
+        {"Appearance",day?"Light":"Dark",""},
+        {"Equalizer",Equalizer::nameOf(browser.tones),""},
+        {"Sleep timer",timer<0?"End of playlist":timer?minutes(sleep.left(nowMicros()))+" left":"Off",""},
+        {"Sleep when nothing plays",idle?minutes(idle):"Never",""},
+        {"Play on this PSP",now.elsewhere?"Connect":"Connected",now.elsewhere?"Listening on "+now.device:""},
+        {"Wi-Fi network","Choose",wifiName()},
+        {"Reload your library","Reload",""},
+        {"spotiPSP " SPOTIPSP_VERSION,known==Update::Newer?"New":known==Update::Latest?"Up to date":known==Update::Failed?"No answer":known==Update::Asking?"Checking":"Check",
+            known==Update::Newer?"Version "+update.version()+" is out: github.com/klNuno/spotiPSP":""},
+        {"Hardware test","Start",""}};
     int top=Y+head()-int(scroll+.5f);
     Draw::clip(Y+36,Y+H);
     if(!menu)Draw::round(X+8,top+int(cursor+.5f),W-16,Pitch,4,Held);
@@ -350,12 +350,12 @@ void Ui::settings(){
         if(here)Draw::text(Font::Small,right-w+10,y+22,t.value,Leaf);
         else{Draw::round(right-w,y+8,w,20,i<=Idle?4:10,fresh?Green:on?Ink:Empty);Draw::text(Font::Small,right-w+10,y+22,t.value,fresh?Black:on?Base:Ink);}
         int room=right-w-10-(X+16);
-        Draw::text(Font::Body,X+16,y+16,t.name,Ink,room);Draw::text(Font::Small,X+16,y+30,t.note,fresh?Leaf:Grey,room);
+        Draw::text(Font::Body,X+16,y+(t.note.empty()?23:16),t.name,Ink,room);
+        if(!t.note.empty())Draw::text(Font::Small,X+16,y+30,t.note,fresh?Leaf:Grey,room);
     }
     Draw::layer(1);Draw::clip(Y,Y+36);
     Draw::rect(X+8,Y,W-16,36,Base);
-    int x=X+14+Draw::text(Font::Head,X+14,Y+26,"Settings",Ink)+14;
-    Draw::text(Font::Small,x,Y+25,"Another account: hold Square as spotiPSP starts",Faint,X+W-14-x);
+    Draw::text(Font::Head,X+14,Y+26,"Settings",Ink);
     Draw::clip(Y,Y+H);
 }
 // The orders of a list, under the word that opened them. What can be done with a

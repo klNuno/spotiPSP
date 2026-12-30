@@ -19,10 +19,12 @@ void fadeOut(Block &pcm,const int16_t last[2]){
 void fadeIn(Block &pcm){
     for(int i=0;i<FadeFrames;i++)for(int c=0;c<2;c++)pcm[i][c]=int16_t(pcm[i][c]*i/FadeFrames);
 }
-// From one curve to another within a block: at once, it would click.
-void turn(Block &pcm,Equalizer &before,Equalizer &after){
-    Block old;memcpy(old,pcm,sizeof(old));before.run(old,PspAudio::Frames);after.run(pcm,PspAudio::Frames);
-    for(int i=0;i<PspAudio::Frames;i++)for(int c=0;c<2;c++)pcm[i][c]=int16_t(old[i][c]+(pcm[i][c]-old[i][c])*i/PspAudio::Frames);
+// From one curve to another within a block: at once, it would click. The new one
+// has nothing to give before it has seen what comes.
+void turn(Block &pcm,Equalizer &before,Equalizer &after,float volume){
+    constexpr int Late=Equalizer::Ahead,Frames=PspAudio::Frames;
+    Block old;memcpy(old,pcm,sizeof(old));before.run(old,Frames,volume);after.run(pcm,Frames,volume);
+    for(int i=0;i<Frames;i++)for(int c=0;c<2;c++)pcm[i][c]=int16_t(old[i][c]+(pcm[i][c]-old[i][c])*std::max(0,i-Late)/(Frames-Late));
 }
 }
 
@@ -99,7 +101,7 @@ void *PspAudio::run(void *arg){
     // kernel then mixes it straight out of this memory, so the block being
     // played must stay untouched while the next one is prepared.
     alignas(64) ::Block pcm[2];
-    int next=0,level=0x8000;int16_t last[2]={};
+    int next=0,level=0x8000,mixer=0;int16_t last[2]={};
     Equalizer sound,older;bool turning=false;
     bool started=false,starved=false,silent=true;unsigned generation=0;
     while(true){
@@ -133,14 +135,17 @@ void *PspAudio::run(void *arg){
         if(real){
             // After a silence nothing is left of the song before.
             if(silent)sound.rest();
-            if(turning&&!silent)turn(block,older,sound);else sound.run(block,Frames);
+            // The equalizer needs the room the volume leaves: with one, the mixer has nothing to do.
+            mixer=s.gain*level>>15;bool turns=turning&&!silent;float volume=mixer/32768.f;
+            if(turns||sound.on())mixer=0x8000;
+            if(turns)turn(block,older,sound,volume);else if(sound.on())sound.run(block,Frames,volume);
             turning=false;if(silent)fadeIn(block);
         }
         else if(silent)memset(raw,0,Block);
         else fadeOut(block,last);
         silent=!real;
         last[0]=block[Frames-1][0];last[1]=block[Frames-1][1];
-        int r=sceAudioOutputBlocking(ch,s.gain*level>>15,raw);
+        int r=sceAudioOutputBlocking(ch,mixer,raw);
         if(r<0){logLine("audio output error=%08x",r);sceKernelDelayThread(10000);continue;}
         next^=1;
         if(real){s.soundedIn=generation;if(s.blocks++==0)spotipsp_diagnostic("first PCM output");s.bytes+=Block;for(size_t i=0;i<Block;i++)if(raw[i]){s.nonzeroBlocks++;break;}}

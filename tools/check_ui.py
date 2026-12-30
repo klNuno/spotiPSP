@@ -196,6 +196,7 @@ def player():
         for at, line in ((1000, -1), (9000, 0), (14000, 1), (236000, s['lyrics_count'] - 1)):
             command('seek', index=at)
             wait_for(lambda s, at=at, line=line: abs(s['position_ms'] - at) < 1500 and s['lyrics_line'] == line, 5)
+            wait_for(lambda s: s['lyrics_height'] == 172 * 2 // 5, 3)      # the first and the last too, clear of the fade
         command('seek', index=14000)
         wait_for(lambda s: s['lyrics_line'] == 1, 5)
         time.sleep(.6)
@@ -306,7 +307,7 @@ def comfort():
         press('circle', lambda s: not s['tuning'])
         setting(3)
         s = press('cross', lambda s: s['choices'])
-        assert s['choices'] == ['Off', '15 minutes', '30 minutes', '45 minutes', '1 hour', 'End of song'] and s['choice'] == 0
+        assert s['choices'] == ['Off', '15 minutes', '30 minutes', '45 minutes', '1 hour', 'End of playlist'] and s['choice'] == 0
         press('down')
         press('down')
         capture('timer')
@@ -316,7 +317,7 @@ def comfort():
         press('cross', lambda s: s['choice'] == 2)
         for _ in range(3):
             press('down')
-        assert press('cross', lambda s: not s['choices'])['sleep_timer'] == -1, 'the end of the song'
+        assert press('cross', lambda s: not s['choices'])['sleep_timer'] == -1, 'the end of the playlist'
         setting(4)
         assert [press('cross')['sleep_after'] for _ in range(5)] == [30, 0, 5, 10, 30], 'when nothing plays'
         setting(9)

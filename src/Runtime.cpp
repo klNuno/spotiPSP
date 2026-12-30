@@ -134,7 +134,7 @@ bool Runtime::tail(uint32_t &end){
     end=later.front().mark;return true;
 }
 void Runtime::next(){
-    uint32_t end;if(tail(end)){skipping=true;audio->dropUntil(end);}else command([](SpircController &p){p.nextSong();});
+    uint32_t end;if(tail(end))audio->dropUntil(end);else command([](SpircController &p){p.nextSong();});
 }
 Playing Runtime::playing(){
     Playing p;auto s=connect.snapshot();p.version=s.version;
@@ -317,9 +317,7 @@ void *Runtime::run(void *arg){
             if(auto t=std::get_if<TrackInfo>(&e.data)){logLine("track loaded duration=%d",t->duration);r.whenHeard([&r,t=*t]{r.model.setTrack(t.name,t.album,t.artist,t.imageUrl,t.duration,"spotify:track:"+spotify_hex_to_base62(t.gid));});}break;
         case CSpotEventType::PLAY_PAUSE:if(auto p=std::get_if<bool>(&e.data)){if(!*p)r.connect.claim();r.audio->setPaused(*p);r.model.setPaused(*p);logLine("paused=%d",*p);}break;
         case CSpotEventType::SEEK:if(auto p=std::get_if<int>(&e.data))r.whenHeard([&r,p=*p]{r.model.setPosition(p);});break;
-        case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.ending=false;r.whenHeard([&r,p=*p,followed=r.audio->buffered()>0]{
-                if(followed&&!r.skipping)r.finished++;
-                r.skipping=r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
+        case CSpotEventType::LOAD:if(auto p=std::get_if<int>(&e.data)){r.loadPosition=*p;r.ending=r.queueEnded=false;r.whenHeard([&r,p=*p]{r.ended=false;r.model.setPosition(p);r.model.setLoading(true);});}break;
         case CSpotEventType::PLAYBACK_START:logLine("playback started");r.whenHeard([&r,p=r.loadPosition.load()]{r.model.setPosition(p);r.model.setLoading(false);r.model.setError("");});break;
         case CSpotEventType::QUEUE_END:r.audio->finish();r.ending=true;r.whenHeard([&r]{if(!r.ending.exchange(false))return;r.ended=true;r.finished++;r.audio->setPaused(true);r.model.setPaused(true);r.model.setLoading(false);});break;
         case CSpotEventType::LOAD_WAITS:logLine("waiting for an audio key");r.whenHeard([&r]{r.model.setError("Too many songs in a row. This one starts in a moment.");});break;
@@ -353,7 +351,7 @@ void *Runtime::run(void *arg){
                 uint64_t done=nowMicros();
                 if(done-c.at>200000)logLine("a button waited %u ms and took %u ms",unsigned((began-c.at)/1000),unsigned((done-began)/1000));
             }
-            player->update();
+            player->lastRound=r.lastRound;player->update();
             // Until a button, an answer from Spotify or the end of a song.
             mercury->updateQueue(50);
         }catch(const std::exception &e){logLine("player: %s",e.what());sceKernelDelayThread(10000);}

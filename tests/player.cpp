@@ -371,9 +371,10 @@ int main() {
     player.seekPrevious(0, true);
     player.playTracks({song(3), song(1), song(2)}, "", 0);
     check(!alive(), "another list");
-    hear(3); ready(1)->key();
+    hear(3);
+    soon = ready(1); soon->key(); now = soon->audioStream.get();
     player.nextSong();
-    until([] { return Stream::playing && number(Stream::playing.load()->gid) == 1; }, "a skip starts it at once");
+    starts(now);
     player.setRepeat(0);
 
     // Spotify gives no key for now: said, and the song still loads.
@@ -443,6 +444,56 @@ int main() {
     hear(1)->ended = true;
     for (int n = 0; failures == 4; n++) { check(n < 30, "an empty list is given up"); refuse(n % 2 ? 1 : 2); controller->update(); }
     player.setRepeat(0);
+    player.playTracks({song(0), song(1), song(2), song(3), song(4)}, "", 4);
+    hear(4);
+
+    // The last round: the queue ends, whatever repeats and whoever asked for it.
+    int before = ends;
+    player.playTracks({song(1), song(2)}, "", 0);
+    now = hear(1);
+    phone(MessageType_kMessageTypeRepeat, false, true);
+    player.lastRound = true;
+    now->ended = true;
+    now = hear(2);
+    phone(MessageType_kMessageTypeRepeat, false, true);
+    now->ended = true;
+    until([&] { return ends == before + 1; }, "a song that a phone repeats does not hold the end back");
+    check(!SpotifyTrack::newest, "nor starts again");
+    player.lastRound = false;
+    player.setPause(false);
+    hear(1)->ended = true;
+    hear(1);
+    player.setRepeat(1);
+    player.playTracks({song(1), song(2)}, "", 1);
+    player.lastRound = true;
+    hear(2)->ended = true;
+    until([&] { return ends == before + 2; }, "nor does a queue on repeat");
+    player.lastRound = false;
+    player.setRepeat(0);
+    // A list that only the app knows to be over: it says so, once.
+    queueEnded = false;
+    player.playTracks({song(1), song(2)}, "", 1, true);
+    hear(2)->ended = true;
+    until([&] { return queueEnded.load(); }, "the app is asked for more");
+    check(ends == before + 2, "which decides nothing yet");
+    player.endQueue(); player.endQueue();
+    check(ends == before + 3, "there is no more: the end, once");
+    player.seekPrevious(2000, false);
+    check(hear(2)->startMs == 2000, "a jump goes to the song shown");
+    queueEnded = false;
+    player.nextSong();
+    check(queueEnded, "R on it asks too");
+    player.nextSong();
+    check(!SpotifyTrack::newest, "R again does not start the list");
+    player.endQueue();
+    check(ends == before + 4, "and gets the same answer");
+    player.seekPrevious(1000, false);
+    hear(2);
+    player.nextSong();
+    player.playTracks({song(3), song(4)}, "", 0);
+    player.endQueue();
+    check(ends == before + 4, "a song chosen meanwhile is not cut");
+    hear(3);
     player.playTracks({song(0), song(1), song(2), song(3), song(4)}, "", 4);
     hear(4);
 

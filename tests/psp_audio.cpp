@@ -98,13 +98,20 @@ int main(){
     // The equalizer changed in the middle of a low tone, from its loudest to
     // nothing and back: no step a flat curve would not have.
     PspAudio tuned;std::vector<int> tone;mixed=&tone;
-    std::vector<int16_t> wave(24*2048);for(size_t i=0;i<wave.size();i++)wave[i]=int16_t(12000*sinf(2*float(M_PI)*100*(i/2)/44100));
+    std::vector<int16_t> wave(24*2048);for(size_t i=0;i<wave.size();i++)wave[i]=int16_t(8000*sinf(2*float(M_PI)*100*(i/2)/44100));
     tuned.feedPCMFrames(reinterpret_cast<uint8_t*>(wave.data()),wave.size()*2);tuned.setPaused(false);
     changes=[&](size_t block){if(block==5)tuned.equalize({12,6,0,0,0});if(block==10)tuned.equalize({});if(block==15)tuned.equalize({-12,-12,0,0,12});};
     try{worker(argument);}catch(const Finished&){}
-    int step=0;for(size_t i=1026;i<tone.size();i++)step=std::max(step,std::abs(tone[i]-tone[i-2]));
-    check(step<12000*2*3.1416f*100/44100*1.4f,"a curve that changes does not click");
     auto loudest=[&](int from,int to){int m=0;for(int i=from*2048;i<to*2048;i++)m=std::max(m,std::abs(tone[i]));return m;};
-    check(loudest(3,5)>11900&&loudest(12,15)>11900&&loudest(18,20)<7000,"each curve is heard, and flat again gives the sound untouched");
-    std::puts("PASS audio: an equalizer that does not click, a volume for each song, starvation rebuffering, diagnostics and blocked-producer flush");
+    int step=0;for(size_t i=1026;i<tone.size();i++)step=std::max(step,std::abs(tone[i]-tone[i-2]));
+    check(step<loudest(0,20)*2*3.1416f*100/44100*1.1f,"a curve that changes does not click");
+    check(loudest(3,5)>7900&&loudest(8,10)>15000&&loudest(12,15)>7900&&loudest(12,15)<=8000&&loudest(18,20)<5000,"each curve is heard, and flat again gives the sound untouched");
+    // With a curve, each song keeps its own volume, and it changes where the song does.
+    changes=nullptr;PspAudio both;std::vector<int> pair;mixed=&pair;both.equalize({0,0,0,0,-12});
+    for(int level:{0x2000,0x7000}){std::vector<int16_t> pcm(10*2048+300*2,8000);both.songStarts(level);both.feedPCMFrames(reinterpret_cast<uint8_t*>(pcm.data()),pcm.size()*2);}
+    both.setPaused(false);
+    try{worker(argument);}catch(const Finished&){}
+    size_t border=10*2048+300*2+Equalizer::Ahead*2;
+    for(size_t i=3*2048;i<pair.size();i++)if(i<border||i>border+400)check(std::abs(pair[i]-(i<border?2000:7000))<=2,"a curve leaves each song its volume");
+    std::puts("PASS audio: an equalizer that does not click, a volume for each song with it and without, starvation rebuffering, diagnostics and blocked-producer flush");
 }

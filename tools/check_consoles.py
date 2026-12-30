@@ -327,10 +327,14 @@ def look():
     return press('cross', lambda s: s['light'] != before)
 
 
+SETTINGS = 'Streaming quality', 'Appearance', 'Equalizer', 'Sleep timer', 'Sleep when nothing plays', 'Play on this PSP', 'Wi-Fi network', 'Reload your library'
+
+
 def setting(name):
-    """In the settings, on that line. The page writes three texts for each: its value, its name, a note."""
+    """In the settings, on that line."""
     s = go('settings')
-    line = s['words'].splitlines().index(name) // 3
+    assert name in s['words'], f'no line {name}'
+    line = SETTINGS.index(name)
     while s['setting'] != line:
         s = press('down' if s['setting'] < line else 'up')
     return s

@@ -7,6 +7,7 @@ packages nor fonts.
 """
 import io
 import math
+import re
 import struct
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -15,7 +16,7 @@ import numpy as np
 import resvg_py
 import uharfbuzz as hb
 from fontTools.ttLib import TTFont
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFont
 
 HERE = Path(__file__).parent
 OUT = HERE.parents[1] / 'assets/ui'
@@ -153,54 +154,20 @@ def shrink(im, size):
     return im.resize((size, size), Image.LANCZOS)
 
 
-def drawing(name, width):
-    """One of the drawings beside this file: mark.svg, console.svg."""
-    svg = (HERE / f'{name}.svg').read_text()
-    return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width)))).convert('RGBA')
+def drawing(width, plain=False):
+    """The logo, logo.svg. `plain`: the console alone, without the white disc."""
+    svg = (HERE / 'logo.svg').read_text()
+    if plain:
+        svg = re.sub('<circle r=.*?/>', '', svg, count=1)
+    im = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width * 8)))).convert('RGBA')
+    return im.resize((width, width), Image.LANCZOS)
 
 
-def mark(width=35, height=26, scale=8):
-    """The logo for the small places: fewer parts, on a violet tile."""
-    return drawing('mark', width * scale).resize((width, height), Image.LANCZOS)
-
-
-def console(width):
-    """The logo: a PSP that wears headphones, on nothing."""
-    im = drawing('console', 1920)
-    im = im.crop(im.getbbox())
-    im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
-    return im.filter(ImageFilter.UnsharpMask(.6, 50, 0))
-
-
-def ground(width, height, stops, direction):
-    """A slope of colours: (place, colour) along `direction`."""
-    y, x = np.mgrid[0:height, 0:width]
-    t = (x / width * direction[0] + y / height * direction[1]) / sum(direction)
-    places, colours = [p for p, _ in stops], np.array([[int(c[i:i + 2], 16) for i in (0, 2, 4)] for _, c in stops], float)
-    return np.stack([np.interp(t, places, colours[:, i]) for i in range(3)], -1)
-
-
-def lay(pixels, width, cx, cy, shadow, noise=0.):
-    """The console on a ground, over its shadow."""
-    im = console(width)
-    x, y = cx - im.width // 2, cy - im.height // 2
-    alpha = Image.new('L', (pixels.shape[1], pixels.shape[0]))
-    alpha.paste(im.getchannel('A'), (x, y + round(shadow)))
-    dark = np.asarray(alpha.filter(ImageFilter.GaussianBlur(shadow)), float)[..., None] / 255 * .55
-    pixels = pixels * (1 - dark) + np.array((14, 4, 60)) * dark
-    pixels += np.random.default_rng(1).uniform(-noise, noise, (*pixels.shape[:2], 1))      # no bands in the dark
-    out = Image.fromarray(pixels.clip(0, 255).round().astype(np.uint8)).convert('RGBA')
-    out.alpha_composite(im, (x, y))
-    return out.convert('RGB')
-
-
-def logo(width=124, colours=256):
-    """Both sizes in the program: a palette, then 128 by 104 texels of 8 bits.
-    The console fills the first 72 rows, the mark starts at row 73."""
-    im = Image.new('RGBA', (128, 104))
-    small = console(width)
-    im.paste(small, ((128 - small.width) // 2, (72 - small.height) // 2))
-    im.paste(mark(), (0, 73))
+def logo(colours=256):
+    """Both sizes in the program, 72 pixels and 32 at its right: a palette, then 128 by 72 texels of 8 bits."""
+    im = Image.new('RGBA', (128, 72))
+    im.paste(drawing(72), (0, 0))
+    im.paste(drawing(32), (76, 0))
     a = np.asarray(im, float).reshape(-1, 4)
     seen = a[:, 3] >= 8
     points = np.concatenate([a[seen, :3] * a[seen, 3:] / 255, a[seen, 3:]], 1)
@@ -438,11 +405,18 @@ def icons():
 def menu():
     """What the PSP's own menu shows: the icon, and the picture behind it."""
     XMB.mkdir(parents=True, exist_ok=True)
-    violet = ground(144, 80, [(0, '9a5cff'), (.5, '5a28e0'), (1, '261090')], (.45, 1))
-    lay(violet, 132, 72, 40, 2.5).save(XMB / 'ICON0.PNG', optimize=True)
-    # White text goes over its left half: it stays dark there.
-    dark = ground(480, 272, [(0, '0c0628'), (.45, '26107a'), (.8, '5426d8'), (1, '8a4dff')], (1, .35))
-    lay(dark, 212, 362, 146, 9, .5).save(XMB / 'PIC1.PNG', optimize=True)
+    # An icon is wide there: the white of the disc fills it.
+    icon = Image.new('RGBA', (144 * 8, 80 * 8))
+    ImageDraw.Draw(icon).rounded_rectangle((0, 0, 144 * 8 - 1, 80 * 8 - 1), 14 * 8, '#fff')
+    icon = icon.resize((144, 80), Image.LANCZOS)
+    console = drawing(148, plain=True)
+    icon.alpha_composite(console.crop((2, 34, 146, 114)))
+    icon.save(XMB / 'ICON0.PNG', optimize=True)
+    # White text goes over its left half.
+    back = Image.new('RGB', (480, 272), '#121212')
+    disc = drawing(176)
+    back.paste(disc, (274, 48), disc)
+    back.save(XMB / 'PIC1.PNG', optimize=True)
 
 
 RADII = (2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 22)
