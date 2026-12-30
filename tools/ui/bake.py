@@ -154,34 +154,44 @@ def shrink(im, size):
     return im.resize((size, size), Image.LANCZOS)
 
 
-def drawing(width, plain=False):
-    """The logo, logo.svg. `plain`: the console alone, without the white disc."""
+def drawing(width, height, scale, day=False, right=0):
+    """The logo, logo.svg, on the middle of a clear picture. It is 89 by 52 units, `scale` pixels each."""
+    w, h = width / scale, height / scale
     svg = (HERE / 'logo.svg').read_text()
-    if plain:
-        svg = re.sub('<circle r=.*?/>', '', svg, count=1)
+    svg = re.sub('viewBox=".*?"', f'viewBox="{50 - w / 2 - right / scale} {50 - h / 2} {w} {h}"', svg, count=1)
+    if day:
+        svg = svg.replace('color="#fff"', 'color="#0d0d0d"', 1)
     im = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width * 8)))).convert('RGBA')
-    return im.resize((width, width), Image.LANCZOS)
+    return im.resize((width, height), Image.LANCZOS)
+
+
+# The logo in the program, and under it the small one of the menu: three pixels from one bar to the next.
+BIG, SMALL = (120, 68, 1.25), (40, 24, 3 / 6.8)
 
 
 def logo(colours=256):
-    """Both sizes in the program, 72 pixels and 32 at its right: a palette, then 128 by 72 texels of 8 bits."""
-    im = Image.new('RGBA', (128, 72))
-    im.paste(drawing(72), (0, 0))
-    im.paste(drawing(32), (76, 0))
-    a = np.asarray(im, float).reshape(-1, 4)
-    seen = a[:, 3] >= 8
-    points = np.concatenate([a[seen, :3] * a[seen, 3:] / 255, a[seen, 3:]], 1)
+    """The logo in both sizes, 128 by 96 texels of 8 bits, after two palettes: by night, then by day."""
+    points = []
+    for day in (False, True):
+        im = Image.new('RGBA', (128, 96))
+        im.paste(drawing(*BIG, day), (0, 0))
+        im.paste(drawing(*SMALL, day, right=-.5), (0, 72))
+        a = np.asarray(im, float).reshape(-1, 4)
+        points.append(np.concatenate([a[:, :3] * a[:, 3:] / 255, a[:, 3:]], 1))
+    points = np.concatenate(points, 1)
+    seen = points[:, 3] >= 8
+    index = np.zeros(len(points), np.uint8)
+    points = points[seen]
     centres = points[np.random.default_rng(1).choice(len(points), colours - 1, replace=False)]
     for _ in range(40):
         near = ((points[:, None] - centres) ** 2).sum(-1).argmin(1)
         for k in np.unique(near):
             centres[k] = points[near == k].mean(0)
-    index = np.zeros(len(a), np.uint8)
     index[seen] = 1 + ((points[:, None] - centres) ** 2).sum(-1).argmin(1)
-    palette = np.zeros((colours, 4))
-    palette[1:, :3], palette[1:, 3] = centres[:, :3] * 255 / centres[:, 3:], centres[:, 3]
-    palette = palette.round().clip(0, 255).astype(np.uint8)
-    (OUT / 'logo.t8').write_bytes(palette.tobytes() + swizzle(index.tobytes(), 128))
+    palettes = np.zeros((2, colours, 4))
+    for palette, c in zip(palettes, (centres[:, :4], centres[:, 4:])):
+        palette[1:, :3], palette[1:, 3] = c[:, :3] * 255 / c[:, 3:], c[:, 3]
+    (OUT / 'logo.t8').write_bytes(palettes.round().clip(0, 255).astype(np.uint8).tobytes() + swizzle(index.tobytes(), 128))
 
 
 def icons():
@@ -405,17 +415,11 @@ def icons():
 def menu():
     """What the PSP's own menu shows: the icon, and the picture behind it."""
     XMB.mkdir(parents=True, exist_ok=True)
-    # An icon is wide there: the white of the disc fills it.
-    icon = Image.new('RGBA', (144 * 8, 80 * 8))
-    ImageDraw.Draw(icon).rounded_rectangle((0, 0, 144 * 8 - 1, 80 * 8 - 1), 14 * 8, '#fff')
-    icon = icon.resize((144, 80), Image.LANCZOS)
-    console = drawing(148, plain=True)
-    icon.alpha_composite(console.crop((2, 34, 146, 114)))
-    icon.save(XMB / 'ICON0.PNG', optimize=True)
+    drawing(144, 80, 1.42).save(XMB / 'ICON0.PNG', optimize=True)
     # White text goes over its left half.
     back = Image.new('RGB', (480, 272), '#121212')
-    disc = drawing(176)
-    back.paste(disc, (274, 48), disc)
+    console = drawing(200, 120, 2.2)
+    back.paste(console, (262, 76), console)
     back.save(XMB / 'PIC1.PNG', optimize=True)
 
 

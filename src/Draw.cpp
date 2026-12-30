@@ -42,8 +42,8 @@ struct Face {
     uint16_t kernFirst[0x180]={},kernNum[0x180]={};
 } faces[int(Font::Count)];
 Texture icons,logos;
-alignas(16) uint32_t logoColors[256];
-constexpr int LogosHeight=72;
+alignas(16) uint32_t logoColors[2][256];        // by night, by day
+constexpr int LogosHeight=96;
 
 uint8_t *load(const char *path,long *size){
     FILE *f=fopen(path,"rb");if(!f){logLine("missing %s",path);return nullptr;}
@@ -222,9 +222,9 @@ void init(){
     char path[40];long size=0;
     for(int i=0;i<int(Font::Count);i++){snprintf(path,sizeof(path),"assets/ui/%s.fnt",names[i]);loadFace(faces[i],path);}
     if(auto data=load("assets/ui/icons.t4",&size)){icons={place(data,size),256,SheetHeight,256,GU_PSM_T4,false,false,nullptr};::free(data);}
-    // A palette, then the rows in use of a texture of 128 by 128.
+    // Two palettes, then the rows in use of a texture of 128 by 128.
     if(auto data=load("assets/ui/logo.t8",&size)){
-        if(size==long(sizeof(logoColors))+128*LogosHeight){memcpy(logoColors,data,sizeof(logoColors));logos={place(data+sizeof(logoColors),128*LogosHeight),128,128,128,GU_PSM_T8,false,false,logoColors};}
+        if(size==long(sizeof(logoColors))+128*LogosHeight){memcpy(logoColors,data,sizeof(logoColors));logos={place(data+sizeof(logoColors),128*LogosHeight),128,128,128,GU_PSM_T8,false,false,logoColors[0]};}
         ::free(data);
     }
     sceKernelDcacheWritebackAll();
@@ -299,8 +299,9 @@ void circleConfirms(bool yes){circleFirst=yes;}
 void icon(Icon i,int cx,int cy,uint32_t color){
     if(circleFirst&&(i==Cross||i==Circle))i=i==Cross?Circle:Cross;
     auto &c=iconCells[i];put(&icons,cx-c.w/2,cy-c.h/2,c.w,c.h,c.u,c.v,c.w,c.h,color);}
-void logo(int cx,int cy){put(&logos,cx-36,cy-36,72,72,0,0,72,72,0xffffffff);}
-void mark(int cx,int cy){put(&logos,cx-16,cy-16,32,32,76,0,32,32,0xffffffff);}
+static void drawing(bool day,int x,int y,int w,int h,int v){logos.palette=logoColors[day];put(&logos,x,y,w,h,0,v,w,h,0xffffffff);}
+void logo(int cx,int cy,bool day){drawing(day,cx-60,cy-34,120,68,0);}
+void mark(int cx,int cy,bool day){drawing(day,cx-20,cy-12,40,24,72);}
 void image(const Texture &t,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color,bool opaque){put(&t,x,y,w,h,u,v,uw,vh,color,opaque);}
 
 namespace {

@@ -85,7 +85,7 @@ void Ui::bars(int x,int y){
 void Ui::signIn(){
     int state=runtime.status;auto login=runtime.loginSnapshot();
     Draw::rect(0,0,480,272,Base);
-    Draw::logo(240,43);
+    Draw::logo(240,43,day);
     auto wifi=state==-1?wifiProblem():WifiProblem::None;bool date=state==Runtime::ApiFailed&&clockWrong();
     const char *title=state==0?"Connecting to Wi-Fi":state==1?"Logging in":state==2?"Loading your account":state==Runtime::Pairing?"Log in with your phone":
         state==Runtime::SavedAccount?"Welcome back":wifi==WifiProblem::SwitchOff?"The WLAN switch is off":wifi==WifiProblem::NoProfile?"No Wi-Fi is set up":state==-1?"You're offline":
@@ -126,7 +126,7 @@ void Ui::signIn(){
 void Ui::sidebar(){
     float t=ease(wide);int w=40+int(112*t);
     if(t>0){Draw::rect(X,Y,W,H,alpha(Theme::colors.veil,t));Draw::rect(4,0,w+4,BarY,Ground);}
-    Draw::mark(24,20);
+    Draw::mark(24,20,day);
     if(t>0)Draw::text(Font::Head,49,26,"spotiPSP",alpha(Ink,2*t-1));
     Draw::round(4,40,w,H-36,8,Base);
     if(t>0)Draw::round(8,45+menuAt*36,w-8,30,4,alpha(Held,t));
