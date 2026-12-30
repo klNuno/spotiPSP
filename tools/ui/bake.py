@@ -159,9 +159,9 @@ def drawing(name, width):
     return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width)))).convert('RGBA')
 
 
-def mark(width=28, height=18, scale=8):
-    """The logo in one colour, for the small places."""
-    return drawing('mark', width * scale).getchannel('A').resize((width, height), Image.LANCZOS)
+def mark(width=35, height=26, scale=8):
+    """The logo for the small places: fewer parts, on a violet tile."""
+    return drawing('mark', width * scale).resize((width, height), Image.LANCZOS)
 
 
 def console(width):
@@ -195,10 +195,12 @@ def lay(pixels, width, cx, cy, shadow, noise=0.):
 
 
 def logo(width=124, colours=256):
-    """The console in the program: a palette, then 128 by 72 texels of 8 bits."""
-    im = Image.new('RGBA', (128, 72))
+    """Both sizes in the program: a palette, then 128 by 104 texels of 8 bits.
+    The console fills the first 72 rows, the mark starts at row 73."""
+    im = Image.new('RGBA', (128, 104))
     small = console(width)
     im.paste(small, ((128 - small.width) // 2, (72 - small.height) // 2))
+    im.paste(mark(), (0, 73))
     a = np.asarray(im, float).reshape(-1, 4)
     seen = a[:, 3] >= 8
     points = np.concatenate([a[seen, :3] * a[seen, 3:] / 255, a[seen, 3:]], 1)
@@ -404,7 +406,7 @@ def icons():
                   Up=one(down).transpose(Image.FLIP_TOP_BOTTOM), Check=one(check), Add=one(add), Minus=one(minus), Mic=one(mic),
                   PlayBig=one(play, 22), PauseBig=one(pause, 22), NextBig=one(following, 24), PreviousBig=flip(one(following, 24)),
                   ShuffleBig=one(shuffle, 20), RepeatBig=one(repeat, 20), RepeatOneBig=one(repeat_one, 20),
-                  HeartLine=one(heart_line), HeartSmall=one(heart, 12), Liked=one(heart, 22), Unliked=one(heart_line, 22), HeartBig=one(heart, 40), NoteBig=one(note, 40), Logo=mark())
+                  HeartLine=one(heart_line), HeartSmall=one(heart, 12), Liked=one(heart, 22), Unliked=one(heart_line, 22), HeartBig=one(heart, 40), NoteBig=one(note, 40))
     names = list(images)
     for r in RADII:
         im, d, p, k = canvas(2 * r)

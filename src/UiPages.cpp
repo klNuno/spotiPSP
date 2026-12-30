@@ -126,8 +126,8 @@ void Ui::signIn(){
 void Ui::sidebar(){
     float t=ease(wide);int w=40+int(112*t);
     if(t>0){Draw::rect(X,Y,W,H,alpha(Theme::colors.veil,t));Draw::rect(4,0,w+4,BarY,Ground);}
-    Draw::icon(Draw::Logo,24,20,Ink);
-    if(t>0)Draw::text(Font::Head,44,26,"spotiPSP",alpha(Ink,2*t-1));
+    Draw::mark(24,20);
+    if(t>0)Draw::text(Font::Head,49,26,"spotiPSP",alpha(Ink,2*t-1));
     Draw::round(4,40,w,H-36,8,Base);
     if(t>0)Draw::round(8,45+menuAt*36,w-8,30,4,alpha(Held,t));
     for(int i=0;i<Sections;i++){

@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="-480 -330 960 540">
-  <!-- The logo: a PSP that wears headphones. Four units to the millimetre of a PSP-1000. -->
+  <!-- The logo: a PSP that wears black headphones. Four units to the millimetre of a PSP-1000.
+       A silver edge keeps them visible on a black page. -->
   <defs>
-    <linearGradient id="yellow" x2="0" y2="1"><stop stop-color="#fff3a8"/><stop offset=".3" stop-color="#ffd034"/><stop offset="1" stop-color="#f7980f"/></linearGradient>
-    <linearGradient id="band" gradientUnits="userSpaceOnUse" x1="0" y1="-290" x2="0" y2="-40"><stop stop-color="#fff0a0"/><stop offset=".22" stop-color="#ffd034"/><stop offset="1" stop-color="#f9a315"/></linearGradient>
-    <linearGradient id="pad" x2="0" y2="1"><stop stop-color="#f08a1c"/><stop offset="1" stop-color="#a84408"/></linearGradient>
+    <linearGradient id="shell" x2="0" y2="1"><stop stop-color="#5d5b74"/><stop offset=".4" stop-color="#23212f"/><stop offset="1" stop-color="#0a0910"/></linearGradient>
+    <linearGradient id="band" gradientUnits="userSpaceOnUse" x1="0" y1="-290" x2="0" y2="-40"><stop stop-color="#5d5b74"/><stop offset=".25" stop-color="#23212f"/><stop offset="1" stop-color="#0a0910"/></linearGradient>
+    <linearGradient id="pad" x2="0" y2="1"><stop stop-color="#8a87a6"/><stop offset="1" stop-color="#45425a"/></linearGradient>
     <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#ffffff"/><stop offset=".5" stop-color="#b9b8cf"/><stop offset="1" stop-color="#eceaf8"/></linearGradient>
     <linearGradient id="face" x2="0" y2="1"><stop stop-color="#3a3850"/><stop offset=".45" stop-color="#1d1b2a"/><stop offset="1" stop-color="#0d0c14"/></linearGradient>
     <linearGradient id="screen" x2="1" y2="1"><stop stop-color="#35c8ff"/><stop offset=".5" stop-color="#4a6bff"/><stop offset="1" stop-color="#9a3dff"/></linearGradient>
@@ -14,15 +15,15 @@
     <path id="arrow" d="M-18-52a8 8 0 0 1 8-8H10a8 8 0 0 1 8 8V-25L0-8L-18-25Z" fill="url(#key)"/>
     <g id="cup">
       <rect x="-374" y="-104" width="58" height="212" rx="28" fill="url(#pad)"/>
-      <path d="M-366-112h-8c-38 0-62 46-62 114s24 114 62 114h8a16 16 0 0 0 16-16V-96a16 16 0 0 0-16-16z" fill="url(#yellow)"/>
+      <path d="M-366-112h-8c-38 0-62 46-62 114s24 114 62 114h8a16 16 0 0 0 16-16V-96a16 16 0 0 0-16-16z" fill="url(#shell)" stroke="#d9d7ea" stroke-width="14" stroke-linejoin="round" paint-order="stroke"/>
       <path d="M-392-78c-14 16-21 44-21 76" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="13" stroke-linecap="round"/>
     </g>
   </defs>
   <g transform="rotate(-6)">
     <!-- band -->
-    <path d="M-418-60C-410-214-240-292 0-292S410-214 418-60H372C358-172 218-236 0-236S-358-172-372-60Z" fill="url(#band)"/>
-    <path d="M-236-195C-172-220-92-232 0-232S172-220 236-195" fill="none" stroke="#c9600f" stroke-width="19" stroke-linecap="round"/>
-    <path d="M-306-222C-230-262-122-279-10-279" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="10" stroke-linecap="round"/>
+    <path d="M-418-60C-410-214-240-292 0-292S410-214 418-60H372C358-172 218-236 0-236S-358-172-372-60Z" fill="url(#band)" stroke="#d9d7ea" stroke-width="14" stroke-linejoin="round" paint-order="stroke"/>
+    <path d="M-236-195C-172-220-92-232 0-232S172-220 236-195" fill="none" stroke="#4a475e" stroke-width="16" stroke-linecap="round"/>
+    <path d="M-306-222C-230-262-122-279-10-279" fill="none" stroke="#fff" stroke-opacity=".85" stroke-width="10" stroke-linecap="round"/>
     <!-- body: the silver rim, then the front -->
     <path d="M-252-150C-318-146-343-84-343-6C-343 82-308 151-228 151H228C308 151 343 82 343-6C343-84 318-146 252-150Z" fill="url(#rim)"/>
     <path d="M-226-140C-292-138-332-82-332-6C-332 76-300 140-226 140H226C300 140 332 76 332-6C332-82 292-138 226-140Z" fill="url(#face)"/>

@@ -31,8 +31,8 @@ void round(int x,int y,int w,int h,int radius,uint32_t color);   // the nearest 
 inline void circle(int cx,int cy,int radius,uint32_t color){round(cx-radius,cy-radius,2*radius,2*radius,radius,color);}
 void gradient(int x,int y,int w,int h,uint32_t top,uint32_t bottom);
 void icon(Icon,int cx,int cy,uint32_t color);    // centred on a point
-constexpr int LogoHeight=72;
-void logo(int cx,int cy);                    // in colour, 128 wide
+void logo(int cx,int cy);                    // 128 by 72
+void mark(int cx,int cy);                    // the same on a tile, 35 by 26
 void circleConfirms(bool);                   // the icons of Cross and Circle change places
 // A part of a texture, stretched. Opaque ones skip blending.
 void image(const Texture&,int x,int y,int w,int h,int u,int v,int uw,int vh,uint32_t color=0xffffffff,bool opaque=false);
