@@ -153,17 +153,21 @@ def shrink(im, size):
     return im.resize((size, size), Image.LANCZOS)
 
 
+def drawing(name, width):
+    """One of the drawings beside this file: mark.svg, console.svg."""
+    svg = (HERE / f'{name}.svg').read_text()
+    return Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width)))).convert('RGBA')
+
+
 def mark(width=28, height=18, scale=8):
     """The logo in one colour, for the small places."""
-    svg = (HERE / 'mark.svg').read_text()
-    im = Image.open(io.BytesIO(bytes(resvg_py.svg_to_bytes(svg_string=svg, width=width * scale))))
-    return im.getchannel('A').resize((width, height), Image.LANCZOS)
+    return drawing('mark', width * scale).getchannel('A').resize((width, height), Image.LANCZOS)
 
 
 def console(width):
-    """The logo: a PSP that wears headphones, on nothing. Made from a photograph
-    in the public domain, Sony-PSP-1000-Body by Evan-Amos on Wikimedia Commons."""
-    im = Image.open(HERE / 'console.webp').convert('RGBA')
+    """The logo: a PSP that wears headphones, on nothing."""
+    im = drawing('console', 1920)
+    im = im.crop(im.getbbox())
     im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
     return im.filter(ImageFilter.UnsharpMask(.6, 50, 0))
 
@@ -176,13 +180,14 @@ def ground(width, height, stops, direction):
     return np.stack([np.interp(t, places, colours[:, i]) for i in range(3)], -1)
 
 
-def lay(pixels, width, x, y, shadow, noise=0.):
+def lay(pixels, width, cx, cy, shadow, noise=0.):
     """The console on a ground, over its shadow."""
     im = console(width)
+    x, y = cx - im.width // 2, cy - im.height // 2
     alpha = Image.new('L', (pixels.shape[1], pixels.shape[0]))
     alpha.paste(im.getchannel('A'), (x, y + round(shadow)))
     dark = np.asarray(alpha.filter(ImageFilter.GaussianBlur(shadow)), float)[..., None] / 255 * .55
-    pixels = pixels * (1 - dark) + np.array((40, 8, 20)) * dark
+    pixels = pixels * (1 - dark) + np.array((14, 4, 60)) * dark
     pixels += np.random.default_rng(1).uniform(-noise, noise, (*pixels.shape[:2], 1))      # no bands in the dark
     out = Image.fromarray(pixels.clip(0, 255).round().astype(np.uint8)).convert('RGBA')
     out.alpha_composite(im, (x, y))
@@ -431,11 +436,11 @@ def icons():
 def menu():
     """What the PSP's own menu shows: the icon, and the picture behind it."""
     XMB.mkdir(parents=True, exist_ok=True)
-    warm = ground(144, 80, [(0, 'ffd24a'), (.5, 'ff9a2e'), (1, 'f0562a')], (.5, 1))
-    lay(warm, 132, 6, 4, 2.5).save(XMB / 'ICON0.PNG', optimize=True)
+    violet = ground(144, 80, [(0, '9a5cff'), (.5, '5a28e0'), (1, '261090')], (.45, 1))
+    lay(violet, 132, 72, 40, 2.5).save(XMB / 'ICON0.PNG', optimize=True)
     # White text goes over its left half: it stays dark there.
-    dark = ground(480, 272, [(0, '2a0d1c'), (.45, '5a1a22'), (.8, 'b8431f'), (1, 'e8792a')], (1, .35))
-    lay(dark, 212, 258, 84, 9, .5).save(XMB / 'PIC1.PNG', optimize=True)
+    dark = ground(480, 272, [(0, '0c0628'), (.45, '26107a'), (.8, '5426d8'), (1, '8a4dff')], (1, .35))
+    lay(dark, 212, 362, 146, 9, .5).save(XMB / 'PIC1.PNG', optimize=True)
 
 
 RADII = (2, 3, 4, 6, 8, 10, 12, 14, 16, 18, 22)
