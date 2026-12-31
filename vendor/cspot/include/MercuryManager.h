@@ -66,6 +66,7 @@ enum class MercuryType : uint8_t
   AUDIO_KEY_SUCCESS_RESPONSE = 0x0D,
   AUDIO_KEY_FAILURE_RESPONSE = 0x0E,
   COUNTRY_CODE_RESPONSE = 0x1B,
+  PRODUCT_INFO = 0x50,
 };
 
 extern std::map<MercuryType, std::string> MercuryTypeMap;
@@ -130,6 +131,7 @@ public:
   uint16_t audioChunkSequence;
   std::shared_ptr<TimeProvider> timeProvider;
   char countryCode[2] = {};   // zeros until Spotify says it
+  std::atomic<bool> notPremium = false;   // true only once Spotify says so
 
   bool timeoutHandler();
   // While the link is down these send nothing and return at once. Once it is

@@ -299,7 +299,7 @@ void *Runtime::run(void *arg){
         }
         r.net.deliver([&r,uris=std::move(uris),index]()mutable{if(r.queueTaken)r.queueTaken(std::move(uris),int(index));});
     };
-    player->setEventHandler([&r](CSpotEvent &e){
+    player->setEventHandler([&r,link=mercury.get()](CSpotEvent &e){
         switch(e.eventType){
         case CSpotEventType::TRACK_INFO:
             if(auto t=std::get_if<TrackInfo>(&e.data)){logLine("track loaded duration=%d",t->duration);r.whenHeard([&r,t=*t]{r.model.setTrack(t.name,t.album,t.artist,t.imageUrl,t.duration,"spotify:track:"+spotify_hex_to_base62(t.gid));});}break;
@@ -313,7 +313,7 @@ void *Runtime::run(void *arg){
             if(auto code=std::get_if<int>(&e.data)){
                 logLine("playback load failed code=%d",*code);
                 r.whenHeard([&r,text=*code==SpotifyTrack::Unavailable?std::string("This song is not available. Press R for the next."):
-                    *code==SpotifyTrack::Refused?"No songs for this account: it is not Premium, or too new for this player.":*code<0?"Audio stream failed. Press Start to retry.":"Audio key refused ("+std::to_string(*code)+"). Press Start to retry."]{r.model.setLoading(false);r.model.setError(text);});
+                    *code==SpotifyTrack::Refused?link->notPremium?"Not Premium: Spotify does not let this account play songs here.":"Refused by Spotify: this account plays in official apps only.":*code<0?"Audio stream failed. Press Start to retry.":"Audio key refused ("+std::to_string(*code)+"). Press Start to retry."]{r.model.setLoading(false);r.model.setError(text);});
             }break;
         default:break;
         }

@@ -37,14 +37,14 @@ body:
     attributes:
       label: spotiPSP version
       description: Near the end of Settings.
-      placeholder: 0.1.1
+      placeholder: 0.1.2
     validations:
       required: true
   - type: dropdown
     id: account
     attributes:
       label: When was the Spotify account created?
-      description: Spotify refuses newer accounts in players like this one. This tells us which ones.
+      description: Spotify refuses more and more accounts in players like this one. This tells us which ones.
       options:
         - Before 2020
         - 2020 to 2022
@@ -59,6 +59,11 @@ body:
       label: Hardware test
       description: Hold R while spotiPSP starts. It takes a minute and needs no account. Paste hardware-test.json, from the folder of the program.
       render: json
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: If something went wrong, drop spotipsp.log here, from the folder of the program. It holds the titles played and the local address of your router, never your account. Do not send authBlob.json, it is worth a password.
   - type: textarea
     id: more
     attributes:

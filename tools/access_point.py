@@ -294,7 +294,7 @@ class Link:
             threading.Thread(target=self.stream, daemon=True).start()
             threading.Thread(target=self.ping, daemon=True).start()
             self.send(0x1b, COUNTRY.encode())
-            self.send(0x50, b'<products><product><type>premium</type></product></products>')
+            self.send(0x50, f'<products><product><type>{self.ap.plan}</type></product></products>'.encode())
             answers = {0x08: self.chunk, 0x0c: self.key, 0xb2: self.mercury, 0xb3: self.mercury, 0xb4: self.mercury}
             while True:
                 command, body = self.receive()
@@ -407,6 +407,7 @@ class AccessPoint:
         self.refuse = deque()       # codes for the next keys, 0 gives the key
         self.refuse_song = {}       # the code for one song, however often it is asked for
         self.refuse_login = False
+        self.plan = 'premium'       # what the account is, told at each login
         self.key_delay = 0          # seconds
         self.kbps = 0               # of the songs, 0 for no limit
         self.order = ''             # 'reversed': the last chunk asked for first; 'mixed': all at once

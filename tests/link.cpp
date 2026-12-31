@@ -82,6 +82,13 @@ int main() {
     check(!load({Song("Abroad").vorbis().onlyIn("DEUS").encoded()}, failed, title) && failed == SpotifyTrack::Unavailable && title == "Abroad", "a song for other countries too");
     check(load({Song("Here").vorbis().onlyIn("DEFR").encoded()}, failed, title) && !failed, "a song for this country plays");
 
+    // Why an account gets no songs: only Spotify's word on it tells.
+    auto account = [&](const std::string &said) { Server::answer(Packet(0x50, std::vector<uint8_t>(said.begin(), said.end()))); manager->updateQueue(); return bool(manager->notPremium); };
+    check(!manager->notPremium, "an account is not called free before Spotify says so");
+    check(account("<products><product><type>free</type><catalogue>free</catalogue></product></products>"), "a free account is known");
+    check(!account("<products><product><catalogue>premium</catalogue><type>premium</type></product></products>"), "a Premium one too");
+    check(!account("<products><product><type>free") && !account("") && !account("</type><type>"), "a torn answer changes nothing");
+
     // One that has its file on another version only, and not on the first.
     {
         Song versions[] = {Song("There"), Song("Bare"), Song("Good")};
@@ -326,7 +333,7 @@ int main() {
     Server::change([] { Server::unreachable = 1; Server::dead = true; });
     until([&] { return resubscribed == 8; }, "signed in once there is a network");
     check(looks == 4, "servers are left alone without a network");
-    std::puts("PASS link: songs that cannot play are announced, other versions, keys rationed, kept, shared and lost, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
+    std::puts("PASS link: songs that cannot play are announced, a free account known, other versions, keys rationed, kept, shared and lost, bare metadata, buttons while the link is down, new link kept, silent link, Wi-Fi joined afresh, refused login");
     std::fflush(stdout);
     std::_Exit(0);
 }

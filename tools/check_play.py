@@ -105,12 +105,12 @@ def check(ok, what):
 class Console:
     """A PSP that plays, its invented Spotify, and an ear."""
 
-    def __init__(self, seconds=100, refuse_login=False, **lists):
+    def __init__(self, seconds=100, refuse_login=False, plan='premium', **lists):
         from access_point import AccessPoint, Web, start
         self.fat = os.environ['PLAY_CONSOLE'] == '1000'
         self.stick = Path(os.environ['PLAY_STICK'])
         self.ap = AccessPoint()
-        self.ap.refuse_login = refuse_login
+        self.ap.refuse_login, self.ap.plan = refuse_login, plan
         self.web = Web(self.ap, **lists)
         self.sound = Sound(self.stick / 'sound.wav')
         self.began = time.monotonic()
@@ -598,7 +598,7 @@ def keys():
         c.until(lambda s: 1002 in dict(c.ap.keys), 5)       # in advance, refused too
         asked = len(c.ap.keys)
         c.do('play', 2)
-        c.error('No songs for this account: it is not Premium, or too new for this player.')
+        c.error('Refused by Spotify: this account plays in official apps only.')
         c.wait(1)
         check(len(c.ap.keys) <= asked + 1, 'a refusal for good (1) is not asked again')
         c.ap.refuse_song.clear()
@@ -612,6 +612,16 @@ def keys():
         now = c.hears(1003, 'the key of the next one refused (2) meanwhile', at=165, by=3)
         c.hears(1004, 'it comes all the same', 22, at=0)
         c.smooth('in time', now)
+
+
+def free():
+    """An account without Premium: it signs in, and gets no key."""
+    with Console(plan='free') as c:
+        c.list(1)
+        c.ap.refuse_song = {1000: 1}
+        c.do('play', 0)
+        c.error('Not Premium: Spotify does not let this account play songs here.')
+        check(c.quiet() and c.state()['paused'], 'in silence, paused')
 
 
 def rests():
@@ -861,7 +871,7 @@ def long(minutes=15):
         check(min(f for _, f in seen) > 512, f'{min(f for _, f in seen):.0f} KB free at the least')
 
 
-PARTS = {f.__name__: f for f in (rests, modes, bedtime, tones, lost, torn, files, cuts, slow, queue, loads, thousands, start, keys, sizes, disorder, phone, mute, refused)}
+PARTS = {f.__name__: f for f in (rests, modes, bedtime, tones, lost, torn, files, cuts, slow, queue, loads, thousands, start, keys, free, sizes, disorder, phone, mute, refused)}
 
 
 def number(uri):
