@@ -7,7 +7,7 @@ Your Spotify Premium account on a PSP. Your playlists, your liked songs, search,
 > [!WARNING]
 > spotiPSP is experimental, and it needs Spotify Premium.
 >
-> Even with Premium, your songs may not play. Spotify is closing players like this one to newer accounts, and nobody has found a way around it. You would still sign in and browse, then spotiPSP says that Spotify refuses the songs.
+> Even with Premium, your songs may not play. Spotify is closing players like this one to more and more accounts, old ones included, and nobody has found a way around it. You would still sign in and browse, then spotiPSP says that Spotify refuses the songs.
 >
 > Spotify has not approved this program: use it at your own risk.
 
@@ -20,14 +20,15 @@ The pictures come from the program running in PPSSPP, with invented songs.
 ## What you need
 
 - A PSP with custom firmware. ARK is the one it is tested with.
-- A Premium account, and rather an old one. Spotify is retiring the kind of device spotiPSP passes for: it still serves the accounts that played on one within the last year, and [refuses more and more of the others](https://github.com/librespot-org/librespot/issues/1649), the newest first.
+- A Premium account that Spotify still serves here, and only a try tells. Spotify is retiring the kind of device spotiPSP passes for: it [says](https://community.volumio.com/t/2026-spotify-plugin/77605/30) that only the accounts that played on one within the last year keep it. New accounts are refused, and [more and more of the others](https://github.com/librespot-org/librespot/issues/1649) too: [one from 2020](https://github.com/klNuno/spotiPSP/issues/7) is.
 - A 2.4 GHz Wi-Fi, open, WEP, WPA or WPA2. No PSP can do WPA3 alone: choose WPA2/WPA3 on the router. WPA2 needs a firmware that supports it: ARK does, 6.61 PRO needs [wpa2psp](https://github.com/Kethen/wpa2psp).
 
 | Console | |
 | --- | --- |
 | PSP-3000 | The one it is made on: sign-in, browsing and playback seen there |
-| PSP-2000, PSP Go | Whole player checked in an emulator that takes their place. Not tried on real ones |
-| PSP-1000 | The same, in its 24 MB, with a playlist of 3,764 songs open. Not tried on a real one |
+| PSP-2000 | Whole player checked in an emulator that takes its place. Not tried on a real one |
+| PSP Go | The same. On [a real one](https://github.com/klNuno/spotiPSP/issues/7), sign-in and the library work; no song could be tried |
+| PSP-1000 | Checked in the emulator too, in its 24 MB, with a playlist of 3,764 songs open. Not tried on a real one |
 | PSP Street | No Wi-Fi, so no music: it says so |
 
 The emulator does not show how fast a real PSP is, nor how good its Wi-Fi. The [hardware test](#hardware-test) measures yours in one minute: hold R at the start. If you own one of those, [send us its results](https://github.com/klNuno/spotiPSP/issues/new?template=1-feedback.yml).
@@ -86,7 +87,8 @@ On a console where Circle confirms, as in Japan, Circle and Cross change places 
 
 - Songs stop: turn off WLAN Power Save in the PSP's Power Save Settings, and move closer to the router.
 - The phone does not list `spotiPSP`: a guest network hides devices from each other. Use the main one.
-- "No songs for this account": it is not Premium, or Spotify refuses it [in this kind of player](#what-you-need). Another program built on librespot would get the same answer.
+- "Refused by Spotify": the account is one of those that Spotify no longer serves [in this kind of player](#what-you-need). Nothing on the PSP changes that, and another program built on librespot would get the same answer. Up to 0.1.1 the message was "No songs for this account".
+- "Not Premium": Spotify plays nothing here for a free account.
 - "The date is wrong": set the PSP's clock. Secure connections depend on it.
 - Anything else: `spotipsp.log`, beside the program, tells what happened. It never holds your account, but it does name the songs you played. The one of the start before is `spotipsp.previous.log`. Attach both to a [bug report](https://github.com/klNuno/spotiPSP/issues/new?template=2-bug.yml).
 

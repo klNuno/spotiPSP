@@ -369,6 +369,18 @@ void MercuryManager::updateQueue(long waitMs) {
                 CSPOT_LOG(debug, "Received country code: %.2s", countryCode);
                 break;
             }
+            case MercuryType::PRODUCT_INFO:
+            {
+                // XML: <products><product><type>premium</type>...
+                const std::string said(packet->data.begin(), packet->data.end());
+                size_t from = said.find("<type>");
+                size_t to = from == std::string::npos ? from : said.find("</type>", from += 6);
+                if (to == std::string::npos) break;
+                const std::string type = said.substr(from, std::min<size_t>(to - from, 24));
+                notPremium = type != "premium";
+                CSPOT_LOG(info, "account type: %s", type.c_str());
+                break;
+            }
             case MercuryType::AUDIO_KEY_FAILURE_RESPONSE:
             case MercuryType::AUDIO_KEY_SUCCESS_RESPONSE:
             {

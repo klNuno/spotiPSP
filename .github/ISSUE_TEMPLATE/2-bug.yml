@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        "No songs for this account" is not a bug: Spotify refuses that account, see the [README](https://github.com/klNuno/spotiPSP#readme). You can still tell us in the other form, it shows which accounts are concerned.
+        "Refused by Spotify" ("No songs for this account" up to 0.1.1) is not a bug: Spotify no longer serves that account in players like this one, see the [README](https://github.com/klNuno/spotiPSP#readme). You can still tell us in the other form, it shows which accounts are concerned.
   - type: textarea
     id: what
     attributes:
