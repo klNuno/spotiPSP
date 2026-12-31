@@ -20,7 +20,7 @@ The pictures come from the program running in PPSSPP, with invented songs.
 ## What you need
 
 - A PSP with custom firmware. ARK is the one it is tested with.
-- A Premium account that Spotify still serves here, and only a try tells. Spotify is retiring the kind of device spotiPSP passes for: it [says](https://community.volumio.com/t/2026-spotify-plugin/77605/30) that only the accounts that played on one within the last year keep it, such as an older connected speaker or a player built on librespot. New accounts are refused, and [more and more of the others](https://github.com/librespot-org/librespot/issues/1649) too: [one from 2020](https://github.com/klNuno/spotiPSP/issues/7) is.
+- A Premium account that Spotify still serves here, and only a try tells. Spotify is retiring the kind of device spotiPSP passes for: it [told a Volumio user](https://community.volumio.com/t/2026-spotify-plugin/77605/30) that only the accounts that played on one within the last year keep it, such as an older connected speaker or a player built on librespot. New accounts are refused, and [more and more of the others](https://github.com/librespot-org/librespot/issues/1649) too: [one from 2020](https://github.com/klNuno/spotiPSP/issues/7) is.
 - A 2.4 GHz Wi-Fi, open, WEP, WPA or WPA2. No PSP can do WPA3 alone: choose WPA2/WPA3 on the router. WPA2 needs a firmware that supports it: ARK does, 6.61 PRO needs [wpa2psp](https://github.com/Kethen/wpa2psp).
 
 | Console | |

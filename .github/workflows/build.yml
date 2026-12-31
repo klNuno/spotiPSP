@@ -113,6 +113,8 @@ jobs:
 
           Unzip `spotiPSP.zip` and copy the `spotiPSP` folder to `PSP/GAME/` on the memory stick. It needs custom firmware and Spotify Premium: the [README](https://github.com/klNuno/spotiPSP#what-you-need) says which consoles it was tried on.
 
+          Even with Premium, Spotify refuses the songs to some accounts in players like this one, old accounts included. The PSP says so when it happens.
+
           EOF
           gh release create "$GITHUB_REF_NAME" dist/spotiPSP.zip dist/spotiPSP.sha256 \
             --draft --verify-tag --title "spotiPSP $GITHUB_REF_NAME" --notes-file notes.md --generate-notes
